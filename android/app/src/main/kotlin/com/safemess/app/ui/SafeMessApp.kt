@@ -212,6 +212,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             showChangePasswordDialog = true
                             scope.launch { drawerState.close() }
                         },
+                        onCheckUpdates = {
+                            vm.checkForUpdates(manual = true)
+                            scope.launch { drawerState.close() }
+                        },
                         onLogout = {
                             vm.logout()
                             scope.launch { drawerState.close() }
@@ -305,6 +309,48 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 }
             )
         }
+
+        state.availableUpdate?.let { update ->
+            AlertDialog(
+                onDismissRequest = { if (!state.isDownloadingUpdate) vm.dismissUpdateDialog() },
+                containerColor = palette.card,
+                title = {
+                    Text(
+                        text = "Update Available (v${update.versionName})",
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (state.isDownloadingUpdate) {
+                            "Downloading update from server..."
+                        } else {
+                            "A new version of safeMess is ready on your server. Install now?"
+                        },
+                        color = palette.textMuted,
+                        fontSize = 14.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = vm::downloadAndInstallUpdate,
+                        enabled = !state.isDownloadingUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = GoogleBlue)
+                    ) {
+                        Text(
+                            text = if (state.isDownloadingUpdate) "Downloading..." else "Update Now",
+                            color = Color.White
+                        )
+                    }
+                },
+                dismissButton = {
+                    if (!state.isDownloadingUpdate) {
+                        TextButton(onClick = vm::dismissUpdateDialog) { Text("Later") }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -317,6 +363,7 @@ private fun DrawerMenuContent(
     onPickAvatar: () -> Unit,
     onFindPeople: () -> Unit,
     onOpenChangePassword: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onLogout: () -> Unit
 ) {
     val palette = LocalClayPalette.current
@@ -369,6 +416,11 @@ private fun DrawerMenuContent(
                 icon = SafeMessIcons.Key,
                 label = "Change Password",
                 onClick = onOpenChangePassword
+            )
+            DrawerActionRow(
+                icon = SafeMessIcons.Download,
+                label = "Check for Updates",
+                onClick = onCheckUpdates
             )
 
             Spacer(modifier = Modifier.height(4.dp))

@@ -47,6 +47,13 @@ data class WireMessage(
     val timestamp: String
 )
 
+data class AppVersionInfo(
+    val available: Boolean,
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String
+)
+
 sealed class WsEvent {
     data class Message(val msg: WireMessage) : WsEvent()
     data class Ack(val id: Long, val iv: String) : WsEvent()
@@ -200,6 +207,41 @@ class SafeMessApi {
                 publicKey = obj.getString("public_key"),
                 avatar = obj.optString("avatar", "")
             )
+        }
+    }
+
+    suspend fun getLatestVersion(baseUrl: String): AppVersionInfo? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/app/version")
+                .get()
+                .build()
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                val obj = JSONObject(res.body?.string().orEmpty())
+                AppVersionInfo(
+                    available = obj.optBoolean("available", false),
+                    versionCode = obj.optInt("version_code", 1),
+                    versionName = obj.optString("version_name", "1.0.0"),
+                    apkUrl = obj.optString("apk_url", "/api/app/download")
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun downloadApkToFile(
+        baseUrl: String,
+        apkPath: String,
+        destFile: java.io.File
+    ) = withContext(Dispatchers.IO) {
+        val fullUrl = if (apkPath.startsWith("http")) apkPath else "${normalizeBaseUrl(baseUrl)}$apkPath"
+        val request = Request.Builder().url(fullUrl).get().build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Download failed (${res.code})")
+            val body = res.body ?: throw IllegalStateException("Empty APK response")
+            destFile.outputStream().use { out ->
+                body.byteStream().copyTo(out)
+            }
         }
     }
 

@@ -19,12 +19,15 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import com.safemess.app.BuildConfig
 import com.safemess.app.MainActivity
 import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.StoredIdentity
+import com.safemess.app.network.AppVersionInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WsEvent
@@ -83,7 +86,9 @@ data class SafeMessUiState(
     val searchQuery: String = "",
     val users: List<UserSummary> = emptyList(),
     val messages: List<ChatBubble> = emptyList(),
-    val editingMessageId: Long? = null
+    val editingMessageId: Long? = null,
+    val availableUpdate: AppVersionInfo? = null,
+    val isDownloadingUpdate: Boolean = false
 )
 
 class SafeMessViewModel(application: Application) : AndroidViewModel(application) {
@@ -115,6 +120,64 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     init {
         createNotificationChannel()
         restoreSavedSession()
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (!serverUrl.startsWith("http")) return
+
+        viewModelScope.launch {
+            val info = api.getLatestVersion(serverUrl)
+            if (info != null && info.available && info.versionCode > BuildConfig.VERSION_CODE) {
+                _uiState.update { it.copy(availableUpdate = info) }
+            } else if (manual) {
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "You're on the latest version (v${BuildConfig.VERSION_NAME}).",
+                        isError = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val update = _uiState.value.availableUpdate ?: return
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        _uiState.update { it.copy(isDownloadingUpdate = true) }
+
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val apkFile = File(app.cacheDir, "safemess-update.apk")
+                api.downloadApkToFile(serverUrl, update.apkUrl, apkFile)
+
+                val apkUri = FileProvider.getUriForFile(
+                    app,
+                    "${app.packageName}.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                app.startActivity(installIntent)
+                _uiState.update { it.copy(isDownloadingUpdate = false, availableUpdate = null) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        statusMessage = "Update failed: ${e.message}",
+                        isError = true
+                    )
+                }
+            }
+        }
     }
 
     fun setAppForeground(foreground: Boolean) {
