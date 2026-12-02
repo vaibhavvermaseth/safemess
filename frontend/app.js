@@ -28,9 +28,16 @@
     ws: null,
     searchTimer: null,
     editingMessageId: null,
+    replyingTo: null,
+    messages: [],
+    threadSearchQuery: "",
+    typingTimer: null,
+    peerTypingTimer: null,
     notificationsEnabled: localStorage.getItem("safemess_notifications") === "true",
     debugEntries: [],
   };
+
+  const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
 
   // DOM
   const authView = document.getElementById("authView");
@@ -56,6 +63,21 @@
   const sendBtn = document.getElementById("sendBtn");
   const editingBar = document.getElementById("editingBar");
   const cancelEditBtn = document.getElementById("cancelEditBtn");
+  const replyBar = document.getElementById("replyBar");
+  const replyBarAuthor = document.getElementById("replyBarAuthor");
+  const replyBarText = document.getElementById("replyBarText");
+  const cancelReplyBtn = document.getElementById("cancelReplyBtn");
+  const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
+  const threadSearchBar = document.getElementById("threadSearchBar");
+  const threadSearchInput = document.getElementById("threadSearchInput");
+  const closeThreadSearchBtn = document.getElementById("closeThreadSearchBtn");
+  const pinnedBanner = document.getElementById("pinnedBanner");
+  const msgInfoBackdrop = document.getElementById("msgInfoBackdrop");
+  const closeMsgInfoBtn = document.getElementById("closeMsgInfoBtn");
+  const msgInfoBody = document.getElementById("msgInfoBody");
+  const msgSheetBackdrop = document.getElementById("msgSheetBackdrop");
+  const msgSheetReactions = document.getElementById("msgSheetReactions");
+  const msgSheetActions = document.getElementById("msgSheetActions");
   const themeToggleBtn = document.getElementById("themeToggleBtn");
 
   // Drawer DOM
@@ -123,7 +145,7 @@
 
   function applyTheme(dark) {
     document.body.classList.toggle("dark", dark);
-    themeToggleBtn.textContent = dark ? "☀️ Light" : "🌙 Dark";
+    themeToggleBtn.textContent = dark ? "☀️ Paper" : "🌙 Obsidian";
     darkModeToggle.checked = dark;
     localStorage.setItem("safemess_theme", dark ? "dark" : "light");
   }
@@ -470,21 +492,158 @@
     return null;
   }
 
-  function appendMessageBubble({ id, sender, text, timestamp, edited = false, isError = false }) {
-    const empty = messagesList.querySelector(".empty-state");
-    if (empty) empty.remove();
+  function renderInlineCode(container, rawText) {
+    const parts = String(rawText || "").split(/(`[^`]+`)/g);
+    for (const part of parts) {
+      if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+        const code = document.createElement("code");
+        code.className = "inline-code";
+        code.textContent = part.slice(1, -1);
+        container.appendChild(code);
+      } else if (part) {
+        container.appendChild(document.createTextNode(part));
+      }
+    }
+  }
 
-    const isSent = sender === state.username;
-    const media = !isError ? parseMediaPayload(text) : null;
+  function formatDateHeading(ts) {
+    if (!ts) return "Today";
+    const dayStr = ts.slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    if (dayStr === today) return "Today";
+    const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    if (dayStr === yest) return "Yesterday";
+    return dayStr;
+  }
+
+  function previewTextFor(msg) {
+    if (!msg) return "";
+    if (msg.isError) return msg.text;
+    const media = parseMediaPayload(msg.text);
+    if (media) return media.kind === "image" ? "📷 Photo" : `📄 ${media.name || "Document"}`;
+    return msg.text;
+  }
+
+  function renderMessages() {
+    const q = state.threadSearchQuery.trim().toLowerCase();
+    const list = q
+      ? state.messages.filter((m) => previewTextFor(m).toLowerCase().includes(q))
+      : state.messages;
+
+    const pinnedMsgs = state.messages.filter((m) => m.pinned);
+    if (pinnedMsgs.length > 0) {
+      const latestPin = pinnedMsgs[pinnedMsgs.length - 1];
+      pinnedBanner.textContent = `📌 ${pinnedMsgs.length} pinned · ${previewTextFor(latestPin).slice(0, 70)}`;
+      pinnedBanner.classList.remove("hidden");
+      pinnedBanner.onclick = () => {
+        const el = messagesList.querySelector(`[data-msg-id="${latestPin.id}"]`);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+    } else {
+      pinnedBanner.classList.add("hidden");
+    }
+
+    messagesList.innerHTML = "";
+    if (list.length === 0) {
+      clearMessages(
+        q
+          ? `No messages matching "${state.threadSearchQuery}".`
+          : `No messages with ${state.recipient || "this user"} yet. Say hello!`
+      );
+      return;
+    }
+
+    let lastDate = "";
+    for (const msg of list) {
+      const dateHeading = formatDateHeading(msg.timestamp);
+      if (dateHeading !== lastDate) {
+        lastDate = dateHeading;
+        const div = document.createElement("div");
+        div.className = "date-divider";
+        div.textContent = dateHeading;
+        messagesList.appendChild(div);
+      }
+      messagesList.appendChild(buildMessageElement(msg));
+    }
+    messagesList.scrollTop = messagesList.scrollHeight;
+  }
+
+  function buildMessageElement(msg) {
+    const isSent = msg.sender === state.username;
+    const media = !msg.isError ? parseMediaPayload(msg.text) : null;
+    const numericId = Number(msg.id) > 0 ? Number(msg.id) : null;
+
     const row = document.createElement("div");
     row.className = `msg-row ${isSent ? "sent" : "received"}`;
-    if (id) row.dataset.msgId = String(id);
+    row.dataset.msgId = String(msg.id);
 
-    const wrap = document.createElement("div");
-    wrap.className = "msg-bubble-wrap";
+    // Desktop hover toolbar
+    if (!msg.isError && numericId) {
+      const hoverBar = document.createElement("div");
+      hoverBar.className = "msg-hover-bar";
+      for (const emoji of QUICK_REACTIONS.slice(0, 3)) {
+        const eb = document.createElement("button");
+        eb.type = "button";
+        eb.className = "hover-btn";
+        eb.textContent = emoji;
+        eb.title = `React ${emoji}`;
+        eb.addEventListener("click", (e) => { e.stopPropagation(); toggleReaction(numericId, emoji); });
+        hoverBar.appendChild(eb);
+      }
+      const addBtn = (label, title, fn) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "hover-btn";
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+        hoverBar.appendChild(b);
+      };
+      addBtn("↩", "Reply", () => startReply(msg));
+      if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
+      addBtn("📌", msg.pinned ? "Unpin" : "Pin", () => togglePin(numericId));
+      addBtn("ⓘ", "Message Info", () => openMsgInfoModal(msg));
+      if (isSent && !media) addBtn("✎", "Edit", () => startEditingMessage(numericId, msg.text));
+      if (isSent) addBtn("🗑", "Delete", () => deleteMessageById(numericId));
+      row.appendChild(hoverBar);
+    }
 
     const bubble = document.createElement("div");
-    bubble.className = `msg-bubble${isError ? " decrypt-error" : ""}`;
+    bubble.className = `msg-bubble${msg.isError ? " decrypt-error" : ""}`;
+
+    // Touch-hold (long press) + right click for WhatsApp-style action sheet
+    if (!msg.isError && numericId) {
+      let pressTimer = null;
+      row.addEventListener("pointerdown", (e) => {
+        if (e.button === 2) return;
+        pressTimer = setTimeout(() => openMsgSheet(msg), 420);
+      });
+      const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      row.addEventListener("pointerup", cancelPress);
+      row.addEventListener("pointermove", cancelPress);
+      row.addEventListener("pointercancel", cancelPress);
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openMsgSheet(msg);
+      });
+    }
+
+    // Quoted reply callout
+    if (msg.reply_to_id) {
+      const target = state.messages.find((m) => Number(m.id) === Number(msg.reply_to_id));
+      if (target) {
+        const quote = document.createElement("div");
+        quote.className = "msg-quote";
+        const qa = document.createElement("span");
+        qa.className = "msg-quote-author";
+        qa.textContent = target.sender === state.username ? "You" : target.sender;
+        const qt = document.createElement("span");
+        qt.textContent = previewTextFor(target).slice(0, 90);
+        quote.appendChild(qa);
+        quote.appendChild(qt);
+        bubble.appendChild(quote);
+      }
+    }
 
     if (media && media.kind === "image") {
       const dataUrl = `data:${media.mime || "image/jpeg"};base64,${media.data}`;
@@ -526,48 +685,195 @@
       card.appendChild(dl);
       bubble.appendChild(card);
     } else {
-      bubble.textContent = text;
+      renderInlineCode(bubble, msg.text);
     }
 
-    if (isSent && id && !isError) {
-      const actions = document.createElement("div");
-      actions.className = "msg-actions";
+    row.appendChild(bubble);
 
-      if (!media) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "msg-action-btn";
-        editBtn.title = "Edit message";
-        editBtn.textContent = "✎";
-        editBtn.addEventListener("click", () => startEditingMessage(id, bubble.textContent));
-        actions.appendChild(editBtn);
+    // Reactions row
+    const reactions = msg.reactions || {};
+    const reactionEntries = Object.entries(reactions).filter(([, users]) => Array.isArray(users) && users.length > 0);
+    if (reactionEntries.length > 0 && numericId) {
+      const reactBar = document.createElement("div");
+      reactBar.className = "msg-reactions";
+      for (const [emoji, users] of reactionEntries) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        const active = users.includes(state.username);
+        pill.className = `reaction-pill${active ? " active" : ""}`;
+        pill.textContent = `${emoji} ${users.length}`;
+        pill.addEventListener("click", () => toggleReaction(numericId, emoji));
+        reactBar.appendChild(pill);
       }
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "msg-action-btn";
-      delBtn.title = "Delete message";
-      delBtn.textContent = "🗑";
-      delBtn.addEventListener("click", () => deleteMessageById(id));
-
-      actions.appendChild(delBtn);
-      wrap.appendChild(actions);
+      row.appendChild(reactBar);
     }
-
-    wrap.appendChild(bubble);
 
     const meta = document.createElement("div");
     meta.className = "msg-meta";
-    const timeStr = timestamp ? timestamp.replace("T", " ").slice(0, 19) : new Date().toLocaleTimeString();
-    meta.textContent = `${isSent ? "You" : sender} · ${timeStr}${edited ? " · edited" : ""}`;
+    const timeStr = msg.timestamp ? msg.timestamp.replace("T", " ").slice(11, 16) : new Date().toTimeString().slice(0, 5);
+    const metaLabel = document.createElement("span");
+    metaLabel.textContent = `${timeStr}${msg.edited ? " · edited" : ""}`;
+    meta.appendChild(metaLabel);
 
-    row.appendChild(wrap);
+    if (msg.pinned) {
+      const pinSpan = document.createElement("span");
+      pinSpan.className = "pin-tag";
+      pinSpan.textContent = "· 📌 Pinned";
+      meta.appendChild(pinSpan);
+    }
+
+    if (isSent) {
+      const tick = document.createElement("span");
+      if (msg.seen_at) {
+        tick.className = "tick-seen";
+        tick.textContent = "✓✓";
+        tick.title = `Seen: ${msg.seen_at}`;
+      } else if (msg.delivered_at) {
+        tick.className = "tick-delivered";
+        tick.textContent = "✓✓";
+        tick.title = `Delivered: ${msg.delivered_at}`;
+      } else {
+        tick.textContent = "✓";
+        tick.title = "Sent";
+      }
+      meta.appendChild(tick);
+    }
+
     row.appendChild(meta);
-    messagesList.appendChild(row);
-    messagesList.scrollTop = messagesList.scrollHeight;
+    return row;
+  }
+
+  function appendMessageBubble(msg) {
+    state.messages.push(msg);
+    renderMessages();
+  }
+
+  function copyMessageText(text) {
+    navigator.clipboard.writeText(text).then(() => {
+      showBanner("Copied to clipboard.", "success");
+    }).catch(() => {});
+  }
+
+  function startReply(msg) {
+    cancelEditing();
+    state.replyingTo = msg;
+    replyBarAuthor.textContent = `Replying to ${msg.sender === state.username ? "yourself" : msg.sender}`;
+    replyBarText.textContent = previewTextFor(msg);
+    replyBar.classList.remove("hidden");
+    messageInput.focus();
+  }
+
+  function cancelReply() {
+    state.replyingTo = null;
+    replyBar.classList.add("hidden");
+  }
+
+  async function toggleReaction(msgId, emoji) {
+    if (!msgId) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: "react", id: msgId, emoji }));
+      return;
+    }
+    const res = await fetch(`${state.backendUrl}/api/messages/${msgId}/react`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({ emoji }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      state.messages = state.messages.map((m) => (Number(m.id) === msgId ? { ...m, reactions: data.reactions } : m));
+      renderMessages();
+    }
+  }
+
+  async function togglePin(msgId) {
+    if (!msgId) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: "pin", id: msgId }));
+      return;
+    }
+    const res = await fetch(`${state.backendUrl}/api/messages/${msgId}/pin`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      state.messages = state.messages.map((m) => (Number(m.id) === msgId ? { ...m, pinned: data.pinned } : m));
+      renderMessages();
+    }
+  }
+
+  async function openMsgInfoModal(msg) {
+    let info = {
+      sent_at: msg.timestamp || "Just now",
+      delivered_at: msg.delivered_at || null,
+      seen_at: msg.seen_at || null,
+      edited: msg.edited,
+      pinned: msg.pinned,
+    };
+    if (Number(msg.id) > 0) {
+      try {
+        const res = await fetch(`${state.backendUrl}/api/messages/${msg.id}/info`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (res.ok) info = await res.json();
+      } catch {}
+    }
+    msgInfoBody.innerHTML = `
+      <div class="info-row"><span>Encryption</span><span>AES-256-GCM (E2EE)</span></div>
+      <div class="info-row"><span>Sent</span><span>${info.sent_at || "—"}</span></div>
+      <div class="info-row"><span>Delivered (✓✓)</span><span>${info.delivered_at || "Pending"}</span></div>
+      <div class="info-row"><span>Seen (✓✓)</span><span>${info.seen_at || "Not seen yet"}</span></div>
+      <div class="info-row"><span>Edited</span><span>${info.edited ? "Yes" : "No"}</span></div>
+      <div class="info-row"><span>Pinned</span><span>${info.pinned ? "Yes" : "No"}</span></div>
+    `;
+    msgInfoBackdrop.classList.remove("hidden");
+  }
+
+  function openMsgSheet(msg) {
+    const numericId = Number(msg.id);
+    if (!numericId) return;
+    const isSent = msg.sender === state.username;
+    const media = parseMediaPayload(msg.text);
+
+    msgSheetReactions.innerHTML = "";
+    for (const emoji of QUICK_REACTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sheet-emoji-btn";
+      btn.textContent = emoji;
+      btn.addEventListener("click", () => {
+        msgSheetBackdrop.classList.add("hidden");
+        toggleReaction(numericId, emoji);
+      });
+      msgSheetReactions.appendChild(btn);
+    }
+
+    msgSheetActions.innerHTML = "";
+    const addAction = (label, fn, danger = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `sheet-action-btn${danger ? " danger" : ""}`;
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        msgSheetBackdrop.classList.add("hidden");
+        fn();
+      });
+      msgSheetActions.appendChild(b);
+    };
+
+    addAction("↩ Reply", () => startReply(msg));
+    if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
+    addAction("ⓘ Message Info (Sent / Delivered / Seen)", () => openMsgInfoModal(msg));
+    addAction(msg.pinned ? "📌 Unpin Message" : "📌 Pin Message", () => togglePin(numericId));
+    if (isSent && !media) addAction("✎ Edit Message", () => startEditingMessage(numericId, msg.text));
+    if (isSent) addAction("🗑 Delete Message", () => deleteMessageById(numericId), true);
+
+    msgSheetBackdrop.classList.remove("hidden");
   }
 
   function startEditingMessage(id, currentText) {
+    cancelReply();
     state.editingMessageId = id;
     messageInput.value = currentText;
     editingBar.classList.remove("hidden");
@@ -589,8 +895,8 @@
         headers: { Authorization: `Bearer ${state.token}` },
       });
       if (!res.ok) throw new Error("Failed to delete message");
-      const row = messagesList.querySelector(`[data-msg-id="${id}"]`);
-      if (row) row.remove();
+      state.messages = state.messages.filter((m) => Number(m.id) !== Number(id));
+      renderMessages();
     } catch (err) {
       showBanner(err.message, "error");
     }
@@ -868,35 +1174,90 @@
 
       if (msg.type === "ack") {
         // Update local temporary message id with real SQLite id
-        const pending = messagesList.querySelector('[data-msg-id^="local_"]');
+        const pending = state.messages.find((m) => String(m.id).startsWith("local_") && m.iv === msg.iv)
+          || state.messages.find((m) => String(m.id).startsWith("local_"));
         if (pending && msg.id) {
-          pending.dataset.msgId = String(msg.id);
-          const btns = pending.querySelectorAll(".msg-action-btn");
-          if (btns.length === 2) {
-            const bubble = pending.querySelector(".msg-bubble");
-            btns[0].onclick = () => startEditingMessage(msg.id, bubble.textContent);
-            btns[1].onclick = () => deleteMessageById(msg.id);
-          }
+          pending.id = msg.id;
+          if (msg.timestamp) pending.timestamp = msg.timestamp;
+          renderMessages();
         }
         appendDebugLog("WS Ack", { id: msg.id, iv: msg.iv });
         return;
       }
 
+      if (msg.type === "message_status") {
+        const target = state.messages.find((m) => Number(m.id) === Number(msg.id));
+        if (target) {
+          if (msg.delivered_at) target.delivered_at = msg.delivered_at;
+          if (msg.seen_at) target.seen_at = msg.seen_at;
+          renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "messages_seen") {
+        if (msg.peer === state.recipient && Array.isArray(msg.ids)) {
+          const idSet = new Set(msg.ids.map((x) => Number(x)));
+          let changed = false;
+          for (const m of state.messages) {
+            if (idSet.has(Number(m.id))) {
+              m.seen_at = msg.seen_at;
+              if (!m.delivered_at) m.delivered_at = msg.seen_at;
+              changed = true;
+            }
+          }
+          if (changed) renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "message_reaction") {
+        const target = state.messages.find((m) => Number(m.id) === Number(msg.id));
+        if (target) {
+          target.reactions = msg.reactions || {};
+          renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "message_pinned") {
+        const target = state.messages.find((m) => Number(m.id) === Number(msg.id));
+        if (target) {
+          target.pinned = Boolean(msg.pinned);
+          renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "typing") {
+        if (msg.sender === state.recipient) {
+          clearTimeout(state.peerTypingTimer);
+          if (msg.is_typing) {
+            peerSubStatus.textContent = "typing...";
+            state.peerTypingTimer = setTimeout(() => {
+              peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
+            }, 3000);
+          } else {
+            peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
+          }
+        }
+        return;
+      }
+
       if (msg.type === "message_deleted") {
-        const row = messagesList.querySelector(`[data-msg-id="${msg.id}"]`);
-        if (row) row.remove();
+        state.messages = state.messages.filter((m) => Number(m.id) !== Number(msg.id));
+        renderMessages();
         return;
       }
 
       if (msg.type === "message_edited") {
         if (msg.sender === state.recipient && state.sharedSecretKey) {
-          const row = messagesList.querySelector(`[data-msg-id="${msg.id}"]`);
-          if (row) {
+          const target = state.messages.find((m) => Number(m.id) === Number(msg.id));
+          if (target) {
             try {
-              const plain = await decryptCiphertext(state.sharedSecretKey, msg.ciphertext, msg.iv);
-              row.querySelector(".msg-bubble").textContent = plain;
-              const meta = row.querySelector(".msg-meta");
-              if (!meta.textContent.includes("edited")) meta.textContent += " · edited";
+              target.text = await decryptCiphertext(state.sharedSecretKey, msg.ciphertext, msg.iv);
+              target.edited = true;
+              renderMessages();
             } catch {}
           }
         }
@@ -917,7 +1278,10 @@
           if (msg.is_media || parseMediaPayload(plaintext)) {
             const pair = [state.username, state.recipient].sort().join("::");
             await saveCachedMedia(pair, msg.id, msg.sender, plaintext, msg.timestamp);
-            ackMediaDelivered(msg.id);
+          }
+          ackMediaDelivered(msg.id);
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            state.ws.send(JSON.stringify({ type: "seen_ack", peer: state.recipient }));
           }
           appendMessageBubble({
             id: msg.id,
@@ -925,6 +1289,12 @@
             text: plaintext,
             timestamp: msg.timestamp,
             edited: msg.edited,
+            delivered_at: msg.delivered_at,
+            seen_at: msg.seen_at,
+            reactions: msg.reactions || {},
+            pinned: Boolean(msg.pinned),
+            reply_to_id: msg.reply_to_id || null,
+            iv: msg.iv,
           });
         } catch {
           appendMessageBubble({
@@ -970,9 +1340,11 @@
       activePeerLabel.textContent = state.recipient;
       peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
       setAvatarElement(peerHeaderAvatar, state.recipient, state.recipientAvatar);
+      toggleThreadSearchBtn.classList.remove("hidden");
       attachBtn.disabled = false;
       messageInput.disabled = false;
       sendBtn.disabled = false;
+      cancelReply();
       updateDebugCryptoPanel();
       await searchUsers();
 
@@ -1000,6 +1372,12 @@
             text: plaintext,
             timestamp: item.timestamp,
             edited: item.edited,
+            delivered_at: item.delivered_at,
+            seen_at: item.seen_at,
+            reactions: item.reactions || {},
+            pinned: Boolean(item.pinned),
+            reply_to_id: item.reply_to_id || null,
+            iv: item.iv,
           });
         } catch {
           mergedItems.push({
@@ -1024,9 +1402,17 @@
       }
 
       mergedItems.sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
-      clearMessages(mergedItems.length === 0 ? `No messages with ${state.recipient} yet. Say hello!` : "");
-      for (const m of mergedItems) {
-        appendMessageBubble(m);
+      state.messages = mergedItems;
+      renderMessages();
+
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: "seen_ack", peer: state.recipient }));
+      } else {
+        fetch(`${state.backendUrl}/api/messages/mark-seen`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ peer: state.recipient }),
+        }).catch(() => {});
       }
       messageInput.focus();
     } catch (err) {
@@ -1049,11 +1435,11 @@
           body: JSON.stringify({ ciphertext, iv }),
         });
         if (!res.ok) throw new Error("Failed to edit message");
-        const row = messagesList.querySelector(`[data-msg-id="${editId}"]`);
-        if (row) {
-          row.querySelector(".msg-bubble").textContent = plaintext;
-          const meta = row.querySelector(".msg-meta");
-          if (!meta.textContent.includes("edited")) meta.textContent += " · edited";
+        const target = state.messages.find((m) => Number(m.id) === Number(editId));
+        if (target) {
+          target.text = plaintext;
+          target.edited = true;
+          renderMessages();
         }
         cancelEditing();
       } catch (err) {
@@ -1067,7 +1453,8 @@
     }
     try {
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, plaintext);
-      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv };
+      const replyId = state.replyingTo && Number(state.replyingTo.id) > 0 ? Number(state.replyingTo.id) : null;
+      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, reply_to_id: replyId };
       state.ws.send(JSON.stringify(wirePayload));
       appendDebugLog("WS Sent", wirePayload);
 
@@ -1076,7 +1463,10 @@
         sender: state.username,
         text: plaintext,
         timestamp: new Date().toISOString().slice(0, 19),
+        reply_to_id: replyId,
+        iv,
       });
+      cancelReply();
       messageInput.value = "";
       messageInput.focus();
     } catch (err) {
@@ -1183,6 +1573,40 @@
   attachBtn.addEventListener("click", () => attachmentInput.click());
   attachmentInput.addEventListener("change", (e) => handleAttachmentSelected(e.target.files[0]));
   cancelEditBtn.addEventListener("click", cancelEditing);
+  cancelReplyBtn.addEventListener("click", cancelReply);
+  toggleThreadSearchBtn.addEventListener("click", () => {
+    threadSearchBar.classList.toggle("hidden");
+    if (!threadSearchBar.classList.contains("hidden")) threadSearchInput.focus();
+    else { state.threadSearchQuery = ""; threadSearchInput.value = ""; renderMessages(); }
+  });
+  closeThreadSearchBtn.addEventListener("click", () => {
+    threadSearchBar.classList.add("hidden");
+    state.threadSearchQuery = "";
+    threadSearchInput.value = "";
+    renderMessages();
+  });
+  threadSearchInput.addEventListener("input", () => {
+    state.threadSearchQuery = threadSearchInput.value;
+    renderMessages();
+  });
+  closeMsgInfoBtn.addEventListener("click", () => msgInfoBackdrop.classList.add("hidden"));
+  msgInfoBackdrop.addEventListener("click", (e) => {
+    if (e.target === msgInfoBackdrop) msgInfoBackdrop.classList.add("hidden");
+  });
+  msgSheetBackdrop.addEventListener("click", (e) => {
+    if (e.target === msgSheetBackdrop) msgSheetBackdrop.classList.add("hidden");
+  });
+  messageInput.addEventListener("input", () => {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
+      state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: true }));
+      clearTimeout(state.typingTimer);
+      state.typingTimer = setTimeout(() => {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
+          state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: false }));
+        }
+      }, 2000);
+    }
+  });
 
   openDrawerBtn.addEventListener("click", openDrawer);
   closeDrawerBtn.addEventListener("click", closeDrawer);

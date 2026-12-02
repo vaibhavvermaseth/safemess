@@ -44,7 +44,24 @@ data class WireMessage(
     val ciphertext: String,
     val iv: String,
     val edited: Boolean = false,
+    val deliveredAt: String? = null,
+    val seenAt: String? = null,
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pinned: Boolean = false,
+    val replyToId: Long? = null,
     val timestamp: String
+)
+
+data class MessageInfo(
+    val id: Long,
+    val sender: String,
+    val recipient: String,
+    val sentAt: String,
+    val deliveredAt: String?,
+    val seenAt: String?,
+    val edited: Boolean,
+    val pinned: Boolean,
+    val reactions: Map<String, List<String>>
 )
 
 data class AppVersionInfo(
@@ -59,6 +76,11 @@ sealed class WsEvent {
     data class Ack(val id: Long, val iv: String) : WsEvent()
     data class Edited(val id: Long, val sender: String, val ciphertext: String, val iv: String) : WsEvent()
     data class Deleted(val id: Long) : WsEvent()
+    data class Status(val id: Long, val deliveredAt: String?, val seenAt: String?) : WsEvent()
+    data class Seen(val peer: String, val ids: List<Long>, val seenAt: String) : WsEvent()
+    data class Reaction(val id: Long, val reactions: Map<String, List<String>>) : WsEvent()
+    data class Pinned(val id: Long, val pinned: Boolean) : WsEvent()
+    data class Typing(val sender: String, val isTyping: Boolean) : WsEvent()
 }
 
 class SafeMessApi {
@@ -365,6 +387,100 @@ class SafeMessApi {
         }
     }
 
+    private fun parseReactionsMap(obj: JSONObject?): Map<String, List<String>> {
+        if (obj == null) return emptyMap()
+        val result = linkedMapOf<String, List<String>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val emoji = keys.next()
+            val arr = obj.optJSONArray(emoji) ?: continue
+            val users = buildList {
+                for (i in 0 until arr.length()) {
+                    val u = arr.optString(i, "")
+                    if (u.isNotBlank()) add(u)
+                }
+            }
+            if (users.isNotEmpty()) result[emoji] = users
+        }
+        return result
+    }
+
+    private fun parseWireMessage(obj: JSONObject): WireMessage = WireMessage(
+        id = obj.optLong("id", 0L),
+        sender = obj.getString("sender"),
+        recipient = obj.getString("recipient"),
+        ciphertext = obj.getString("ciphertext"),
+        iv = obj.getString("iv"),
+        edited = obj.optBoolean("edited", false),
+        deliveredAt = obj.optString("delivered_at", "").ifBlank { null }.takeIf { it != "null" },
+        seenAt = obj.optString("seen_at", "").ifBlank { null }.takeIf { it != "null" },
+        reactions = parseReactionsMap(obj.optJSONObject("reactions")),
+        pinned = obj.optBoolean("pinned", false),
+        replyToId = if (obj.isNull("reply_to_id")) null else obj.optLong("reply_to_id", 0L).takeIf { it > 0L },
+        timestamp = obj.optString("timestamp", "")
+    )
+
+    suspend fun reactToMessage(baseUrl: String, token: String, messageId: Long, emoji: String): Map<String, List<String>> = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply { put("emoji", emoji) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId/react")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Reaction failed (${res.code})")
+            val obj = JSONObject(res.body?.string().orEmpty())
+            parseReactionsMap(obj.optJSONObject("reactions"))
+        }
+    }
+
+    suspend fun pinMessage(baseUrl: String, token: String, messageId: Long): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId/pin")
+            .header("Authorization", "Bearer $token")
+            .post("".toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Pin failed (${res.code})")
+            JSONObject(res.body?.string().orEmpty()).optBoolean("pinned", false)
+        }
+    }
+
+    suspend fun markMessagesSeen(baseUrl: String, token: String, peer: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val bodyJson = JSONObject().apply { put("peer", peer) }
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/messages/mark-seen")
+                .header("Authorization", "Bearer $token")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
+    suspend fun getMessageInfo(baseUrl: String, token: String, messageId: Long): MessageInfo = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId/info")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Info unavailable (${res.code})")
+            val obj = JSONObject(res.body?.string().orEmpty())
+            MessageInfo(
+                id = obj.optLong("id", messageId),
+                sender = obj.optString("sender", ""),
+                recipient = obj.optString("recipient", ""),
+                sentAt = obj.optString("sent_at", ""),
+                deliveredAt = obj.optString("delivered_at", "").ifBlank { null }.takeIf { it != "null" },
+                seenAt = obj.optString("seen_at", "").ifBlank { null }.takeIf { it != "null" },
+                edited = obj.optBoolean("edited", false),
+                pinned = obj.optBoolean("pinned", false),
+                reactions = parseReactionsMap(obj.optJSONObject("reactions"))
+            )
+        }
+    }
+
     suspend fun ackMediaDelivered(baseUrl: String, token: String, messageId: Long) = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -397,18 +513,7 @@ class SafeMessApi {
             val arr = JSONObject(text).optJSONArray("messages") ?: return@withContext emptyList()
             buildList {
                 for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    add(
-                        WireMessage(
-                            id = obj.optLong("id", 0L),
-                            sender = obj.getString("sender"),
-                            recipient = obj.getString("recipient"),
-                            ciphertext = obj.getString("ciphertext"),
-                            iv = obj.getString("iv"),
-                            edited = obj.optBoolean("edited", false),
-                            timestamp = obj.optString("timestamp", "")
-                        )
-                    )
+                    add(parseWireMessage(arr.getJSONObject(i)))
                 }
             }
         }
@@ -465,17 +570,7 @@ class SafeMessApi {
                     val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (obj.optString("type")) {
                         "message" -> onEvent(
-                            WsEvent.Message(
-                                WireMessage(
-                                    id = obj.optLong("id", 0L),
-                                    sender = obj.getString("sender"),
-                                    recipient = obj.getString("recipient"),
-                                    ciphertext = obj.getString("ciphertext"),
-                                    iv = obj.getString("iv"),
-                                    edited = obj.optBoolean("edited", false),
-                                    timestamp = obj.optString("timestamp", "")
-                                )
-                            )
+                            WsEvent.Message(parseWireMessage(obj))
                         )
                         "ack" -> onEvent(
                             WsEvent.Ack(
@@ -493,6 +588,46 @@ class SafeMessApi {
                         )
                         "message_deleted" -> onEvent(
                             WsEvent.Deleted(id = obj.optLong("id", 0L))
+                        )
+                        "message_status" -> onEvent(
+                            WsEvent.Status(
+                                id = obj.optLong("id", 0L),
+                                deliveredAt = obj.optString("delivered_at", "").ifBlank { null }.takeIf { it != "null" },
+                                seenAt = obj.optString("seen_at", "").ifBlank { null }.takeIf { it != "null" }
+                            )
+                        )
+                        "messages_seen" -> {
+                            val idsArr = obj.optJSONArray("ids")
+                            val ids = buildList {
+                                if (idsArr != null) {
+                                    for (i in 0 until idsArr.length()) add(idsArr.optLong(i, 0L))
+                                }
+                            }
+                            onEvent(
+                                WsEvent.Seen(
+                                    peer = obj.optString("peer", ""),
+                                    ids = ids,
+                                    seenAt = obj.optString("seen_at", "")
+                                )
+                            )
+                        }
+                        "message_reaction" -> onEvent(
+                            WsEvent.Reaction(
+                                id = obj.optLong("id", 0L),
+                                reactions = parseReactionsMap(obj.optJSONObject("reactions"))
+                            )
+                        )
+                        "message_pinned" -> onEvent(
+                            WsEvent.Pinned(
+                                id = obj.optLong("id", 0L),
+                                pinned = obj.optBoolean("pinned", false)
+                            )
+                        )
+                        "typing" -> onEvent(
+                            WsEvent.Typing(
+                                sender = obj.optString("sender", ""),
+                                isTyping = obj.optBoolean("is_typing", false)
+                            )
                         )
                     }
                 }

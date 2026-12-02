@@ -12,9 +12,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,10 +82,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,36 +115,36 @@ private data class ClayPalette(
 )
 
 private val LightClayPalette = ClayPalette(
-    bg = Color(0xFFEAEFF6),
-    card = Color(0xFFF4F7FB),
-    inset = Color(0xFFE6ECF4),
-    itemBg = Color(0xFFEEF3F9),
-    receivedBubble = Color.White,
-    textPrimary = Color(0xFF1F2937),
-    textMuted = Color(0xFF5F6368),
-    shadowTint = Color(0x339AA8C4),
-    onlinePillBg = Color(0xFFE3F5E8),
-    onlinePillText = Color(0xFF1E7E34),
+    bg = Color(0xFFF8F8F7),
+    card = Color(0xFFFFFFFF),
+    inset = Color(0xFFEEEEEC),
+    itemBg = Color(0xFFF2F2F0),
+    receivedBubble = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFF18181B),
+    textMuted = Color(0xFF71717A),
+    shadowTint = Color(0x14000000),
+    onlinePillBg = Color(0xFFE6F4EA),
+    onlinePillText = Color(0xFF15803D),
     offlinePillBg = Color(0xFFFCE8E6),
-    offlinePillText = Color(0xFFC5221F)
+    offlinePillText = Color(0xFFDC2626)
 )
 
 private val DarkClayPalette = ClayPalette(
-    bg = Color(0xFF151922),
-    card = Color(0xFF1E2430),
-    inset = Color(0xFF161B24),
-    itemBg = Color(0xFF242B38),
-    receivedBubble = Color(0xFF272F3D),
-    textPrimary = Color(0xFFE8EDF5),
-    textMuted = Color(0xFF9AA5B5),
-    shadowTint = Color(0x66070A10),
-    onlinePillBg = Color(0x3334A853),
-    onlinePillText = Color(0xFF81C995),
-    offlinePillBg = Color(0x33EA4335),
-    offlinePillText = Color(0xFFF28B82)
+    bg = Color(0xFF111113),
+    card = Color(0xFF18181B),
+    inset = Color(0xFF222226),
+    itemBg = Color(0xFF1E1E22),
+    receivedBubble = Color(0xFF222226),
+    textPrimary = Color(0xFFF4F4F5),
+    textMuted = Color(0xFFA1A1AA),
+    shadowTint = Color(0x33000000),
+    onlinePillBg = Color(0xFF143321),
+    onlinePillText = Color(0xFF22C55E),
+    offlinePillBg = Color(0xFF3A1A1D),
+    offlinePillText = Color(0xFFF87171)
 )
 
-private val GoogleBlue = Color(0xFF4285F4)
+private val GoogleBlue = Color(0xFF15803D)
 private val GoogleGreen = Color(0xFF34A853)
 private val GoogleRed = Color(0xFFEA4335)
 
@@ -300,7 +308,14 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             onSaveAttachment = vm::saveAttachmentToDownloads,
                             onStartEdit = vm::startEditing,
                             onCancelEdit = vm::cancelEditing,
-                            onDeleteMessage = vm::deleteMessage
+                            onDeleteMessage = vm::deleteMessage,
+                            onToggleReaction = vm::toggleReaction,
+                            onTogglePin = vm::togglePin,
+                            onStartReply = vm::startReply,
+                            onCancelReply = vm::cancelReply,
+                            onInspectInfo = vm::inspectMessageInfo,
+                            onThreadSearchChange = vm::updateThreadSearch,
+                            onTypingChange = vm::notifyTyping
                         )
                     }
                 }
@@ -313,6 +328,27 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onConfirm = { cur, newPw ->
                     vm.changePassword(cur, newPw)
                     showChangePasswordDialog = false
+                }
+            )
+        }
+
+        state.inspectedMessageInfo?.let { info ->
+            AlertDialog(
+                onDismissRequest = vm::dismissMessageInfo,
+                containerColor = palette.card,
+                title = { Text("Message Info", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InfoRowItem("Encryption", "AES-256-GCM (E2EE)", palette)
+                        InfoRowItem("Sent", info.sentAt.ifBlank { "Just now" }, palette)
+                        InfoRowItem("Delivered (✓✓)", info.deliveredAt ?: "Pending", palette)
+                        InfoRowItem("Seen (✓✓)", info.seenAt ?: "Not seen yet", palette)
+                        InfoRowItem("Edited", if (info.edited) "Yes" else "No", palette)
+                        InfoRowItem("Pinned", if (info.pinned) "Yes" else "No", palette)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = vm::dismissMessageInfo) { Text("Close") }
                 }
             )
         }
@@ -839,6 +875,27 @@ private fun UserRowItem(user: UserSummary, onClick: () -> Unit) {
 }
 
 @Composable
+private fun InfoRowItem(label: String, value: String, palette: ClayPalette) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = palette.inset,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, fontSize = 12.sp, color = palette.textMuted)
+            Text(value, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = palette.textPrimary)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ChatScreen(
     state: SafeMessUiState,
     onBack: () -> Unit,
@@ -847,10 +904,20 @@ private fun ChatScreen(
     onSaveAttachment: (ChatBubble) -> Unit,
     onStartEdit: (Long) -> Unit,
     onCancelEdit: () -> Unit,
-    onDeleteMessage: (Long) -> Unit
+    onDeleteMessage: (Long) -> Unit,
+    onToggleReaction: (Long, String) -> Unit,
+    onTogglePin: (Long) -> Unit,
+    onStartReply: (ChatBubble) -> Unit,
+    onCancelReply: () -> Unit,
+    onInspectInfo: (ChatBubble) -> Unit,
+    onThreadSearchChange: (String) -> Unit,
+    onTypingChange: (Boolean) -> Unit
 ) {
     val palette = LocalClayPalette.current
+    val clipboard = LocalClipboardManager.current
     var draft by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var sheetMessage by remember { mutableStateOf<ChatBubble?>(null) }
     val listState = rememberLazyListState()
     val docPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -858,8 +925,17 @@ private fun ChatScreen(
         if (uri != null) onSendAttachment(uri)
     }
 
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.size - 1)
+    val displayedMessages = remember(state.messages, state.threadSearchQuery) {
+        val q = state.threadSearchQuery.trim()
+        if (q.isEmpty()) state.messages
+        else state.messages.filter {
+            it.text.contains(q, ignoreCase = true) ||
+                (it.fileName?.contains(q, ignoreCase = true) == true)
+        }
+    }
+
+    LaunchedEffect(displayedMessages.size) {
+        if (displayedMessages.isNotEmpty()) listState.animateScrollToItem(displayedMessages.size - 1)
     }
 
     Column(
@@ -870,7 +946,7 @@ private fun ChatScreen(
         // Pinned Full-Width Chat TopBar
         Surface(
             color = palette.card,
-            shadowElevation = 4.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -903,277 +979,533 @@ private fun ChatScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = "Key: ${state.peerFingerprint.take(14)}...",
+                            text = if (state.peerTyping) "typing..." else "Key: ${state.peerFingerprint.take(14)}...",
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = palette.textMuted,
+                            fontFamily = if (state.peerTyping) FontFamily.SansSerif else FontFamily.Monospace,
+                            color = if (state.peerTyping) GoogleBlue else palette.textMuted,
                             maxLines = 1
                         )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = palette.onlinePillBg,
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) onThreadSearchChange("")
+                        },
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
-                            imageVector = SafeMessIcons.Lock,
-                            contentDescription = "E2EE",
-                            tint = palette.onlinePillText,
-                            modifier = Modifier.size(12.dp)
+                            imageVector = SafeMessIcons.Search,
+                            contentDescription = "Search chat",
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = "E2EE",
-                            color = palette.onlinePillText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.onlinePillBg,
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = SafeMessIcons.Lock,
+                                contentDescription = "E2EE",
+                                tint = palette.onlinePillText,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "E2EE",
+                                color = palette.onlinePillText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
 
-            HorizontalDivider(color = palette.inset)
-
-            // Message List
-            LazyColumn(
-                state = listState,
+        if (searchOpen) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 10.dp)
+                    .background(palette.card)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(state.messages, key = { it.localKey }) { msg ->
-                    val isMine = msg.sender == state.username
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+                OutlinedTextField(
+                    value = state.threadSearchQuery,
+                    onValueChange = onThreadSearchChange,
+                    placeholder = { Text("Search messages...", fontSize = 13.sp, color = palette.textMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        val pinnedMsgs = state.messages.filter { it.pinned }
+        if (pinnedMsgs.isNotEmpty()) {
+            val latestPin = pinnedMsgs.last()
+            Surface(
+                color = palette.onlinePillBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "📌 ${pinnedMsgs.size} pinned · ${latestPin.text.ifBlank { latestPin.fileName ?: "Attachment" }}",
+                    color = palette.onlinePillText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        HorizontalDivider(color = palette.inset)
+
+        // Message List
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 10.dp)
+        ) {
+            items(displayedMessages, key = { it.localKey }) { msg ->
+                val isMine = msg.sender == state.username
+                val quotedTarget = remember(msg.replyToId, state.messages) {
+                    msg.replyToId?.let { rid -> state.messages.find { it.id == rid } }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = when {
+                            msg.isDecryptionError -> palette.offlinePillBg
+                            isMine -> GoogleBlue
+                            else -> palette.receivedBubble
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 270.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (msg.mediaKind != null) onSaveAttachment(msg)
+                                },
+                                onLongClick = {
+                                    if (!msg.isDecryptionError) sheetMessage = msg
+                                }
+                            )
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (isMine && msg.id > 0L && !msg.isDecryptionError) {
-                                if (msg.mediaKind == null) {
-                                    IconButton(
-                                        onClick = {
-                                            draft = msg.text
-                                            onStartEdit(msg.id)
-                                        },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = SafeMessIcons.Edit,
-                                            contentDescription = "Edit",
-                                            tint = palette.textMuted,
-                                            modifier = Modifier.size(15.dp)
+                        Column {
+                            if (quotedTarget != null) {
+                                Surface(
+                                    color = if (isMine) Color(0x26FFFFFF) else palette.inset,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                        Text(
+                                            text = if (quotedTarget.sender == state.username) "You" else quotedTarget.sender,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isMine) Color.White else GoogleBlue
+                                        )
+                                        Text(
+                                            text = quotedTarget.text.ifBlank { quotedTarget.fileName ?: "Attachment" },
+                                            fontSize = 11.sp,
+                                            color = if (isMine) Color(0xFFE6F4EA) else palette.textMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-                                IconButton(
-                                    onClick = { onDeleteMessage(msg.id) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = SafeMessIcons.Delete,
-                                        contentDescription = "Delete",
-                                        tint = GoogleRed,
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                 }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = when {
-                                    msg.isDecryptionError -> palette.offlinePillBg
-                                    isMine -> GoogleBlue
-                                    else -> palette.receivedBubble
-                                },
-                                modifier = Modifier.widthIn(max = 260.dp)
-                            ) {
-                                if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
-                                    val imgBmp = remember(msg.mediaBase64) {
-                                        runCatching {
-                                            val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
-                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                        }.getOrNull()
-                                    }
-                                    if (imgBmp != null) {
-                                        Column(modifier = Modifier.padding(6.dp)) {
-                                            Image(
-                                                bitmap = imgBmp,
-                                                contentDescription = msg.fileName ?: "Photo",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(210.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable { onSaveAttachment(msg) }
-                                            )
-                                        }
-                                    } else {
-                                        Text(
-                                            text = "[Invalid image]",
-                                            color = if (isMine) Color.White else palette.textPrimary,
-                                            modifier = Modifier.padding(12.dp)
-                                        )
-                                    }
-                                } else if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clickable { onSaveAttachment(msg) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = SafeMessIcons.Document,
-                                            contentDescription = "Document",
-                                            tint = if (isMine) Color.White else GoogleBlue,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                                            Text(
-                                                text = msg.fileName ?: "Document",
-                                                color = if (isMine) Color.White else palette.textPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
-                                            Text(
-                                                text = formatFileSize(msg.fileSize),
-                                                color = if (isMine) Color(0xFFDDE8FF) else palette.textMuted,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = SafeMessIcons.Download,
-                                            contentDescription = "Save",
-                                            tint = if (isMine) Color.White else GoogleBlue,
-                                            modifier = Modifier.size(20.dp)
+                            if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
+                                val imgBmp = remember(msg.mediaBase64) {
+                                    runCatching {
+                                        val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                if (imgBmp != null) {
+                                    Column(modifier = Modifier.padding(6.dp)) {
+                                        Image(
+                                            bitmap = imgBmp,
+                                            contentDescription = msg.fileName ?: "Photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(210.dp)
+                                                .clip(RoundedCornerShape(12.dp))
                                         )
                                     }
                                 } else {
                                     Text(
-                                        text = msg.text,
-                                        color = when {
-                                            msg.isDecryptionError -> palette.offlinePillText
-                                            isMine -> Color.White
-                                            else -> palette.textPrimary
-                                        },
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                        text = "[Invalid image]",
+                                        color = if (isMine) Color.White else palette.textPrimary,
+                                        modifier = Modifier.padding(12.dp)
                                     )
+                                }
+                            } else if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = SafeMessIcons.Document,
+                                        contentDescription = "Document",
+                                        tint = if (isMine) Color.White else GoogleBlue,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                                        Text(
+                                            text = msg.fileName ?: "Document",
+                                            color = if (isMine) Color.White else palette.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = formatFileSize(msg.fileSize),
+                                            color = if (isMine) Color(0xFFDDE8FF) else palette.textMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = SafeMessIcons.Download,
+                                        contentDescription = "Save",
+                                        tint = if (isMine) Color.White else GoogleBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            } else {
+                                val formatted = remember(msg.text, isMine) {
+                                    buildAnnotatedString {
+                                        val parts = msg.text.split(Regex("(?=`[^`]+`)|(?<=`[^`]+`)"))
+                                        for (part in parts) {
+                                            if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+                                                withStyle(
+                                                    SpanStyle(
+                                                        fontFamily = FontFamily.Monospace,
+                                                        background = if (isMine) Color(0x33FFFFFF) else Color(0x18000000)
+                                                    )
+                                                ) {
+                                                    append(part.substring(1, part.length - 1))
+                                                }
+                                            } else {
+                                                append(part)
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = formatted,
+                                    color = when {
+                                        msg.isDecryptionError -> palette.offlinePillText
+                                        isMine -> Color.White
+                                        else -> palette.textPrimary
+                                    },
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (msg.reactions.isNotEmpty() && msg.id > 0L) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 3.dp)
+                        ) {
+                            msg.reactions.forEach { (emoji, users) ->
+                                if (users.isNotEmpty()) {
+                                    val active = state.username in users
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (active) palette.onlinePillBg else palette.card,
+                                        modifier = Modifier.clickable { onToggleReaction(msg.id, emoji) }
+                                    ) {
+                                        Text(
+                                            text = "$emoji ${users.size}",
+                                            fontSize = 11.sp,
+                                            color = if (active) palette.onlinePillText else palette.textPrimary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val shortTs = if (msg.timestamp.length >= 16) msg.timestamp.substring(11, 16) else msg.timestamp
                         Text(
-                            text = "${if (isMine) "You" else msg.sender} · ${msg.timestamp}${if (msg.edited) " · edited" else ""}",
+                            text = "$shortTs${if (msg.edited) " · edited" else ""}${if (msg.pinned) " · 📌" else ""}",
                             fontSize = 10.sp,
                             color = palette.textMuted
                         )
-                    }
-                }
-            }
-
-            if (state.editingMessageId != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0x1F4285F4))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Editing message...", color = GoogleBlue, fontSize = 12.sp)
-                    IconButton(
-                        onClick = {
-                            draft = ""
-                            onCancelEdit()
-                        },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = SafeMessIcons.Close,
-                            contentDescription = "Cancel edit",
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            // Pinned Bottom Composer
-            Surface(
-                color = palette.card,
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { docPicker.launch(arrayOf("*/*")) },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.itemBg)
-                    ) {
-                        Icon(
-                            imageVector = SafeMessIcons.AttachFile,
-                            contentDescription = "Attach photo or document",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = { Text("Encrypted message...", fontSize = 14.sp, color = palette.textMuted) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(22.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.inset,
-                            unfocusedContainerColor = palette.inset,
-                            focusedTextColor = palette.textPrimary,
-                            unfocusedTextColor = palette.textPrimary,
-                            focusedBorderColor = GoogleBlue,
-                            unfocusedBorderColor = Color.Transparent
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = {
-                            onSend(draft)
-                            draft = ""
-                        },
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(GoogleBlue)
-                    ) {
-                        Icon(
-                            imageVector = SafeMessIcons.Send,
-                            contentDescription = "Send",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (isMine) {
+                            val tickText = when {
+                                msg.seenAt != null -> "✓✓"
+                                msg.deliveredAt != null -> "✓✓"
+                                else -> "✓"
+                            }
+                            val tickColor = if (msg.seenAt != null) Color(0xFF22C55E) else palette.textMuted
+                            Text(
+                                text = tickText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = tickColor
+                            )
+                        }
                     }
                 }
             }
         }
+
+        state.replyingToBubble?.let { replyTarget ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.onlinePillBg)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Replying to ${if (replyTarget.sender == state.username) "yourself" else replyTarget.sender}",
+                        color = palette.onlinePillText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = replyTarget.text.ifBlank { replyTarget.fileName ?: "Attachment" },
+                        color = palette.textMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onCancelReply, modifier = Modifier.size(24.dp)) {
+                    Icon(
+                        imageVector = SafeMessIcons.Close,
+                        contentDescription = "Cancel reply",
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        if (state.editingMessageId != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.onlinePillBg)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Editing message...", color = palette.onlinePillText, fontSize = 12.sp)
+                IconButton(
+                    onClick = {
+                        draft = ""
+                        onCancelEdit()
+                    },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = SafeMessIcons.Close,
+                        contentDescription = "Cancel edit",
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        // Pinned Bottom Composer
+        Surface(
+            color = palette.card,
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { docPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.itemBg)
+                ) {
+                    Icon(
+                        imageVector = SafeMessIcons.AttachFile,
+                        contentDescription = "Attach photo or document",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        onTypingChange(it.isNotBlank())
+                    },
+                    placeholder = { Text("Encrypted message...", fontSize = 14.sp, color = palette.textMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = palette.inset,
+                        unfocusedContainerColor = palette.inset,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = GoogleBlue,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        onTypingChange(false)
+                        onSend(draft)
+                        draft = ""
+                    },
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(GoogleBlue)
+                ) {
+                    Icon(
+                        imageVector = SafeMessIcons.Send,
+                        contentDescription = "Send",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    sheetMessage?.let { msg ->
+        val isMine = msg.sender == state.username
+        AlertDialog(
+            onDismissRequest = { sheetMessage = null },
+            containerColor = palette.card,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf("👍", "🎯", "👀", "✓", "⚡").forEach { emoji ->
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.inset,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clickable {
+                                    if (msg.id > 0L) onToggleReaction(msg.id, emoji)
+                                    sheetMessage = null
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(emoji, fontSize = 18.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            onStartReply(msg)
+                            sheetMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("↩ Reply", color = palette.textPrimary, modifier = Modifier.fillMaxWidth()) }
+
+                    if (msg.mediaKind == null) {
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(msg.text))
+                                sheetMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("⧉ Copy Text", color = palette.textPrimary, modifier = Modifier.fillMaxWidth()) }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            onInspectInfo(msg)
+                            sheetMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("ⓘ Message Info (Sent / Delivered / Seen)", color = palette.textPrimary, modifier = Modifier.fillMaxWidth()) }
+
+                    if (msg.id > 0L) {
+                        TextButton(
+                            onClick = {
+                                onTogglePin(msg.id)
+                                sheetMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (msg.pinned) "📌 Unpin Message" else "📌 Pin Message", color = palette.textPrimary, modifier = Modifier.fillMaxWidth()) }
+                    }
+
+                    if (isMine && msg.id > 0L && msg.mediaKind == null) {
+                        TextButton(
+                            onClick = {
+                                draft = msg.text
+                                onStartEdit(msg.id)
+                                sheetMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("✎ Edit Message", color = palette.textPrimary, modifier = Modifier.fillMaxWidth()) }
+                    }
+
+                    if (isMine && msg.id > 0L) {
+                        TextButton(
+                            onClick = {
+                                onDeleteMessage(msg.id)
+                                sheetMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("🗑 Delete Message", color = GoogleRed, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sheetMessage = null }) { Text("Close") }
+            }
+        )
+    }
 }
 
 private fun formatFileSize(bytes: Long): String {

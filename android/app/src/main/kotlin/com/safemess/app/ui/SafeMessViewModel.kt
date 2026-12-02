@@ -29,8 +29,10 @@ import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.AppVersionInfo
+import com.safemess.app.network.MessageInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
+import com.safemess.app.network.WireMessage
 import com.safemess.app.network.WsEvent
 import com.safemess.app.service.SafeMessNotificationService
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +63,12 @@ data class ChatBubble(
     val fileName: String? = null,
     val mimeType: String? = null,
     val fileSize: Long = 0L,
-    val mediaBase64: String? = null
+    val mediaBase64: String? = null,
+    val deliveredAt: String? = null,
+    val seenAt: String? = null,
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pinned: Boolean = false,
+    val replyToId: Long? = null
 )
 
 enum class AppScreen {
@@ -91,6 +98,10 @@ data class SafeMessUiState(
     val users: List<UserSummary> = emptyList(),
     val messages: List<ChatBubble> = emptyList(),
     val editingMessageId: Long? = null,
+    val replyingToBubble: ChatBubble? = null,
+    val peerTyping: Boolean = false,
+    val threadSearchQuery: String = "",
+    val inspectedMessageInfo: MessageInfo? = null,
     val availableUpdate: AppVersionInfo? = null,
     val isDownloadingUpdate: Boolean = false,
     val updateProgress: Float = 0f
@@ -564,13 +575,20 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             plaintext = plain,
                             timestamp = item.timestamp,
                             edited = item.edited,
-                            iv = item.iv
+                            iv = item.iv,
+                            deliveredAt = item.deliveredAt,
+                            seenAt = item.seenAt,
+                            reactions = item.reactions,
+                            pinned = item.pinned,
+                            replyToId = item.replyToId
                         )
                         if (bubble.mediaKind != null) {
                             saveBubbleToMediaCache(state.username, state.peerUsername, bubble)
                             if (item.sender != state.username) {
                                 ackMediaViaWsOrHttp(state.serverUrl, item.id)
                             }
+                        } else if (item.sender != state.username && item.deliveredAt == null) {
+                            ackMediaViaWsOrHttp(state.serverUrl, item.id)
                         }
                         bubble
                     } catch (_: Exception) {
@@ -632,6 +650,59 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             }
+            is WsEvent.Status -> {
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id == event.id) {
+                                b.copy(
+                                    deliveredAt = event.deliveredAt ?: b.deliveredAt,
+                                    seenAt = event.seenAt ?: b.seenAt
+                                )
+                            } else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Seen -> {
+                if (event.peer != _uiState.value.peerUsername) return
+                val idSet = event.ids.toSet()
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id in idSet) {
+                                b.copy(
+                                    seenAt = event.seenAt,
+                                    deliveredAt = b.deliveredAt ?: event.seenAt
+                                )
+                            } else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Reaction -> {
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id == event.id) b.copy(reactions = event.reactions) else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Pinned -> {
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id == event.id) b.copy(pinned = event.pinned) else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Typing -> {
+                if (event.sender == _uiState.value.peerUsername) {
+                    _uiState.update { it.copy(peerTyping = event.isTyping) }
+                }
+            }
             is WsEvent.Message -> {
                 val wireMsg = event.msg
                 val currentPeer = _uiState.value.peerUsername
@@ -654,7 +725,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         plaintext = plain,
                         timestamp = wireMsg.timestamp,
                         edited = wireMsg.edited,
-                        iv = wireMsg.iv
+                        iv = wireMsg.iv,
+                        deliveredAt = wireMsg.deliveredAt,
+                        seenAt = wireMsg.seenAt,
+                        reactions = wireMsg.reactions,
+                        pinned = wireMsg.pinned,
+                        replyToId = wireMsg.replyToId
                     )
                 } catch (_: Exception) {
                     ChatBubble(
@@ -674,12 +750,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }
                     showMessageNotification(wireMsg.sender, preview)
                 }
+                val st = _uiState.value
                 if (bubble.mediaKind != null) {
-                    val st = _uiState.value
                     saveBubbleToMediaCache(st.username, currentPeer, bubble)
-                    ackMediaViaWsOrHttp(st.serverUrl, wireMsg.id)
                 }
-                _uiState.update { state -> state.copy(messages = state.messages + bubble) }
+                ackMediaViaWsOrHttp(st.serverUrl, wireMsg.id)
+                if (isAppForeground) {
+                    sendSeenAck(st.serverUrl, currentPeer)
+                }
+                _uiState.update { state -> state.copy(peerTyping = false, messages = state.messages + bubble) }
             }
         }
     }
@@ -720,7 +799,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             plaintext = plain,
                             timestamp = item.timestamp,
                             edited = item.edited,
-                            iv = item.iv
+                            iv = item.iv,
+                            deliveredAt = item.deliveredAt,
+                            seenAt = item.seenAt,
+                            reactions = item.reactions,
+                            pinned = item.pinned,
+                            replyToId = item.replyToId
                         )
                         if (bubble.mediaKind != null) {
                             saveBubbleToMediaCache(state.username, peerUsername, bubble)
@@ -754,17 +838,137 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         hasSharedSecret = true,
                         messages = merged,
                         editingMessageId = null,
+                        replyingToBubble = null,
+                        peerTyping = false,
+                        threadSearchQuery = "",
                         isBusy = false
                     )
                 }
+                sendSeenAck(state.serverUrl, peerUsername)
             } catch (e: Exception) {
                 setError(e.message ?: "Could not open chat")
             }
         }
     }
 
+    fun startReply(bubble: ChatBubble) {
+        _uiState.update { it.copy(editingMessageId = null, replyingToBubble = bubble) }
+    }
+
+    fun cancelReply() {
+        _uiState.update { it.copy(replyingToBubble = null) }
+    }
+
+    fun updateThreadSearch(query: String) {
+        _uiState.update { it.copy(threadSearchQuery = query) }
+    }
+
+    fun notifyTyping(isTyping: Boolean) {
+        val peer = _uiState.value.peerUsername
+        if (peer.isBlank()) return
+        webSocket?.send(JSONObject().apply {
+            put("type", "typing")
+            put("recipient", peer)
+            put("is_typing", isTyping)
+        }.toString())
+    }
+
+    fun toggleReaction(messageId: Long, emoji: String) {
+        if (messageId <= 0L) return
+        val ws = webSocket
+        val sent = ws?.send(JSONObject().apply {
+            put("type", "react")
+            put("id", messageId)
+            put("emoji", emoji)
+        }.toString()) == true
+        if (!sent) {
+            val state = _uiState.value
+            viewModelScope.launch {
+                runCatching {
+                    val updated = api.reactToMessage(state.serverUrl, authToken, messageId, emoji)
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == messageId) b.copy(reactions = updated) else b })
+                    }
+                }
+            }
+        }
+    }
+
+    fun togglePin(messageId: Long) {
+        if (messageId <= 0L) return
+        val ws = webSocket
+        val sent = ws?.send(JSONObject().apply {
+            put("type", "pin")
+            put("id", messageId)
+        }.toString()) == true
+        if (!sent) {
+            val state = _uiState.value
+            viewModelScope.launch {
+                runCatching {
+                    val pinned = api.pinMessage(state.serverUrl, authToken, messageId)
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == messageId) b.copy(pinned = pinned) else b })
+                    }
+                }
+            }
+        }
+    }
+
+    fun inspectMessageInfo(bubble: ChatBubble) {
+        val state = _uiState.value
+        if (bubble.id <= 0L) {
+            _uiState.update {
+                it.copy(
+                    inspectedMessageInfo = MessageInfo(
+                        id = 0L,
+                        sender = bubble.sender,
+                        recipient = state.peerUsername,
+                        sentAt = bubble.timestamp,
+                        deliveredAt = bubble.deliveredAt,
+                        seenAt = bubble.seenAt,
+                        edited = bubble.edited,
+                        pinned = bubble.pinned,
+                        reactions = bubble.reactions
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val info = runCatching { api.getMessageInfo(state.serverUrl, authToken, bubble.id) }.getOrElse {
+                MessageInfo(
+                    id = bubble.id,
+                    sender = bubble.sender,
+                    recipient = if (bubble.sender == state.username) state.peerUsername else state.username,
+                    sentAt = bubble.timestamp,
+                    deliveredAt = bubble.deliveredAt,
+                    seenAt = bubble.seenAt,
+                    edited = bubble.edited,
+                    pinned = bubble.pinned,
+                    reactions = bubble.reactions
+                )
+            }
+            _uiState.update { it.copy(inspectedMessageInfo = info) }
+        }
+    }
+
+    fun dismissMessageInfo() {
+        _uiState.update { it.copy(inspectedMessageInfo = null) }
+    }
+
+    private fun sendSeenAck(serverUrl: String, peerUsername: String) {
+        val ws = webSocket
+        val sent = ws?.send(JSONObject().apply {
+            put("type", "seen_ack")
+            put("peer", peerUsername)
+        }.toString()) == true
+        if (!sent && authToken.isNotBlank()) {
+            viewModelScope.launch { api.markMessagesSeen(serverUrl, authToken, peerUsername) }
+        }
+    }
+
     fun startEditing(messageId: Long) {
-        _uiState.update { it.copy(editingMessageId = messageId) }
+        _uiState.update { it.copy(editingMessageId = messageId, replyingToBubble = null) }
     }
 
     fun cancelEditing() {
@@ -817,11 +1021,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val ws = webSocket ?: return setError("WebSocket not connected.")
         try {
             val encrypted = crypto.encrypt(secret, trimmed)
+            val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
             val payload = JSONObject().apply {
                 put("sender", state.username)
                 put("recipient", state.peerUsername)
                 put("ciphertext", encrypted.ciphertext)
                 put("iv", encrypted.iv)
+                if (replyId != null) put("reply_to_id", replyId)
             }
             val sent = ws.send(payload.toString())
             if (!sent) {
@@ -836,9 +1042,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 sender = state.username,
                 text = trimmed,
                 timestamp = "Just now",
-                iv = encrypted.iv
+                iv = encrypted.iv,
+                replyToId = replyId
             )
-            _uiState.update { it.copy(messages = it.messages + localBubble) }
+            _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
         } catch (e: Exception) {
             setError("Encryption failed: ${e.message}")
         }
@@ -851,7 +1058,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         plaintext: String,
         timestamp: String,
         edited: Boolean,
-        iv: String
+        iv: String,
+        deliveredAt: String? = null,
+        seenAt: String? = null,
+        reactions: Map<String, List<String>> = emptyMap(),
+        pinned: Boolean = false,
+        replyToId: Long? = null
     ): ChatBubble {
         if (plaintext.startsWith("{")) {
             val obj = runCatching { JSONObject(plaintext) }.getOrNull()
@@ -868,7 +1080,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     fileName = obj.optString("name", "attachment"),
                     mimeType = obj.optString("mime", "application/octet-stream"),
                     fileSize = obj.optLong("size", 0L),
-                    mediaBase64 = obj.getString("data")
+                    mediaBase64 = obj.getString("data"),
+                    deliveredAt = deliveredAt,
+                    seenAt = seenAt,
+                    reactions = reactions,
+                    pinned = pinned,
+                    replyToId = replyToId
                 )
             }
         }
@@ -879,7 +1096,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             text = plaintext,
             timestamp = timestamp,
             edited = edited,
-            iv = iv
+            iv = iv,
+            deliveredAt = deliveredAt,
+            seenAt = seenAt,
+            reactions = reactions,
+            pinned = pinned,
+            replyToId = replyToId
         )
     }
 

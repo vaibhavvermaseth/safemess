@@ -128,6 +128,11 @@ def init_db() -> None:
                     iv TEXT NOT NULL,
                     edited INTEGER NOT NULL DEFAULT 0,
                     is_media INTEGER NOT NULL DEFAULT 0,
+                    delivered_at DATETIME DEFAULT NULL,
+                    seen_at DATETIME DEFAULT NULL,
+                    reactions_json TEXT NOT NULL DEFAULT '{}',
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    reply_to_id INTEGER DEFAULT NULL,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -137,6 +142,16 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
             if "is_media" not in msg_cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN is_media INTEGER NOT NULL DEFAULT 0")
+            if "delivered_at" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN delivered_at DATETIME DEFAULT NULL")
+            if "seen_at" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN seen_at DATETIME DEFAULT NULL")
+            if "reactions_json" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '{}'")
+            if "pinned" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            if "reply_to_id" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
 
             conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
 
@@ -299,9 +314,133 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="safeMess Zero-Knowledge E2EE Backend",
-    version="1.4.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
+
+
+class ReactRequest(BaseModel):
+    emoji: str
+
+    @field_validator("emoji")
+    @classmethod
+    def validate_emoji(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 16:
+            raise ValueError("Invalid emoji")
+        return cleaned
+
+
+class MarkSeenRequest(BaseModel):
+    peer: str
+
+    @field_validator("peer")
+    @classmethod
+    def validate_peer(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Peer username must not be empty")
+        return cleaned
+
+
+def _parse_reactions(raw: Optional[str]) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _serialize_message(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "sender": row["sender"],
+        "recipient": row["recipient"],
+        "ciphertext": row["ciphertext"],
+        "iv": row["iv"],
+        "edited": bool(row["edited"]),
+        "is_media": bool(row["is_media"]),
+        "delivered_at": row["delivered_at"],
+        "seen_at": row["seen_at"],
+        "reactions": _parse_reactions(row["reactions_json"]),
+        "pinned": bool(row["pinned"]),
+        "reply_to_id": row["reply_to_id"],
+        "timestamp": row["timestamp"],
+    }
+
+
+def _toggle_reaction_in_db(conn: sqlite3.Connection, message_id: int, username: str, emoji: str) -> Optional[dict]:
+    row = conn.execute(
+        "SELECT id, sender, recipient, reactions_json FROM messages WHERE id = ?",
+        (message_id,),
+    ).fetchone()
+    if row is None or username not in (row["sender"], row["recipient"]):
+        return None
+    reactions = _parse_reactions(row["reactions_json"])
+    users = list(reactions.get(emoji, []))
+    if username in users:
+        users.remove(username)
+    else:
+        users.append(username)
+    if users:
+        reactions[emoji] = users
+    else:
+        reactions.pop(emoji, None)
+    with conn:
+        conn.execute(
+            "UPDATE messages SET reactions_json = ? WHERE id = ?",
+            (json.dumps(reactions), message_id),
+        )
+    return {
+        "id": message_id,
+        "sender": row["sender"],
+        "recipient": row["recipient"],
+        "reactions": reactions,
+    }
+
+
+def _toggle_pin_in_db(conn: sqlite3.Connection, message_id: int, username: str) -> Optional[dict]:
+    row = conn.execute(
+        "SELECT id, sender, recipient, pinned FROM messages WHERE id = ?",
+        (message_id,),
+    ).fetchone()
+    if row is None or username not in (row["sender"], row["recipient"]):
+        return None
+    new_pinned = 0 if row["pinned"] else 1
+    with conn:
+        conn.execute("UPDATE messages SET pinned = ? WHERE id = ?", (new_pinned, message_id))
+    return {
+        "id": message_id,
+        "sender": row["sender"],
+        "recipient": row["recipient"],
+        "pinned": bool(new_pinned),
+    }
+
+
+def _mark_seen_in_db(conn: sqlite3.Connection, viewer: str, peer: str) -> tuple[list[int], str]:
+    rows = conn.execute(
+        """
+        SELECT id FROM messages
+        WHERE sender = ? AND recipient = ? AND seen_at IS NULL
+        """,
+        (peer, viewer),
+    ).fetchall()
+    ids = [r["id"] for r in rows]
+    now_str = conn.execute("SELECT CURRENT_TIMESTAMP AS ts").fetchone()["ts"]
+    if ids:
+        with conn:
+            conn.execute(
+                """
+                UPDATE messages
+                SET seen_at = ?,
+                    delivered_at = COALESCE(delivered_at, ?)
+                WHERE sender = ? AND recipient = ? AND seen_at IS NULL
+                """,
+                (now_str, now_str, peer, viewer),
+            )
+    return ids, now_str
 
 app.add_middleware(
     CORSMiddleware,
@@ -661,6 +800,41 @@ def get_public_key(username: str) -> dict:
     }
 
 
+@app.get("/api/messages/{message_id:int}/info")
+def get_message_info(
+    message_id: int,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, sender, recipient, edited, is_media, delivered_at, seen_at,
+                   reactions_json, pinned, reply_to_id, timestamp
+            FROM messages WHERE id = ?
+            """,
+            (message_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or current_user not in (row["sender"], row["recipient"]):
+        raise HTTPException(status_code=404, detail="Message not found")
+    return {
+        "id": row["id"],
+        "sender": row["sender"],
+        "recipient": row["recipient"],
+        "sent_at": row["timestamp"],
+        "delivered_at": row["delivered_at"],
+        "seen_at": row["seen_at"],
+        "edited": bool(row["edited"]),
+        "is_media": bool(row["is_media"]),
+        "pinned": bool(row["pinned"]),
+        "reply_to_id": row["reply_to_id"],
+        "reactions": _parse_reactions(row["reactions_json"]),
+    }
+
+
 @app.get("/api/messages/{user1}/{user2}")
 def get_message_history(
     user1: str,
@@ -679,7 +853,8 @@ def get_message_history(
     try:
         rows = conn.execute(
             """
-            SELECT id, sender, recipient, ciphertext, iv, edited, is_media, timestamp
+            SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
+                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
             FROM messages
             WHERE (sender = ? AND recipient = ?)
                OR (sender = ? AND recipient = ?)
@@ -687,46 +862,119 @@ def get_message_history(
             """,
             (u1, u2, u2, u1),
         ).fetchall()
+        now_str = conn.execute("SELECT CURRENT_TIMESTAMP AS ts").fetchone()["ts"]
+        with conn:
+            conn.execute(
+                """
+                UPDATE messages
+                SET delivered_at = COALESCE(delivered_at, ?)
+                WHERE recipient = ? AND sender = ? AND delivered_at IS NULL
+                """,
+                (now_str, current_user, u2 if current_user == u1 else u1),
+            )
     finally:
         conn.close()
 
-    return {
-        "messages": [
-            {
-                "id": row["id"],
-                "sender": row["sender"],
-                "recipient": row["recipient"],
-                "ciphertext": row["ciphertext"],
-                "iv": row["iv"],
-                "edited": bool(row["edited"]),
-                "is_media": bool(row["is_media"]),
-                "timestamp": row["timestamp"],
-            }
-            for row in rows
-        ]
-    }
+    return {"messages": [_serialize_message(row) for row in rows]}
 
 
 @app.post("/api/messages/{message_id}/ack-delivered")
-def ack_media_delivered(
+async def ack_media_delivered(
     message_id: int,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
-    """Deletes a temporary store-and-forward media message once recipient downloads it."""
+    """Marks message delivered and deletes temporary store-and-forward media once recipient downloads it."""
     current_user = require_auth_user(authorization)
+    sender_to_notify = None
+    now_str = None
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT id, recipient, is_media FROM messages WHERE id = ?",
+            "SELECT id, sender, recipient, is_media FROM messages WHERE id = ?",
             (message_id,),
         ).fetchone()
-        if row is not None and row["recipient"] == current_user and row["is_media"] == 1:
-            with conn:
-                conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
-            conn.execute("PRAGMA incremental_vacuum(500)")
+        if row is not None and row["recipient"] == current_user:
+            now_str = conn.execute("SELECT CURRENT_TIMESTAMP AS ts").fetchone()["ts"]
+            sender_to_notify = row["sender"]
+            if row["is_media"] == 1:
+                with conn:
+                    conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+                conn.execute("PRAGMA incremental_vacuum(500)")
+            else:
+                with conn:
+                    conn.execute(
+                        "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?",
+                        (now_str, message_id),
+                    )
     finally:
         conn.close()
+
+    if sender_to_notify and sender_to_notify != current_user:
+        await manager.send_personal_json(
+            sender_to_notify,
+            {"type": "message_status", "id": message_id, "delivered_at": now_str},
+        )
     return {"status": "ok", "deleted_media_id": message_id}
+
+
+@app.post("/api/messages/mark-seen")
+async def mark_messages_seen(
+    payload: MarkSeenRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        ids, now_str = _mark_seen_in_db(conn, current_user, payload.peer)
+    finally:
+        conn.close()
+    if ids and payload.peer != current_user:
+        await manager.send_personal_json(
+            payload.peer,
+            {"type": "messages_seen", "peer": current_user, "ids": ids, "seen_at": now_str},
+        )
+    return {"status": "ok", "ids": ids, "seen_at": now_str}
+
+
+@app.post("/api/messages/{message_id}/react")
+async def react_to_message(
+    message_id: int,
+    payload: ReactRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        res = _toggle_reaction_in_db(conn, message_id, current_user, payload.emoji)
+    finally:
+        conn.close()
+    if res is None:
+        raise HTTPException(status_code=404, detail="Message not found or not authorized")
+    event = {"type": "message_reaction", "id": message_id, "reactions": res["reactions"]}
+    peer = res["recipient"] if res["sender"] == current_user else res["sender"]
+    if peer != current_user:
+        await manager.send_personal_json(peer, event)
+    return {"status": "ok", **event}
+
+
+@app.post("/api/messages/{message_id}/pin")
+async def pin_message(
+    message_id: int,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        res = _toggle_pin_in_db(conn, message_id, current_user)
+    finally:
+        conn.close()
+    if res is None:
+        raise HTTPException(status_code=404, detail="Message not found or not authorized")
+    event = {"type": "message_pinned", "id": message_id, "pinned": res["pinned"]}
+    peer = res["recipient"] if res["sender"] == current_user else res["sender"]
+    if peer != current_user:
+        await manager.send_personal_json(peer, event)
+    return {"status": "ok", **event}
 
 
 @app.put("/api/messages/{message_id}")
@@ -891,24 +1139,105 @@ async def websocket_endpoint(
             if data.get("type") == "delivered_ack":
                 msg_id = int(data.get("id", 0) or 0)
                 if msg_id > 0:
+                    sender_to_notify = None
+                    now_str = None
                     conn = get_db_connection()
                     try:
                         row = conn.execute(
-                            "SELECT id, recipient, is_media FROM messages WHERE id = ?",
+                            "SELECT id, sender, recipient, is_media FROM messages WHERE id = ?",
                             (msg_id,),
                         ).fetchone()
-                        if row is not None and row["recipient"] == cleaned_user and row["is_media"] == 1:
-                            with conn:
-                                conn.execute("DELETE FROM messages WHERE id = ?", (msg_id,))
-                            conn.execute("PRAGMA incremental_vacuum(500)")
+                        if row is not None and row["recipient"] == cleaned_user:
+                            now_str = conn.execute("SELECT CURRENT_TIMESTAMP AS ts").fetchone()["ts"]
+                            sender_to_notify = row["sender"]
+                            if row["is_media"] == 1:
+                                with conn:
+                                    conn.execute("DELETE FROM messages WHERE id = ?", (msg_id,))
+                                conn.execute("PRAGMA incremental_vacuum(500)")
+                            else:
+                                with conn:
+                                    conn.execute(
+                                        "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?",
+                                        (now_str, msg_id),
+                                    )
                     finally:
                         conn.close()
+                    if sender_to_notify and sender_to_notify != cleaned_user:
+                        await manager.send_personal_json(
+                            sender_to_notify,
+                            {"type": "message_status", "id": msg_id, "delivered_at": now_str},
+                        )
+                continue
+
+            if data.get("type") == "seen_ack":
+                peer = str(data.get("peer", "")).strip()
+                if peer:
+                    conn = get_db_connection()
+                    try:
+                        ids, now_str = _mark_seen_in_db(conn, cleaned_user, peer)
+                    finally:
+                        conn.close()
+                    if ids and peer != cleaned_user:
+                        await manager.send_personal_json(
+                            peer,
+                            {"type": "messages_seen", "peer": cleaned_user, "ids": ids, "seen_at": now_str},
+                        )
+                continue
+
+            if data.get("type") == "react":
+                msg_id = int(data.get("id", 0) or 0)
+                emoji = str(data.get("emoji", "")).strip()
+                if msg_id > 0 and emoji and len(emoji) <= 16:
+                    conn = get_db_connection()
+                    try:
+                        res = _toggle_reaction_in_db(conn, msg_id, cleaned_user, emoji)
+                    finally:
+                        conn.close()
+                    if res is not None:
+                        ev = {"type": "message_reaction", "id": msg_id, "reactions": res["reactions"]}
+                        await manager.send_personal_json(res["sender"], ev)
+                        if res["recipient"] != res["sender"]:
+                            await manager.send_personal_json(res["recipient"], ev)
+                continue
+
+            if data.get("type") == "pin":
+                msg_id = int(data.get("id", 0) or 0)
+                if msg_id > 0:
+                    conn = get_db_connection()
+                    try:
+                        res = _toggle_pin_in_db(conn, msg_id, cleaned_user)
+                    finally:
+                        conn.close()
+                    if res is not None:
+                        ev = {"type": "message_pinned", "id": msg_id, "pinned": res["pinned"]}
+                        await manager.send_personal_json(res["sender"], ev)
+                        if res["recipient"] != res["sender"]:
+                            await manager.send_personal_json(res["recipient"], ev)
+                continue
+
+            if data.get("type") == "typing":
+                peer = str(data.get("recipient", "")).strip()
+                if peer and peer != cleaned_user:
+                    await manager.send_personal_json(
+                        peer,
+                        {
+                            "type": "typing",
+                            "sender": cleaned_user,
+                            "is_typing": bool(data.get("is_typing", False)),
+                        },
+                    )
                 continue
 
             recipient = str(data.get("recipient", "")).strip()
             ciphertext = str(data.get("ciphertext", "")).strip()
             iv = str(data.get("iv", "")).strip()
             is_media = bool(data.get("is_media", False)) or len(ciphertext) > 8192
+            reply_to_id = data.get("reply_to_id")
+            if reply_to_id is not None:
+                try:
+                    reply_to_id = int(reply_to_id)
+                except Exception:
+                    reply_to_id = None
 
             if not recipient or not ciphertext or not iv:
                 await websocket.send_json(
@@ -932,14 +1261,18 @@ async def websocket_endpoint(
                 with conn:
                     cursor = conn.execute(
                         """
-                        INSERT INTO messages (sender, recipient, ciphertext, iv, is_media)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
-                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0),
+                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0, reply_to_id),
                     )
                     msg_id = cursor.lastrowid
                 row = conn.execute(
-                    "SELECT id, sender, recipient, ciphertext, iv, edited, is_media, timestamp FROM messages WHERE id = ?",
+                    """
+                    SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
+                           delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
+                    FROM messages WHERE id = ?
+                    """,
                     (msg_id,),
                 ).fetchone()
             finally:
@@ -947,14 +1280,7 @@ async def websocket_endpoint(
 
             outbound = {
                 "type": "message",
-                "id": row["id"],
-                "sender": row["sender"],
-                "recipient": row["recipient"],
-                "ciphertext": row["ciphertext"],
-                "iv": row["iv"],
-                "edited": bool(row["edited"]),
-                "is_media": bool(row["is_media"]),
-                "timestamp": row["timestamp"],
+                **_serialize_message(row),
             }
 
             if recipient != cleaned_user:
