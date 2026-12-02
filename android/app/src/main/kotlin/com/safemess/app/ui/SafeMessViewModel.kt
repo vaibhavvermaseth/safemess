@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -91,7 +92,8 @@ data class SafeMessUiState(
     val messages: List<ChatBubble> = emptyList(),
     val editingMessageId: Long? = null,
     val availableUpdate: AppVersionInfo? = null,
-    val isDownloadingUpdate: Boolean = false
+    val isDownloadingUpdate: Boolean = false,
+    val updateProgress: Float = 0f
 )
 
 class SafeMessViewModel(application: Application) : AndroidViewModel(application) {
@@ -160,13 +162,33 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun downloadAndInstallUpdate() {
         val update = _uiState.value.availableUpdate ?: return
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        _uiState.update { it.copy(isDownloadingUpdate = true) }
+        val app = getApplication<Application>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${app.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(permIntent)
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Allow 'Install unknown apps' for safeMess, then tap Update Now again.",
+                    isError = false
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isDownloadingUpdate = true, updateProgress = 0f) }
 
         viewModelScope.launch {
             try {
-                val app = getApplication<Application>()
                 val apkFile = File(app.cacheDir, "safemess-update.apk")
-                api.downloadApkToFile(serverUrl, update.apkUrl, apkFile)
+                api.downloadApkToFile(serverUrl, update.apkUrl, apkFile) { progress ->
+                    _uiState.update { it.copy(updateProgress = progress) }
+                }
 
                 val apkUri = FileProvider.getUriForFile(
                     app,
@@ -178,11 +200,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 app.startActivity(installIntent)
-                _uiState.update { it.copy(isDownloadingUpdate = false, availableUpdate = null) }
+                _uiState.update { it.copy(isDownloadingUpdate = false, updateProgress = 0f, availableUpdate = null) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isDownloadingUpdate = false,
+                        updateProgress = 0f,
                         statusMessage = "Update failed: ${e.message}",
                         isError = true
                     )

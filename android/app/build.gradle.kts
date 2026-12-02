@@ -11,8 +11,8 @@ android {
     applicationId = "com.safemess.app"
     minSdk = 26
     targetSdk = 37
-    versionCode = 12
-    versionName = "1.2.7"
+    versionCode = 13
+    versionName = "1.2.8"
   }
 
   signingConfigs {

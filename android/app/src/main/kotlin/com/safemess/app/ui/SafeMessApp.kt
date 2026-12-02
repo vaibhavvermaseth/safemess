@@ -329,9 +329,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                     )
                 },
                 text = {
+                    val pct = (state.updateProgress * 100).toInt()
                     Text(
                         text = if (state.isDownloadingUpdate) {
-                            "Downloading update from server..."
+                            if (pct > 0) "Downloading update... $pct%" else "Downloading update from server..."
                         } else {
                             "A new version of safeMess is ready on your server. Install now?"
                         },

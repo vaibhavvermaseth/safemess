@@ -232,15 +232,33 @@ class SafeMessApi {
     suspend fun downloadApkToFile(
         baseUrl: String,
         apkPath: String,
-        destFile: java.io.File
+        destFile: java.io.File,
+        onProgress: (Float) -> Unit = {}
     ) = withContext(Dispatchers.IO) {
         val fullUrl = if (apkPath.startsWith("http")) apkPath else "${normalizeBaseUrl(baseUrl)}$apkPath"
+        val downloadClient = client.newBuilder()
+            .readTimeout(180, TimeUnit.SECONDS)
+            .callTimeout(240, TimeUnit.SECONDS)
+            .build()
         val request = Request.Builder().url(fullUrl).get().build()
-        client.newCall(request).execute().use { res ->
+        downloadClient.newCall(request).execute().use { res ->
             if (!res.isSuccessful) throw IllegalStateException("Download failed (${res.code})")
             val body = res.body ?: throw IllegalStateException("Empty APK response")
-            destFile.outputStream().use { out ->
-                body.byteStream().copyTo(out)
+            val totalBytes = body.contentLength()
+            var copied = 0L
+            val buffer = ByteArray(16 * 1024)
+            body.byteStream().use { input ->
+                destFile.outputStream().use { out ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        out.write(buffer, 0, read)
+                        copied += read
+                        if (totalBytes > 0L) {
+                            onProgress((copied.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                }
             }
         }
     }
