@@ -26,8 +26,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -226,14 +229,18 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         ) {
             Scaffold(
                 containerColor = palette.bg,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                contentWindowInsets = WindowInsets.safeDrawing
             ) { innerPadding ->
+                val isChat = state.screen == AppScreen.CHAT
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .then(
+                            if (isChat) Modifier
+                            else Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isChat) 0.dp else 10.dp)
                 ) {
                     if (state.screen != AppScreen.CHAT) {
                         TopHeader(
@@ -374,6 +381,8 @@ private fun DrawerMenuContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -859,47 +868,61 @@ private fun ChatScreen(
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.size - 1)
     }
 
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = palette.card,
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(10.dp, RoundedCornerShape(24.dp), ambientColor = palette.shadowTint)
+            .background(palette.bg)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Pinned Chat Header
+        // Pinned Full-Width Chat TopBar
+        Surface(
+            color = palette.card,
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                         Icon(
                             imageVector = SafeMessIcons.ArrowBack,
                             contentDescription = "Back",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    AvatarCircle(username = state.peerUsername, avatarDataUrl = state.peerAvatar, size = 36.dp)
+                    AvatarCircle(username = state.peerUsername, avatarDataUrl = state.peerAvatar, size = 38.dp)
                     Column {
-                        Text(state.peerUsername, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                        Text(
+                            text = state.peerUsername,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1
+                        )
                         Text(
                             text = "Key: ${state.peerFingerprint.take(14)}...",
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = palette.textMuted
+                            color = palette.textMuted,
+                            maxLines = 1
                         )
                     }
                 }
 
-                Surface(shape = RoundedCornerShape(999.dp), color = palette.onlinePillBg) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.onlinePillBg,
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -920,6 +943,7 @@ private fun ChatScreen(
                     }
                 }
             }
+        }
 
             HorizontalDivider(color = palette.inset)
 
@@ -1093,64 +1117,69 @@ private fun ChatScreen(
                 }
             }
 
-            // Composer
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Pinned Bottom Composer
+            Surface(
+                color = palette.card,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                IconButton(
-                    onClick = { docPicker.launch(arrayOf("*/*")) },
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.itemBg)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = SafeMessIcons.AttachFile,
-                        contentDescription = "Attach photo or document",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(20.dp)
+                    IconButton(
+                        onClick = { docPicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.itemBg)
+                    ) {
+                        Icon(
+                            imageVector = SafeMessIcons.AttachFile,
+                            contentDescription = "Attach photo or document",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text("Encrypted message...", fontSize = 14.sp, color = palette.textMuted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = palette.inset,
+                            unfocusedContainerColor = palette.inset,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedBorderColor = GoogleBlue,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Encrypted message...", fontSize = 14.sp, color = palette.textMuted) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = palette.inset,
-                        unfocusedContainerColor = palette.inset,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary,
-                        focusedBorderColor = GoogleBlue,
-                        unfocusedBorderColor = Color.Transparent
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        onSend(draft)
-                        draft = ""
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(GoogleBlue)
-                ) {
-                    Icon(
-                        imageVector = SafeMessIcons.Send,
-                        contentDescription = "Send",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = {
+                            onSend(draft)
+                            draft = ""
+                        },
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(GoogleBlue)
+                    ) {
+                        Icon(
+                            imageVector = SafeMessIcons.Send,
+                            contentDescription = "Send",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
-    }
 }
 
 private fun formatFileSize(bytes: Long): String {
