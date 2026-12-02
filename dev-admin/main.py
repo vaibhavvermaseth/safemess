@@ -73,7 +73,7 @@ def _read_android_build_info() -> dict:
 
 @app.get("/", include_in_schema=False)
 def serve_index():
-    return FileResponse(BASE_DIR / "index.html")
+    return FileResponse(BASE_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/dev/overview")
