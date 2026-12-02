@@ -88,13 +88,13 @@ send_notifications() {
 cd "$BACKEND_DIR"
 
 if [[ "${1:-}" == "--tunnel" ]]; then
-  if ! command -v cloudflared >/dev/null 2>&1; then
-    echo ""
-    echo "cloudflared is not installed yet. Install it on Fedora with:"
-    echo "  sudo curl -fsSL https://pkg.cloudflare.com/cloudflared-ascii.repo -o /etc/yum.repos.d/cloudflared.repo"
-    echo "  sudo dnf install -y cloudflared"
-    echo ""
-    exit 1
+  USE_TAILSCALE=0
+  TS_DNS=""
+  if [[ "${2:-}" != "--cloudflare" ]] && command -v tailscale >/dev/null 2>&1; then
+    TS_DNS="$(tailscale status --json 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print((d.get("Self",{}).get("DNSName") or "").rstrip(".")) if d.get("BackendState")=="Running" else print("")' 2>/dev/null || true)"
+    if [[ -n "$TS_DNS" ]]; then
+      USE_TAILSCALE=1
+    fi
   fi
 
   "$VENV_DIR/bin/uvicorn" main:app --host 127.0.0.1 --port "$PORT" --ws-max-size 16777216 --log-level warning &
@@ -103,27 +103,53 @@ if [[ "${1:-}" == "--tunnel" ]]; then
   sleep 1
 
   echo "[safeMess] Local server ready on http://localhost:$PORT"
-  echo "[safeMess] Opening public HTTPS tunnel (Ctrl+C to stop)..."
 
-  PRINTED_URL=0
-  cloudflared tunnel --protocol http2 --url "http://127.0.0.1:$PORT" 2>&1 | while IFS= read -r line; do
-    if [[ "$PRINTED_URL" -eq 0 ]] && [[ "$line" =~ (https://[a-zA-Z0-9-]+\.trycloudflare\.com) ]]; then
-      URL="${BASH_REMATCH[1]}"
-      PRINTED_URL=1
-      echo ""
-      echo "============================================================"
-      echo "  safeMess is LIVE!"
-      echo "  Open or share this link: $URL"
-      if copy_to_clipboard "$URL"; then
-        echo "  (Copied to your clipboard automatically!)"
-      fi
-      send_notifications "$URL"
-      echo "============================================================"
-      echo ""
-    elif [[ "$line" == *"ERR"* ]] || [[ "$line" == *"Registered tunnel connection"* ]]; then
-      echo "[tunnel] $line"
+  if [[ "$USE_TAILSCALE" -eq 1 ]]; then
+    URL="https://$TS_DNS"
+    echo "[safeMess] Starting permanent Tailscale Funnel (Ctrl+C to stop)..."
+    echo ""
+    echo "============================================================"
+    echo "  safeMess is LIVE (Permanent URL)!"
+    echo "  Open or share this link: $URL"
+    if copy_to_clipboard "$URL"; then
+      echo "  (Copied to your clipboard automatically!)"
     fi
-  done
+    send_notifications "$URL"
+    echo "============================================================"
+    echo ""
+    tailscale funnel "$PORT"
+  else
+    if ! command -v cloudflared >/dev/null 2>&1; then
+      echo ""
+      echo "Neither Tailscale Funnel nor cloudflared is ready."
+      echo "Install cloudflared on Fedora with:"
+      echo "  sudo curl -fsSL https://pkg.cloudflare.com/cloudflared-ascii.repo -o /etc/yum.repos.d/cloudflared.repo"
+      echo "  sudo dnf install -y cloudflared"
+      echo ""
+      exit 1
+    fi
+
+    echo "[safeMess] Opening public Cloudflare HTTPS tunnel (Ctrl+C to stop)..."
+    PRINTED_URL=0
+    cloudflared tunnel --protocol http2 --url "http://127.0.0.1:$PORT" 2>&1 | while IFS= read -r line; do
+      if [[ "$PRINTED_URL" -eq 0 ]] && [[ "$line" =~ (https://[a-zA-Z0-9-]+\.trycloudflare\.com) ]]; then
+        URL="${BASH_REMATCH[1]}"
+        PRINTED_URL=1
+        echo ""
+        echo "============================================================"
+        echo "  safeMess is LIVE!"
+        echo "  Open or share this link: $URL"
+        if copy_to_clipboard "$URL"; then
+          echo "  (Copied to your clipboard automatically!)"
+        fi
+        send_notifications "$URL"
+        echo "============================================================"
+        echo ""
+      elif [[ "$line" == *"ERR"* ]] || [[ "$line" == *"Registered tunnel connection"* ]]; then
+        echo "[tunnel] $line"
+      fi
+    done
+  fi
 else
   echo "[safeMess] Starting locally on http://localhost:$PORT"
   echo "[safeMess] Tip: run 'safemess --tunnel' for a public HTTPS link."

@@ -69,9 +69,11 @@ enum class AppScreen {
     CHAT
 }
 
+private const val DEFAULT_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"
+
 data class SafeMessUiState(
     val screen: AppScreen = AppScreen.AUTH,
-    val serverUrl: String = "http://10.0.2.2:8000",
+    val serverUrl: String = DEFAULT_SERVER_URL,
     val username: String = "",
     val avatar: String = "",
     val isBusy: Boolean = false,
@@ -100,7 +102,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(
         SafeMessUiState(
-            serverUrl = prefs.getString("server_url", "http://10.0.2.2:8000") ?: "http://10.0.2.2:8000",
+            serverUrl = run {
+                val saved = prefs.getString("server_url", null)?.trim()
+                if (saved.isNullOrBlank() || saved.contains("trycloudflare.com") || saved == "http://10.0.2.2:8000") {
+                    prefs.edit().putString("server_url", DEFAULT_SERVER_URL).apply()
+                    DEFAULT_SERVER_URL
+                } else {
+                    saved
+                }
+            },
             notificationsEnabled = prefs.getBoolean("notifications_enabled", true)
         )
     )
