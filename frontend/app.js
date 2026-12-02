@@ -2,8 +2,9 @@
   "use strict";
 
   const DB_NAME = "safeMessKeysDB";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_NAME = "keypairs";
+  const MEDIA_STORE = "media_cache";
 
   function detectBackendUrl() {
     if (window.location.port === "5500") {
@@ -213,10 +214,53 @@
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: "username" });
         }
+        if (!db.objectStoreNames.contains(MEDIA_STORE)) {
+          const mediaStore = db.createObjectStore(MEDIA_STORE, { keyPath: "cacheKey" });
+          mediaStore.createIndex("pair", "pair", { unique: false });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+  }
+
+  async function saveCachedMedia(pair, msgId, sender, envelopeJson, timestamp) {
+    const db = await openKeyDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(MEDIA_STORE, "readwrite");
+      tx.objectStore(MEDIA_STORE).put({
+        cacheKey: `${pair}_${msgId}`,
+        pair,
+        id: msgId,
+        sender,
+        text: envelopeJson,
+        timestamp,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
+
+  async function loadCachedMediaForPair(pair) {
+    const db = await openKeyDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(MEDIA_STORE, "readonly");
+      const req = tx.objectStore(MEDIA_STORE).index("pair").getAll(pair);
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    });
+  }
+
+  function ackMediaDelivered(msgId) {
+    if (!msgId || msgId <= 0) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: "delivered_ack", id: msgId }));
+    } else if (state.token) {
+      fetch(`${state.backendUrl}/api/messages/${msgId}/ack-delivered`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.token}` },
+      }).catch(() => {});
+    }
   }
 
   async function loadStoredKeyPair(username) {
@@ -869,7 +913,12 @@
         if (!state.sharedSecretKey) return;
         try {
           const plaintext = await decryptCiphertext(state.sharedSecretKey, msg.ciphertext, msg.iv);
-          maybeNotify(msg.sender, plaintext);
+          maybeNotify(msg.sender, parseMediaPayload(plaintext) ? "Sent an attachment" : plaintext);
+          if (msg.is_media || parseMediaPayload(plaintext)) {
+            const pair = [state.username, state.recipient].sort().join("::");
+            await saveCachedMedia(pair, msg.id, msg.sender, plaintext, msg.timestamp);
+            ackMediaDelivered(msg.id);
+          }
           appendMessageBubble({
             id: msg.id,
             sender: msg.sender,
@@ -932,13 +981,20 @@
         { headers: { Authorization: `Bearer ${state.token}` } }
       );
       const histData = await histRes.json();
-      const messages = histData.messages || [];
-      clearMessages(messages.length === 0 ? `No messages with ${state.recipient} yet. Say hello!` : "");
+      const serverMessages = histData.messages || [];
+      const pair = [state.username, state.recipient].sort().join("::");
+      const cachedMedia = await loadCachedMediaForPair(pair);
+      const seenIds = new Set(serverMessages.map((m) => String(m.id)));
+      const mergedItems = [];
 
-      for (const item of messages) {
+      for (const item of serverMessages) {
         try {
           const plaintext = await decryptCiphertext(state.sharedSecretKey, item.ciphertext, item.iv);
-          appendMessageBubble({
+          if ((item.is_media || parseMediaPayload(plaintext)) && item.sender !== state.username) {
+            await saveCachedMedia(pair, item.id, item.sender, plaintext, item.timestamp);
+            ackMediaDelivered(item.id);
+          }
+          mergedItems.push({
             id: item.id,
             sender: item.sender,
             text: plaintext,
@@ -946,7 +1002,7 @@
             edited: item.edited,
           });
         } catch {
-          appendMessageBubble({
+          mergedItems.push({
             id: item.id,
             sender: item.sender,
             text: "[Unable to decrypt — key mismatch]",
@@ -954,6 +1010,23 @@
             isError: true,
           });
         }
+      }
+
+      for (const cached of cachedMedia) {
+        if (!seenIds.has(String(cached.id))) {
+          mergedItems.push({
+            id: cached.id,
+            sender: cached.sender,
+            text: cached.text,
+            timestamp: cached.timestamp,
+          });
+        }
+      }
+
+      mergedItems.sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
+      clearMessages(mergedItems.length === 0 ? `No messages with ${state.recipient} yet. Say hello!` : "");
+      for (const m of mergedItems) {
+        appendMessageBubble(m);
       }
       messageInput.focus();
     } catch (err) {
@@ -1082,8 +1155,11 @@
       });
 
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, envelope);
-      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv };
+      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true };
       state.ws.send(JSON.stringify(wirePayload));
+      const pair = [state.username, state.recipient].sort().join("::");
+      const localTs = new Date().toISOString().slice(0, 19);
+      await saveCachedMedia(pair, `local_${Date.now()}`, state.username, envelope, localTs);
       appendDebugLog(`WS Sent Encrypted ${isImage ? "Photo" : "Document"}`, {
         name: file.name,
         iv,

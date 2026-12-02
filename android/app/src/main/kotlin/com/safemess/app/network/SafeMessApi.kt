@@ -347,6 +347,17 @@ class SafeMessApi {
         }
     }
 
+    suspend fun ackMediaDelivered(baseUrl: String, token: String, messageId: Long) = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId/ack-delivered")
+                .header("Authorization", "Bearer $token")
+                .post("".toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
     suspend fun getMessages(
         baseUrl: String,
         token: String,

@@ -18,6 +18,9 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "chat.db"
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
 PBKDF2_ITERATIONS = 120_000
+SOFT_DB_CAP_BYTES = 5 * 1024 * 1024 * 1024      # 5 GB normal cap
+HARD_DB_CAP_BYTES = 10 * 1024 * 1024 * 1024     # 10 GB burst hard cap
+MAX_CIPHERTEXT_CHARS = 8 * 1024 * 1024          # 8 MB max single payload
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -124,6 +127,7 @@ def init_db() -> None:
                     ciphertext TEXT NOT NULL,
                     iv TEXT NOT NULL,
                     edited INTEGER NOT NULL DEFAULT 0,
+                    is_media INTEGER NOT NULL DEFAULT 0,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -131,6 +135,10 @@ def init_db() -> None:
             msg_cols = {row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
             if "edited" not in msg_cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+            if "is_media" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN is_media INTEGER NOT NULL DEFAULT 0")
+
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
 
             conn.execute(
                 """
@@ -304,9 +312,51 @@ app.add_middleware(
 )
 
 
+def enforce_storage_limits(conn: sqlite3.Connection) -> bool:
+    """
+    Keeps chat.db under SOFT_DB_CAP_BYTES (5 GB) under normal conditions,
+    allowing bursts up to HARD_DB_CAP_BYTES (10 GB) under heavy load.
+    Returns False only if DB is still >= HARD_DB_CAP_BYTES after pruning.
+    """
+    with conn:
+        # Expire undelivered media older than 14 days
+        conn.execute(
+            "DELETE FROM messages WHERE is_media = 1 AND timestamp < datetime('now', '-14 days')"
+        )
+    if not DB_PATH.exists():
+        return True
+
+    size = DB_PATH.stat().st_size
+    if size <= SOFT_DB_CAP_BYTES:
+        return True
+
+    # Prune oldest media first, then oldest messages until under 5 GB soft cap
+    for target_filter in ("is_media = 1", "1 = 1"):
+        while DB_PATH.stat().st_size > SOFT_DB_CAP_BYTES:
+            with conn:
+                cur = conn.execute(
+                    f"""
+                    DELETE FROM messages
+                    WHERE id IN (
+                        SELECT id FROM messages WHERE {target_filter}
+                        ORDER BY id ASC LIMIT 50
+                    )
+                    """
+                )
+                if cur.rowcount == 0:
+                    break
+            conn.execute("PRAGMA incremental_vacuum(2000)")
+
+    return DB_PATH.stat().st_size < HARD_DB_CAP_BYTES
+
+
+def get_db_size_bytes() -> int:
+    return DB_PATH.stat().st_size if DB_PATH.exists() else 0
+
+
 @app.get("/api/health")
 def health_check() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "db_bytes": get_db_size_bytes()}
 
 
 @app.post("/api/register")
@@ -629,7 +679,7 @@ def get_message_history(
     try:
         rows = conn.execute(
             """
-            SELECT id, sender, recipient, ciphertext, iv, edited, timestamp
+            SELECT id, sender, recipient, ciphertext, iv, edited, is_media, timestamp
             FROM messages
             WHERE (sender = ? AND recipient = ?)
                OR (sender = ? AND recipient = ?)
@@ -649,11 +699,34 @@ def get_message_history(
                 "ciphertext": row["ciphertext"],
                 "iv": row["iv"],
                 "edited": bool(row["edited"]),
+                "is_media": bool(row["is_media"]),
                 "timestamp": row["timestamp"],
             }
             for row in rows
         ]
     }
+
+
+@app.post("/api/messages/{message_id}/ack-delivered")
+def ack_media_delivered(
+    message_id: int,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Deletes a temporary store-and-forward media message once recipient downloads it."""
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, recipient, is_media FROM messages WHERE id = ?",
+            (message_id,),
+        ).fetchone()
+        if row is not None and row["recipient"] == current_user and row["is_media"] == 1:
+            with conn:
+                conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+            conn.execute("PRAGMA incremental_vacuum(500)")
+    finally:
+        conn.close()
+    return {"status": "ok", "deleted_media_id": message_id}
 
 
 @app.put("/api/messages/{message_id}")
@@ -815,9 +888,27 @@ async def websocket_endpoint(
                 await websocket.send_json({"type": "pong"})
                 continue
 
+            if data.get("type") == "delivered_ack":
+                msg_id = int(data.get("id", 0) or 0)
+                if msg_id > 0:
+                    conn = get_db_connection()
+                    try:
+                        row = conn.execute(
+                            "SELECT id, recipient, is_media FROM messages WHERE id = ?",
+                            (msg_id,),
+                        ).fetchone()
+                        if row is not None and row["recipient"] == cleaned_user and row["is_media"] == 1:
+                            with conn:
+                                conn.execute("DELETE FROM messages WHERE id = ?", (msg_id,))
+                            conn.execute("PRAGMA incremental_vacuum(500)")
+                    finally:
+                        conn.close()
+                continue
+
             recipient = str(data.get("recipient", "")).strip()
             ciphertext = str(data.get("ciphertext", "")).strip()
             iv = str(data.get("iv", "")).strip()
+            is_media = bool(data.get("is_media", False)) or len(ciphertext) > 8192
 
             if not recipient or not ciphertext or not iv:
                 await websocket.send_json(
@@ -825,19 +916,30 @@ async def websocket_endpoint(
                 )
                 continue
 
+            if len(ciphertext) > MAX_CIPHERTEXT_CHARS:
+                await websocket.send_json(
+                    {"type": "error", "detail": "Payload too large (max 8 MB encrypted)"}
+                )
+                continue
+
             conn = get_db_connection()
             try:
+                if not enforce_storage_limits(conn):
+                    await websocket.send_json(
+                        {"type": "error", "detail": "Server storage limit (10 GB) reached"}
+                    )
+                    continue
                 with conn:
                     cursor = conn.execute(
                         """
-                        INSERT INTO messages (sender, recipient, ciphertext, iv)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO messages (sender, recipient, ciphertext, iv, is_media)
+                        VALUES (?, ?, ?, ?, ?)
                         """,
-                        (cleaned_user, recipient, ciphertext, iv),
+                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0),
                     )
                     msg_id = cursor.lastrowid
                 row = conn.execute(
-                    "SELECT id, sender, recipient, ciphertext, iv, edited, timestamp FROM messages WHERE id = ?",
+                    "SELECT id, sender, recipient, ciphertext, iv, edited, is_media, timestamp FROM messages WHERE id = ?",
                     (msg_id,),
                 ).fetchone()
             finally:
@@ -851,6 +953,7 @@ async def websocket_endpoint(
                 "ciphertext": row["ciphertext"],
                 "iv": row["iv"],
                 "edited": bool(row["edited"]),
+                "is_media": bool(row["is_media"]),
                 "timestamp": row["timestamp"],
             }
 
