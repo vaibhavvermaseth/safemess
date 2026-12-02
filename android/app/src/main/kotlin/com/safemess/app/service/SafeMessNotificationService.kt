@@ -89,6 +89,7 @@ class SafeMessNotificationService : Service() {
             baseUrl = serverUrl,
             username = username,
             token = token,
+            mode = "background",
             onConnected = {
                 reconnectDelayMs = 3000L
             },

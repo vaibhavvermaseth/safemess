@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
+from starlette.websockets import WebSocketState
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "chat.db"
@@ -306,8 +307,9 @@ class ClientLogRequest(BaseModel):
 class ConnectionManager:
     def __init__(self) -> None:
         self.active_connections: Dict[str, WebSocket] = {}
+        self.foreground_connections: Dict[str, WebSocket] = {}
 
-    async def connect(self, username: str, websocket: WebSocket) -> None:
+    async def connect(self, username: str, websocket: WebSocket, foreground: bool = True) -> None:
         await websocket.accept()
         previous = self.active_connections.get(username)
         if previous is not None and previous is not websocket:
@@ -316,11 +318,27 @@ class ConnectionManager:
             except Exception:
                 pass
         self.active_connections[username] = websocket
+        if foreground:
+            self.foreground_connections[username] = websocket
+        else:
+            self.foreground_connections.pop(username, None)
 
     def disconnect(self, username: str, websocket: WebSocket) -> None:
         current = self.active_connections.get(username)
         if current is websocket:
             del self.active_connections[username]
+        fg = self.foreground_connections.get(username)
+        if fg is websocket:
+            del self.foreground_connections[username]
+
+    def is_online(self, username: str) -> bool:
+        websocket = self.foreground_connections.get(username)
+        if websocket is None:
+            return False
+        return (
+            websocket.client_state == WebSocketState.CONNECTED
+            and websocket.application_state == WebSocketState.CONNECTED
+        )
 
     async def send_personal_json(self, username: str, payload: dict) -> bool:
         websocket = self.active_connections.get(username)
@@ -807,7 +825,7 @@ def add_contact_by_uid(
             "public_key": peer_row["public_key"],
             "avatar": peer_row["avatar"],
             "created_at": peer_row["created_at"],
-            "online": peer_name in manager.active_connections,
+            "online": manager.is_online(peer_name),
         },
     }
 
@@ -851,7 +869,7 @@ def search_users(
                 "username": row["username"],
                 "avatar": row["avatar"],
                 "created_at": row["created_at"],
-                "online": row["username"] in manager.active_connections,
+                "online": manager.is_online(row["username"]),
             }
             for row in rows
         ]
@@ -1201,6 +1219,7 @@ async def websocket_endpoint(
     websocket: WebSocket,
     username: str,
     token: Optional[str] = Query(default=None),
+    mode: str = Query(default="foreground"),
 ) -> None:
     cleaned_user = username.strip()
     auth_user = get_username_for_token(token)
@@ -1208,7 +1227,8 @@ async def websocket_endpoint(
         await websocket.close(code=1008, reason="Unauthorized WebSocket connection")
         return
 
-    await manager.connect(cleaned_user, websocket)
+    is_foreground = mode.strip().lower() != "background"
+    await manager.connect(cleaned_user, websocket, foreground=is_foreground)
     try:
         while True:
             raw_text = await websocket.receive_text()

@@ -609,6 +609,7 @@ class SafeMessApi {
         baseUrl: String,
         username: String,
         token: String,
+        mode: String = "foreground",
         onConnected: () -> Unit,
         onEvent: (WsEvent) -> Unit,
         onDisconnected: (String) -> Unit
@@ -619,7 +620,7 @@ class SafeMessApi {
             clean.startsWith("http://") -> "ws://" + clean.removePrefix("http://")
             else -> "wss://$clean"
         }
-        val wsUrl = "$wsBase/ws/${encodePath(username)}?token=${encodeQuery(token)}"
+        val wsUrl = "$wsBase/ws/${encodePath(username)}?token=${encodeQuery(token)}&mode=${encodeQuery(mode)}"
         val request = Request.Builder().url(wsUrl).build()
 
         return client.newWebSocket(
