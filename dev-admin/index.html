@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dev safeMess — Local Admin</title>
+  <style>
+    :root {
+      --bg: #eaeff6;
+      --card: #f4f7fb;
+      --inset: #e6ecf4;
+      --text: #1f2937;
+      --muted: #5f6368;
+      --blue: #4285f4;
+      --red: #ea4335;
+      --green: #34a853;
+      --shadow: 10px 10px 24px rgba(154, 171, 196, 0.35), -6px -6px 18px rgba(255, 255, 255, 0.85), inset 0 2px 4px rgba(255, 255, 255, 0.9);
+      --shadow-inset: inset 3px 3px 7px rgba(163, 177, 198, 0.35), inset -3px -3px 7px rgba(255, 255, 255, 0.85);
+      --sans: "Google Sans", "Inter", system-ui, -apple-system, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    body.dark {
+      --bg: #151922;
+      --card: #1e2430;
+      --inset: #161b24;
+      --text: #e8edf5;
+      --muted: #9aa5b5;
+      --shadow: 10px 10px 24px rgba(7, 10, 16, 0.55), -6px -6px 16px rgba(42, 51, 68, 0.35), inset 0 1px 2px rgba(255, 255, 255, 0.08);
+      --shadow-inset: inset 3px 3px 7px rgba(8, 11, 17, 0.65), inset -2px -2px 6px rgba(42, 51, 68, 0.3);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      padding: 20px 16px;
+    }
+    .shell {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .clay-card {
+      background: var(--card);
+      border-radius: 24px;
+      box-shadow: var(--shadow);
+      padding: 18px 22px;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .topbar h1 { font-size: 1.25rem; }
+    .subtitle { font-size: 0.82rem; color: var(--muted); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      border: none;
+      border-radius: 12px;
+      padding: 8px 14px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      font-family: var(--sans);
+      cursor: pointer;
+    }
+    .btn-neutral { background: var(--inset); color: var(--text); }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-danger { background: var(--red); color: #fff; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+    }
+    .stat-box {
+      background: var(--inset);
+      border-radius: 16px;
+      padding: 12px 16px;
+      box-shadow: var(--shadow-inset);
+    }
+    .stat-label { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; }
+    .stat-value { font-size: 1.35rem; font-weight: 700; margin-top: 2px; }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    input[type="text"] {
+      background: var(--inset);
+      color: var(--text);
+      border: none;
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 0.9rem;
+      box-shadow: var(--shadow-inset);
+      outline: none;
+      min-width: 240px;
+    }
+    .user-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .user-row {
+      background: var(--inset);
+      border-radius: 16px;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .user-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      margin-top: 3px;
+    }
+    .pill {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-left: 8px;
+    }
+    .pill-ok { background: rgba(52, 168, 83, 0.18); color: var(--green); }
+    .pill-warn { background: rgba(234, 67, 53, 0.15); color: var(--red); }
+    pre {
+      background: var(--inset);
+      border-radius: 16px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      max-height: 260px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      box-shadow: var(--shadow-inset);
+    }
+    .banner {
+      padding: 10px 16px;
+      border-radius: 14px;
+      font-size: 0.86rem;
+      background: rgba(66, 133, 244, 0.14);
+      color: var(--blue);
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="clay-card topbar">
+      <div>
+        <h1>dev safeMess</h1>
+        <p class="subtitle">Local-Only Admin Dashboard (127.0.0.1:8001 — Never Exposed to Tunnel)</p>
+      </div>
+      <div class="actions">
+        <button id="themeBtn" class="btn btn-neutral" type="button">🌙 Dark</button>
+        <button id="refreshBtn" class="btn btn-blue" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner hidden"></div>
+
+    <section class="clay-card stats">
+      <div class="stat-box">
+        <div class="stat-label">Registered Users</div>
+        <div id="userCountEl" class="stat-value">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Encrypted Messages</div>
+        <div id="msgCountEl" class="stat-value">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Diagnostic Logs</div>
+        <div id="logCountEl" class="stat-value">0</div>
+      </div>
+    </section>
+
+    <section class="clay-card">
+      <div class="toolbar">
+        <h2>Users</h2>
+        <div class="actions">
+          <label style="font-size: 0.84rem; color: var(--muted);">
+            <input id="deleteMsgsCheckbox" type="checkbox" checked />
+            Also delete user's messages
+          </label>
+          <input id="filterInput" type="text" placeholder="Filter users..." />
+        </div>
+      </div>
+      <div id="userList" class="user-list"></div>
+    </section>
+
+    <section class="clay-card">
+      <div class="toolbar">
+        <h2>Server Client Logs (For Gemini Debugging)</h2>
+        <button id="clearLogsBtn" class="btn btn-neutral" type="button">Clear Logs</button>
+      </div>
+      <pre id="logsPre">Loading logs...</pre>
+    </section>
+  </div>
+
+  <script>
+    const banner = document.getElementById("banner");
+    const userCountEl = document.getElementById("userCountEl");
+    const msgCountEl = document.getElementById("msgCountEl");
+    const logCountEl = document.getElementById("logCountEl");
+    const userList = document.getElementById("userList");
+    const filterInput = document.getElementById("filterInput");
+    const deleteMsgsCheckbox = document.getElementById("deleteMsgsCheckbox");
+    const logsPre = document.getElementById("logsPre");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const clearLogsBtn = document.getElementById("clearLogsBtn");
+    const themeBtn = document.getElementById("themeBtn");
+
+    let cachedUsers = [];
+
+    function showBanner(text) {
+      banner.textContent = text;
+      banner.classList.remove("hidden");
+    }
+
+    function applyTheme(dark) {
+      document.body.classList.toggle("dark", dark);
+      themeBtn.textContent = dark ? "☀️ Light" : "🌙 Dark";
+      localStorage.setItem("dev_safemess_theme", dark ? "dark" : "light");
+    }
+
+    const savedTheme = localStorage.getItem("dev_safemess_theme");
+    applyTheme(savedTheme === "dark");
+    themeBtn.addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
+
+    function renderUsers() {
+      const q = filterInput.value.trim().toLowerCase();
+      const filtered = cachedUsers.filter((u) => u.username.toLowerCase().includes(q));
+      userList.innerHTML = "";
+
+      if (!filtered.length) {
+        userList.innerHTML = '<div style="color: var(--muted); font-size: 0.9rem;">No users found.</div>';
+        return;
+      }
+
+      for (const user of filtered) {
+        const row = document.createElement("div");
+        row.className = "user-row";
+
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.innerHTML = `<strong>${escapeHtml(user.username)}</strong>`;
+        const pill = document.createElement("span");
+        pill.className = `pill ${user.has_key_backup ? "pill-ok" : "pill-warn"}`;
+        pill.textContent = user.has_key_backup ? "Key Synced" : "Legacy Key";
+        title.appendChild(pill);
+
+        const meta = document.createElement("div");
+        meta.className = "user-meta";
+        meta.textContent = `id=${user.id} · msgs=${user.message_count} · key=${user.fingerprint} · created=${user.created_at}`;
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger";
+        delBtn.textContent = "Delete User";
+        delBtn.addEventListener("click", () => deleteUser(user.username));
+
+        row.appendChild(info);
+        row.appendChild(delBtn);
+        userList.appendChild(row);
+      }
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function loadAll() {
+      const [ovRes, logsRes] = await Promise.all([
+        fetch("/api/dev/overview"),
+        fetch("/api/dev/logs?limit=50"),
+      ]);
+      const ov = await ovRes.json();
+      const logs = await logsRes.json();
+
+      cachedUsers = ov.users || [];
+      userCountEl.textContent = cachedUsers.length;
+      msgCountEl.textContent = ov.message_count || 0;
+      logCountEl.textContent = ov.log_count || 0;
+      renderUsers();
+
+      logsPre.textContent = (logs.logs || []).length
+        ? JSON.stringify(logs.logs, null, 2)
+        : "No client logs recorded yet.";
+    }
+
+    async function deleteUser(username) {
+      const delMsgs = deleteMsgsCheckbox.checked;
+      if (!confirm(`Delete user '${username}'${delMsgs ? " and all their messages" : ""}?`)) {
+        return;
+      }
+      const res = await fetch(
+        `/api/dev/users/${encodeURIComponent(username)}?delete_messages=${delMsgs}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        showBanner(`Deleted user '${username}'.`);
+        await loadAll();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showBanner(err.detail || "Failed to delete user.");
+      }
+    }
+
+    clearLogsBtn.addEventListener("click", async () => {
+      await fetch("/api/dev/logs", { method: "DELETE" });
+      showBanner("Cleared diagnostic logs.");
+      await loadAll();
+    });
+
+    filterInput.addEventListener("input", renderUsers);
+    refreshBtn.addEventListener("click", loadAll);
+    loadAll();
+  </script>
+</body>
+</html>

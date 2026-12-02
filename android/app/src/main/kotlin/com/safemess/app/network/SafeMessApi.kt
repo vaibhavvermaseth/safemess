@@ -1,0 +1,439 @@
+package com.safemess.app.network
+
+import android.net.Uri
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class AuthResult(
+    val username: String,
+    val token: String,
+    val publicKey: String,
+    val encryptedPrivateKey: String = "",
+    val keySalt: String = "",
+    val keyIv: String = "",
+    val avatar: String = ""
+)
+
+data class UserSummary(
+    val username: String,
+    val online: Boolean,
+    val avatar: String = ""
+)
+
+data class PeerProfile(
+    val username: String,
+    val publicKey: String,
+    val avatar: String = ""
+)
+
+data class WireMessage(
+    val id: Long,
+    val sender: String,
+    val recipient: String,
+    val ciphertext: String,
+    val iv: String,
+    val edited: Boolean = false,
+    val timestamp: String
+)
+
+sealed class WsEvent {
+    data class Message(val msg: WireMessage) : WsEvent()
+    data class Ack(val id: Long, val iv: String) : WsEvent()
+    data class Edited(val id: Long, val sender: String, val ciphertext: String, val iv: String) : WsEvent()
+    data class Deleted(val id: Long) : WsEvent()
+}
+
+class SafeMessApi {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    private fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')
+
+    private fun encodePath(value: String): String = Uri.encode(value)
+
+    private fun encodeQuery(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    suspend fun register(
+        baseUrl: String,
+        username: String,
+        password: String,
+        publicKey: String,
+        encryptedPrivateKey: String = "",
+        keySalt: String = "",
+        keyIv: String = ""
+    ): AuthResult = authenticate(
+        baseUrl, "/api/register", username, password, publicKey, encryptedPrivateKey, keySalt, keyIv
+    )
+
+    suspend fun login(
+        baseUrl: String,
+        username: String,
+        password: String
+    ): AuthResult = authenticate(baseUrl, "/api/login", username, password, null, "", "", "")
+
+    private suspend fun authenticate(
+        baseUrl: String,
+        path: String,
+        username: String,
+        password: String,
+        publicKey: String?,
+        encryptedPrivateKey: String,
+        keySalt: String,
+        keyIv: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("username", username)
+            put("password", password)
+            if (publicKey != null) put("public_key", publicKey)
+            if (encryptedPrivateKey.isNotEmpty()) put("encrypted_private_key", encryptedPrivateKey)
+            if (keySalt.isNotEmpty()) put("key_salt", keySalt)
+            if (keyIv.isNotEmpty()) put("key_iv", keyIv)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}$path")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (!response.isSuccessful) {
+                val detail = json?.optString("detail").takeIf { !it.isNullOrBlank() }
+                    ?: "Request failed (${response.code})"
+                throw IllegalStateException(detail)
+            }
+            val parsed = json ?: throw IllegalStateException("Empty response from server")
+            AuthResult(
+                username = parsed.getString("username"),
+                token = parsed.getString("token"),
+                publicKey = parsed.getString("public_key"),
+                encryptedPrivateKey = parsed.optString("encrypted_private_key", ""),
+                keySalt = parsed.optString("key_salt", ""),
+                keyIv = parsed.optString("key_iv", ""),
+                avatar = parsed.optString("avatar", "")
+            )
+        }
+    }
+
+    suspend fun uploadKeyBackup(
+        baseUrl: String,
+        token: String,
+        publicKey: String,
+        encryptedPrivateKey: String,
+        keySalt: String,
+        keyIv: String
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("public_key", publicKey)
+            put("encrypted_private_key", encryptedPrivateKey)
+            put("key_salt", keySalt)
+            put("key_iv", keyIv)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/keys/backup")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().close()
+    }
+
+    suspend fun searchUsers(
+        baseUrl: String,
+        token: String,
+        query: String
+    ): List<UserSummary> = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/users/search?q=${encodeQuery(query)}"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Search failed (${response.code})")
+            }
+            val arr = JSONObject(text).optJSONArray("users") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        UserSummary(
+                            username = obj.getString("username"),
+                            online = obj.optBoolean("online", false),
+                            avatar = obj.optString("avatar", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun getPeerProfile(baseUrl: String, username: String): PeerProfile = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/users/${encodePath(username)}/public-key"
+        val request = Request.Builder().url(url).get().build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Could not fetch public key (${response.code})")
+            }
+            val obj = JSONObject(text)
+            PeerProfile(
+                username = obj.getString("username"),
+                publicKey = obj.getString("public_key"),
+                avatar = obj.optString("avatar", "")
+            )
+        }
+    }
+
+    suspend fun getSessionMe(baseUrl: String, token: String): AuthResult? = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/auth/me")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext null
+            val obj = JSONObject(res.body?.string().orEmpty())
+            AuthResult(
+                username = obj.getString("username"),
+                token = token,
+                publicKey = obj.getString("public_key"),
+                avatar = obj.optString("avatar", "")
+            )
+        }
+    }
+
+    suspend fun logoutSession(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/logout")
+                .header("Authorization", "Bearer $token")
+                .post("".toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
+    suspend fun updateAvatar(baseUrl: String, token: String, avatarDataUrl: String) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply { put("avatar", avatarDataUrl) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/profile/avatar")
+            .header("Authorization", "Bearer $token")
+            .put(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Failed to update avatar (${res.code})")
+        }
+    }
+
+    suspend fun changePassword(
+        baseUrl: String,
+        token: String,
+        currentPassword: String,
+        newPassword: String,
+        encryptedPrivateKey: String,
+        keySalt: String,
+        keyIv: String
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("current_password", currentPassword)
+            put("new_password", newPassword)
+            put("encrypted_private_key", encryptedPrivateKey)
+            put("key_salt", keySalt)
+            put("key_iv", keyIv)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/profile/change-password")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Password change failed")
+            }
+        }
+    }
+
+    suspend fun editMessage(
+        baseUrl: String,
+        token: String,
+        messageId: Long,
+        ciphertext: String,
+        iv: String
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("ciphertext", ciphertext)
+            put("iv", iv)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId")
+            .header("Authorization", "Bearer $token")
+            .put(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Failed to edit message (${res.code})")
+        }
+    }
+
+    suspend fun deleteMessage(baseUrl: String, token: String, messageId: Long) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/$messageId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Failed to delete message (${res.code})")
+        }
+    }
+
+    suspend fun getMessages(
+        baseUrl: String,
+        token: String,
+        user1: String,
+        user2: String
+    ): List<WireMessage> = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/messages/${encodePath(user1)}/${encodePath(user2)}"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Failed to load history (${response.code})")
+            }
+            val arr = JSONObject(text).optJSONArray("messages") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        WireMessage(
+                            id = obj.optLong("id", 0L),
+                            sender = obj.getString("sender"),
+                            recipient = obj.getString("recipient"),
+                            ciphertext = obj.getString("ciphertext"),
+                            iv = obj.getString("iv"),
+                            edited = obj.optBoolean("edited", false),
+                            timestamp = obj.optString("timestamp", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun sendDiagnosticLog(
+        baseUrl: String,
+        username: String?,
+        level: String,
+        event: String,
+        details: String
+    ) = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = JSONObject().apply {
+                if (!username.isNullOrBlank()) put("username", username)
+                put("level", level)
+                put("event", event)
+                put("details", details)
+                put("user_agent", "safeMess-Android/${Build.VERSION.RELEASE}")
+            }
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/logs")
+                .post(json.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
+    fun connectWebSocket(
+        baseUrl: String,
+        username: String,
+        token: String,
+        onConnected: () -> Unit,
+        onEvent: (WsEvent) -> Unit,
+        onDisconnected: (String) -> Unit
+    ): WebSocket {
+        val clean = normalizeBaseUrl(baseUrl)
+        val wsBase = when {
+            clean.startsWith("https://") -> "wss://" + clean.removePrefix("https://")
+            clean.startsWith("http://") -> "ws://" + clean.removePrefix("http://")
+            else -> "wss://$clean"
+        }
+        val wsUrl = "$wsBase/ws/${encodePath(username)}?token=${encodeQuery(token)}"
+        val request = Request.Builder().url(wsUrl).build()
+
+        return client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    onConnected()
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    when (obj.optString("type")) {
+                        "message" -> onEvent(
+                            WsEvent.Message(
+                                WireMessage(
+                                    id = obj.optLong("id", 0L),
+                                    sender = obj.getString("sender"),
+                                    recipient = obj.getString("recipient"),
+                                    ciphertext = obj.getString("ciphertext"),
+                                    iv = obj.getString("iv"),
+                                    edited = obj.optBoolean("edited", false),
+                                    timestamp = obj.optString("timestamp", "")
+                                )
+                            )
+                        )
+                        "ack" -> onEvent(
+                            WsEvent.Ack(
+                                id = obj.optLong("id", 0L),
+                                iv = obj.optString("iv", "")
+                            )
+                        )
+                        "message_edited" -> onEvent(
+                            WsEvent.Edited(
+                                id = obj.optLong("id", 0L),
+                                sender = obj.getString("sender"),
+                                ciphertext = obj.getString("ciphertext"),
+                                iv = obj.getString("iv")
+                            )
+                        )
+                        "message_deleted" -> onEvent(
+                            WsEvent.Deleted(id = obj.optLong("id", 0L))
+                        )
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    onDisconnected(reason.ifBlank { "Closed ($code)" })
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    onDisconnected(t.message ?: "WebSocket connection failed")
+                }
+            }
+        )
+    }
+}

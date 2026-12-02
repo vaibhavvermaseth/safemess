@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>safeMess</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Slide-out Navigation / Settings Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+  <aside id="sideDrawer" class="side-drawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-profile">
+        <div id="drawerAvatar" class="avatar avatar-lg">?</div>
+        <div>
+          <div id="drawerUsername" class="drawer-name">Guest</div>
+          <div class="drawer-sub">End-to-End Encrypted</div>
+        </div>
+      </div>
+      <button id="closeDrawerBtn" type="button" class="clay-btn btn-sm btn-neutral">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <input id="avatarFileInput" type="file" accept="image/*" class="hidden" />
+        <button id="changeAvatarBtn" type="button" class="drawer-item">
+          <span>🖼️ Set Profile Picture</span>
+        </button>
+        <button id="drawerFindPeopleBtn" type="button" class="drawer-item">
+          <span>🔍 Find People</span>
+        </button>
+        <button id="shareLinkBtn" type="button" class="drawer-item">
+          <span>🔗 Copy Invite Link</span>
+        </button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-label">Settings &amp; Notifications</div>
+        <label class="drawer-toggle-row">
+          <span>🔔 Notifications</span>
+          <input id="notificationsToggle" type="checkbox" />
+        </label>
+        <label class="drawer-toggle-row">
+          <span>🌙 Dark Mode</span>
+          <input id="darkModeToggle" type="checkbox" />
+        </label>
+        <button id="toggleDiagnosticsBtn" type="button" class="drawer-item">
+          <span>🛠️ Crypto &amp; Diagnostics</span>
+        </button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-label">Security — Change Password</div>
+        <form id="changePasswordForm" class="drawer-pw-form">
+          <input id="currentPwInput" type="password" placeholder="Current password" autocomplete="current-password" />
+          <input id="newPwInput" type="password" placeholder="New password (min 4 chars)" autocomplete="new-password" />
+          <button type="submit" class="clay-btn btn-blue btn-sm">Update Password</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="drawer-footer">
+      <button id="logoutBtn" type="button" class="clay-btn btn-danger-soft" style="width: 100%;">Log Out</button>
+    </div>
+  </aside>
+
+  <div class="app-shell">
+    <header class="clay-card topbar">
+      <div class="brand">
+        <button id="openDrawerBtn" type="button" class="clay-btn btn-sm btn-neutral hidden" aria-label="Open menu">☰</button>
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="4" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+        </div>
+        <div>
+          <h1>safeMess</h1>
+          <p class="subtitle">Zero-Knowledge E2EE Messaging</p>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <button id="themeToggleBtn" type="button" class="clay-btn btn-sm btn-neutral" title="Toggle Dark/Light mode">🌙 Dark</button>
+        <span id="wsStatusBadge" class="clay-pill pill-offline">Offline</span>
+      </div>
+    </header>
+
+    <div id="statusBanner" class="status-banner hidden" role="status"></div>
+
+    <!-- Centered Auth View (visible when logged out) -->
+    <section id="authView" class="auth-center">
+      <div class="clay-card auth-card">
+        <h2>Welcome to safeMess</h2>
+        <p class="auth-desc">Sign in or create a unique username to chat with end-to-end encryption.</p>
+        <form id="authForm" class="auth-stack">
+          <div class="field">
+            <label for="usernameInput">Username</label>
+            <input id="usernameInput" type="text" placeholder="Unique username" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="passwordInput">Password</label>
+            <input id="passwordInput" type="password" placeholder="Minimum 4 characters" autocomplete="current-password" />
+          </div>
+          <div class="auth-actions">
+            <button id="loginBtn" type="submit" class="clay-btn btn-blue" style="flex:1;">Log In</button>
+            <button id="registerBtn" type="button" class="clay-btn btn-green" style="flex:1;">Sign Up</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Main Messaging Workspace (visible when logged in) -->
+    <div id="workspaceView" class="workspace-grid hidden">
+      <aside class="clay-card users-panel">
+        <div class="panel-header">
+          <span>People</span>
+          <button id="refreshUsersBtn" type="button" class="clay-btn btn-sm btn-neutral">Refresh</button>
+        </div>
+        <div class="search-box">
+          <input id="userSearchInput" type="text" placeholder="Search username..." autocomplete="off" />
+        </div>
+        <div id="userResultsList" class="user-results">
+          <div class="empty-users">No other users found.</div>
+        </div>
+      </aside>
+
+      <main class="clay-card chat-container">
+        <div class="chat-header">
+          <div class="peer-info">
+            <div id="peerHeaderAvatar" class="avatar avatar-sm">?</div>
+            <div>
+              <strong id="activePeerLabel">Select a conversation</strong>
+              <div id="peerSubStatus" class="peer-sub">Choose someone from People to chat</div>
+            </div>
+          </div>
+          <div id="sharedSecretPill" class="clay-pill pill-muted">No Shared Secret</div>
+        </div>
+
+        <div id="messagesList" class="messages-list">
+          <div class="empty-state">
+            Select a person on the left to start an end-to-end encrypted chat.
+          </div>
+        </div>
+
+        <div id="editingBar" class="editing-bar hidden">
+          <span>Editing message...</span>
+          <button id="cancelEditBtn" type="button" class="clay-btn btn-sm btn-neutral">Cancel</button>
+        </div>
+
+        <form id="messageForm" class="composer">
+          <input
+            id="messageInput"
+            type="text"
+            placeholder="Write an encrypted message..."
+            autocomplete="off"
+            disabled
+          />
+          <button id="sendBtn" type="submit" class="clay-btn btn-blue" disabled>Send</button>
+        </form>
+      </main>
+    </div>
+
+    <!-- Collapsible Diagnostics Panel -->
+    <section id="debugPanelSection" class="clay-card debug-panel hidden">
+      <div class="debug-header-row">
+        <span>Crypto &amp; Diagnostics</span>
+        <span id="logSyncStatus" class="sync-tag">Server Log Sync: Ready</span>
+      </div>
+      <div class="debug-content">
+        <div class="debug-grid">
+          <div class="debug-card">
+            <span class="debug-label">My Key Fingerprint (SHA-256)</span>
+            <code id="myFingerprintEl" class="debug-value">—</code>
+          </div>
+          <div class="debug-card">
+            <span class="debug-label">Peer Key Fingerprint</span>
+            <code id="peerFingerprintEl" class="debug-value">—</code>
+          </div>
+          <div class="debug-card">
+            <span class="debug-label">Shared Secret</span>
+            <code id="derivedSecretStatusEl" class="debug-value">Not derived</code>
+          </div>
+        </div>
+        <div class="debug-log-header">
+          <span>Encrypted Payloads &amp; Events</span>
+          <div class="debug-log-actions">
+            <button id="copyGeminiLogsBtn" type="button" class="clay-btn btn-sm btn-neutral">Copy for Gemini</button>
+            <button id="clearDebugLogBtn" type="button" class="clay-btn btn-sm btn-neutral">Clear</button>
+          </div>
+        </div>
+        <pre id="debugPayloadLog" class="debug-log">Waiting for activity...</pre>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

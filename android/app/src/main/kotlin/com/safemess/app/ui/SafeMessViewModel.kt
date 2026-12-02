@@ -1,0 +1,576 @@
+package com.safemess.app.ui
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.safemess.app.crypto.E2eeCryptoManager
+import com.safemess.app.crypto.StoredIdentity
+import com.safemess.app.network.SafeMessApi
+import com.safemess.app.network.UserSummary
+import com.safemess.app.network.WsEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.WebSocket
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import javax.crypto.spec.SecretKeySpec
+
+data class ChatBubble(
+    val id: Long,
+    val localKey: String,
+    val sender: String,
+    val text: String,
+    val timestamp: String,
+    val edited: Boolean = false,
+    val iv: String = "",
+    val isDecryptionError: Boolean = false
+)
+
+enum class AppScreen {
+    AUTH,
+    PEOPLE,
+    CHAT
+}
+
+data class SafeMessUiState(
+    val screen: AppScreen = AppScreen.AUTH,
+    val serverUrl: String = "http://10.0.2.2:8000",
+    val username: String = "",
+    val avatar: String = "",
+    val isBusy: Boolean = false,
+    val wsConnected: Boolean = false,
+    val notificationsEnabled: Boolean = true,
+    val statusMessage: String? = null,
+    val isError: Boolean = false,
+    val myFingerprint: String = "",
+    val peerUsername: String = "",
+    val peerAvatar: String = "",
+    val peerFingerprint: String = "",
+    val hasSharedSecret: Boolean = false,
+    val searchQuery: String = "",
+    val users: List<UserSummary> = emptyList(),
+    val messages: List<ChatBubble> = emptyList(),
+    val editingMessageId: Long? = null
+)
+
+class SafeMessViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefs = application.getSharedPreferences("safemess_prefs", Context.MODE_PRIVATE)
+    private val crypto = E2eeCryptoManager(application)
+    private val api = SafeMessApi()
+
+    private val _uiState = MutableStateFlow(
+        SafeMessUiState(
+            serverUrl = prefs.getString("server_url", "http://10.0.2.2:8000") ?: "http://10.0.2.2:8000",
+            notificationsEnabled = prefs.getBoolean("notifications_enabled", true)
+        )
+    )
+    val uiState: StateFlow<SafeMessUiState> = _uiState.asStateFlow()
+
+    private var authToken: String = ""
+    private var identity: StoredIdentity? = null
+    private var sharedSecret: SecretKeySpec? = null
+    private var webSocket: WebSocket? = null
+
+    init {
+        restoreSavedSession()
+    }
+
+    private fun restoreSavedSession() {
+        val savedToken = prefs.getString("auth_token", null) ?: return
+        val savedUser = prefs.getString("auth_username", null) ?: return
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (savedToken.isBlank() || savedUser.isBlank()) return
+
+        viewModelScope.launch {
+            try {
+                val me = api.getSessionMe(serverUrl, savedToken)
+                if (me == null) {
+                    prefs.edit().remove("auth_token").remove("auth_username").apply()
+                    return@launch
+                }
+                val id = crypto.ensureUserKeyPair(me.username)
+                identity = id
+                authToken = savedToken
+                sharedSecret = null
+
+                _uiState.update {
+                    it.copy(
+                        screen = AppScreen.PEOPLE,
+                        username = me.username,
+                        avatar = me.avatar,
+                        myFingerprint = id.fingerprint
+                    )
+                }
+                connectWs(serverUrl, me.username, savedToken)
+                refreshUsers()
+            } catch (_: Exception) {
+                // Keep saved credentials if offline/tunnel temporarily unreachable
+            }
+        }
+    }
+
+    fun updateServerUrl(url: String) {
+        _uiState.update { it.copy(serverUrl = url) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        refreshUsers()
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("notifications_enabled", enabled).apply()
+        _uiState.update { it.copy(notificationsEnabled = enabled) }
+    }
+
+    fun clearStatus() {
+        _uiState.update { it.copy(statusMessage = null, isError = false) }
+    }
+
+    fun authenticate(usernameInput: String, password: String, isRegister: Boolean) {
+        val username = usernameInput.trim()
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+
+        if (username.isEmpty()) {
+            setError("Please enter a username.")
+            return
+        }
+        if (password.length < 4) {
+            setError("Password must be at least 4 characters.")
+            return
+        }
+        if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            setError("Server URL must start with https:// or http://")
+            return
+        }
+
+        prefs.edit().putString("server_url", serverUrl).apply()
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+
+        viewModelScope.launch {
+            try {
+                val result: com.safemess.app.network.AuthResult
+                val resolvedIdentity: StoredIdentity
+
+                if (isRegister) {
+                    val created = crypto.ensureUserKeyPair(username)
+                    val wrapped = crypto.wrapPrivateKey(created.keyPair.private, password)
+                    result = api.register(
+                        serverUrl,
+                        username,
+                        password,
+                        created.publicKeyBase64,
+                        wrapped.encryptedPrivateKey,
+                        wrapped.keySalt,
+                        wrapped.keyIv
+                    )
+                    resolvedIdentity = created
+                } else {
+                    result = api.login(serverUrl, username, password)
+                    resolvedIdentity = if (
+                        result.encryptedPrivateKey.isNotEmpty() &&
+                        result.keySalt.isNotEmpty() &&
+                        result.keyIv.isNotEmpty()
+                    ) {
+                        crypto.unwrapAndStoreIdentity(
+                            result.username,
+                            result.encryptedPrivateKey,
+                            result.keySalt,
+                            result.keyIv,
+                            result.publicKey,
+                            password
+                        )
+                    } else {
+                        val localId = crypto.ensureUserKeyPair(result.username)
+                        val wrapped = crypto.wrapPrivateKey(localId.keyPair.private, password)
+                        api.uploadKeyBackup(
+                            serverUrl,
+                            result.token,
+                            localId.publicKeyBase64,
+                            wrapped.encryptedPrivateKey,
+                            wrapped.keySalt,
+                            wrapped.keyIv
+                        )
+                        localId
+                    }
+                }
+
+                identity = resolvedIdentity
+                authToken = result.token
+                sharedSecret = null
+
+                prefs.edit()
+                    .putString("auth_token", result.token)
+                    .putString("auth_username", result.username)
+                    .apply()
+
+                _uiState.update {
+                    it.copy(
+                        screen = AppScreen.PEOPLE,
+                        serverUrl = serverUrl,
+                        username = result.username,
+                        avatar = result.avatar,
+                        myFingerprint = resolvedIdentity.fingerprint,
+                        isBusy = false,
+                        statusMessage = if (isRegister) "Account created." else "Signed in."
+                    )
+                }
+
+                api.sendDiagnosticLog(
+                    serverUrl,
+                    result.username,
+                    "info",
+                    "Android Auth ${if (isRegister) "Register" else "Login"} OK",
+                    "syncedKey=true"
+                )
+
+                connectWs(serverUrl, result.username, result.token)
+                refreshUsers()
+            } catch (e: Exception) {
+                val msg = e.message ?: "Authentication failed"
+                setError(msg)
+                api.sendDiagnosticLog(serverUrl, username, "error", "Android Auth Error", msg)
+            }
+        }
+    }
+
+    fun updateProfilePicture(uri: Uri) {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+
+        viewModelScope.launch {
+            try {
+                val dataUrl = withContext(Dispatchers.IO) {
+                    val input = getApplication<Application>().contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Cannot read selected image")
+                    val original = input.use { BitmapFactory.decodeStream(it) }
+                        ?: throw IllegalStateException("Invalid image file")
+                    val size = minOf(original.width, original.height)
+                    val x = (original.width - size) / 2
+                    val y = (original.height - size) / 2
+                    val square = Bitmap.createBitmap(original, x, y, size, size)
+                    val scaled = Bitmap.createScaledBitmap(square, 128, 128, true)
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
+                api.updateAvatar(state.serverUrl, authToken, dataUrl)
+                _uiState.update {
+                    it.copy(avatar = dataUrl, statusMessage = "Profile picture updated!", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to update profile picture")
+            }
+        }
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String) {
+        val id = identity ?: return
+        val state = _uiState.value
+        if (currentPassword.isEmpty() || newPassword.length < 4) {
+            setError("New password must be at least 4 characters.")
+            return
+        }
+
+        viewModelScope.launch {
+            try {
+                val wrapped = crypto.wrapPrivateKey(id.keyPair.private, newPassword)
+                api.changePassword(
+                    state.serverUrl,
+                    authToken,
+                    currentPassword,
+                    newPassword,
+                    wrapped.encryptedPrivateKey,
+                    wrapped.keySalt,
+                    wrapped.keyIv
+                )
+                _uiState.update {
+                    it.copy(statusMessage = "Password updated & key backup re-wrapped!", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Password change failed")
+            }
+        }
+    }
+
+    private fun connectWs(serverUrl: String, username: String, token: String) {
+        webSocket?.close(1000, "Reconnect")
+        webSocket = api.connectWebSocket(
+            baseUrl = serverUrl,
+            username = username,
+            token = token,
+            onConnected = { _uiState.update { it.copy(wsConnected = true) } },
+            onEvent = { event -> handleWsEvent(event) },
+            onDisconnected = { reason ->
+                _uiState.update { it.copy(wsConnected = false) }
+                viewModelScope.launch {
+                    api.sendDiagnosticLog(serverUrl, username, "warn", "Android WS Disconnected", reason)
+                }
+            }
+        )
+    }
+
+    private fun handleWsEvent(event: WsEvent) {
+        when (event) {
+            is WsEvent.Ack -> {
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id == 0L && b.iv == event.iv) b.copy(id = event.id) else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Deleted -> {
+                _uiState.update { state ->
+                    state.copy(messages = state.messages.filterNot { it.id == event.id })
+                }
+            }
+            is WsEvent.Edited -> {
+                val secret = sharedSecret ?: return
+                if (event.sender != _uiState.value.peerUsername) return
+                val newText = runCatching { crypto.decrypt(secret, event.ciphertext, event.iv) }.getOrNull() ?: return
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { b ->
+                            if (b.id == event.id) b.copy(text = newText, edited = true) else b
+                        }
+                    )
+                }
+            }
+            is WsEvent.Message -> {
+                val wireMsg = event.msg
+                val currentPeer = _uiState.value.peerUsername
+                if (wireMsg.sender != currentPeer) {
+                    if (_uiState.value.notificationsEnabled) {
+                        _uiState.update {
+                            it.copy(statusMessage = "New message from ${wireMsg.sender}", isError = false)
+                        }
+                    }
+                    return
+                }
+                val secret = sharedSecret ?: return
+                val bubble = try {
+                    ChatBubble(
+                        id = wireMsg.id,
+                        localKey = "srv_${wireMsg.id}",
+                        sender = wireMsg.sender,
+                        text = crypto.decrypt(secret, wireMsg.ciphertext, wireMsg.iv),
+                        timestamp = wireMsg.timestamp,
+                        edited = wireMsg.edited,
+                        iv = wireMsg.iv
+                    )
+                } catch (_: Exception) {
+                    ChatBubble(
+                        id = wireMsg.id,
+                        localKey = "err_${wireMsg.id}_${wireMsg.iv}",
+                        sender = wireMsg.sender,
+                        text = "[Unable to decrypt — key mismatch]",
+                        timestamp = wireMsg.timestamp,
+                        isDecryptionError = true
+                    )
+                }
+                _uiState.update { state -> state.copy(messages = state.messages + bubble) }
+            }
+        }
+    }
+
+    fun refreshUsers() {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val list = api.searchUsers(state.serverUrl, authToken, state.searchQuery)
+                _uiState.update { it.copy(users = list) }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to load users")
+            }
+        }
+    }
+
+    fun openConversation(peerUsername: String) {
+        val id = identity ?: return
+        val state = _uiState.value
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+
+        viewModelScope.launch {
+            try {
+                val peer = api.getPeerProfile(state.serverUrl, peerUsername)
+                val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
+                val peerFp = crypto.computeFingerprint(peer.publicKey)
+                sharedSecret = derived
+
+                val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername)
+                val bubbles = history.map { item ->
+                    try {
+                        ChatBubble(
+                            id = item.id,
+                            localKey = "srv_${item.id}",
+                            sender = item.sender,
+                            text = crypto.decrypt(derived, item.ciphertext, item.iv),
+                            timestamp = item.timestamp,
+                            edited = item.edited,
+                            iv = item.iv
+                        )
+                    } catch (_: Exception) {
+                        ChatBubble(
+                            id = item.id,
+                            localKey = "err_${item.id}_${item.iv}",
+                            sender = item.sender,
+                            text = "[Unable to decrypt — key mismatch]",
+                            timestamp = item.timestamp,
+                            isDecryptionError = true
+                        )
+                    }
+                }
+
+                _uiState.update {
+                    it.copy(
+                        screen = AppScreen.CHAT,
+                        peerUsername = peerUsername,
+                        peerAvatar = peer.avatar,
+                        peerFingerprint = peerFp,
+                        hasSharedSecret = true,
+                        messages = bubbles,
+                        editingMessageId = null,
+                        isBusy = false
+                    )
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not open chat")
+            }
+        }
+    }
+
+    fun startEditing(messageId: Long) {
+        _uiState.update { it.copy(editingMessageId = messageId) }
+    }
+
+    fun cancelEditing() {
+        _uiState.update { it.copy(editingMessageId = null) }
+    }
+
+    fun deleteMessage(messageId: Long) {
+        if (messageId <= 0L) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.deleteMessage(state.serverUrl, authToken, messageId)
+                _uiState.update { s ->
+                    s.copy(messages = s.messages.filterNot { it.id == messageId })
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to delete message")
+            }
+        }
+    }
+
+    fun sendMessage(plaintext: String) {
+        val trimmed = plaintext.trim()
+        if (trimmed.isEmpty()) return
+
+        val state = _uiState.value
+        val secret = sharedSecret ?: return setError("Shared secret not derived.")
+
+        val editId = state.editingMessageId
+        if (editId != null && editId > 0L) {
+            viewModelScope.launch {
+                try {
+                    val encrypted = crypto.encrypt(secret, trimmed)
+                    api.editMessage(state.serverUrl, authToken, editId, encrypted.ciphertext, encrypted.iv)
+                    _uiState.update { s ->
+                        s.copy(
+                            editingMessageId = null,
+                            messages = s.messages.map { b ->
+                                if (b.id == editId) b.copy(text = trimmed, edited = true) else b
+                            }
+                        )
+                    }
+                } catch (e: Exception) {
+                    setError(e.message ?: "Failed to edit message")
+                }
+            }
+            return
+        }
+
+        val ws = webSocket ?: return setError("WebSocket not connected.")
+        try {
+            val encrypted = crypto.encrypt(secret, trimmed)
+            val payload = JSONObject().apply {
+                put("sender", state.username)
+                put("recipient", state.peerUsername)
+                put("ciphertext", encrypted.ciphertext)
+                put("iv", encrypted.iv)
+            }
+            ws.send(payload.toString())
+
+            val localBubble = ChatBubble(
+                id = 0L,
+                localKey = "local_${System.nanoTime()}",
+                sender = state.username,
+                text = trimmed,
+                timestamp = "Just now",
+                iv = encrypted.iv
+            )
+            _uiState.update { it.copy(messages = it.messages + localBubble) }
+        } catch (e: Exception) {
+            setError("Encryption failed: ${e.message}")
+        }
+    }
+
+    fun backToPeople() {
+        sharedSecret = null
+        _uiState.update {
+            it.copy(
+                screen = AppScreen.PEOPLE,
+                peerUsername = "",
+                peerAvatar = "",
+                peerFingerprint = "",
+                hasSharedSecret = false,
+                editingMessageId = null,
+                messages = emptyList()
+            )
+        }
+        refreshUsers()
+    }
+
+    fun logout() {
+        val oldToken = authToken
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        prefs.edit().remove("auth_token").remove("auth_username").apply()
+        if (oldToken.isNotBlank()) {
+            viewModelScope.launch { api.logoutSession(serverUrl, oldToken) }
+        }
+        webSocket?.close(1000, "Logout")
+        webSocket = null
+        authToken = ""
+        identity = null
+        sharedSecret = null
+        _uiState.update {
+            SafeMessUiState(
+                serverUrl = it.serverUrl,
+                notificationsEnabled = it.notificationsEnabled
+            )
+        }
+    }
+
+    private fun setError(message: String) {
+        _uiState.update { it.copy(isBusy = false, statusMessage = message, isError = true) }
+    }
+
+    override fun onCleared() {
+        webSocket?.close(1000, "Cleared")
+        super.onCleared()
+    }
+}
