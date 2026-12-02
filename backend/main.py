@@ -78,15 +78,15 @@ def require_auth_user(authorization: Optional[str]) -> str:
     return username
 
 
-def _generate_unique_uid(conn: sqlite3.Connection) -> str:
-    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-    for _ in range(20):
-        code = "".join(secrets.choice(alphabet) for _ in range(8))
-        uid = f"SM-{code}"
-        exists = conn.execute("SELECT 1 FROM users WHERE uid = ?", (uid,)).fetchone()
+def _generate_unique_uid(conn: sqlite3.Connection, username: str = "") -> str:
+    slug = re.sub(r"[^a-z0-9]", "", username.lower())[:12] or "user"
+    for _ in range(30):
+        digits = "".join(secrets.choice("0123456789") for _ in range(4))
+        uid = f"{slug}-{digits}"
+        exists = conn.execute("SELECT 1 FROM users WHERE LOWER(uid) = LOWER(?)", (uid,)).fetchone()
         if exists is None:
             return uid
-    return f"SM-{secrets.token_hex(4).upper()}"
+    return f"{slug}-{secrets.token_hex(2)}"
 
 
 def init_db() -> None:
@@ -126,8 +126,8 @@ def init_db() -> None:
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users (uid) WHERE uid != ''"
             )
-            for missing in conn.execute("SELECT id FROM users WHERE uid = '' OR uid IS NULL").fetchall():
-                conn.execute("UPDATE users SET uid = ? WHERE id = ?", (_generate_unique_uid(conn), missing["id"]))
+            for missing in conn.execute("SELECT id, username FROM users WHERE uid = '' OR uid IS NULL OR uid LIKE 'SM-%'").fetchall():
+                conn.execute("UPDATE users SET uid = ? WHERE id = ?", (_generate_unique_uid(conn, missing["username"]), missing["id"]))
 
             conn.execute(
                 """
@@ -545,7 +545,7 @@ def register_user(payload: RegisterRequest) -> dict:
             )
 
         pw_hash = hash_password(payload.password)
-        user_uid = _generate_unique_uid(conn)
+        user_uid = _generate_unique_uid(conn, payload.username)
         with conn:
             conn.execute(
                 """
@@ -768,7 +768,7 @@ class AddContactRequest(BaseModel):
     @field_validator("uid")
     @classmethod
     def validate_uid(cls, value: str) -> str:
-        cleaned = value.strip().upper()
+        cleaned = value.strip().lower()
         if not cleaned:
             raise ValueError("UID must not be empty")
         return cleaned

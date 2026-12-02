@@ -244,6 +244,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             app.stopService(Intent(app, SafeMessNotificationService::class.java))
             if (authToken.isNotBlank()) {
                 connectWs(_uiState.value.serverUrl, _uiState.value.username, authToken)
+                refreshUsers()
                 syncActiveConversationQuietly()
             }
         } else if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
@@ -754,6 +755,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 val wireMsg = event.msg
                 val currentPeer = _uiState.value.peerUsername
                 if (wireMsg.sender != currentPeer) {
+                    refreshUsers()
                     if (_uiState.value.notificationsEnabled) {
                         _uiState.update {
                             it.copy(statusMessage = "New message from ${wireMsg.sender}", isError = false)
@@ -824,7 +826,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addContactByUid(uidInput: String) {
-        val cleaned = uidInput.trim().uppercase()
+        val cleaned = uidInput.trim().lowercase()
         if (cleaned.isBlank() || authToken.isBlank()) return
         val state = _uiState.value
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }

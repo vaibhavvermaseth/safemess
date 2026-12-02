@@ -908,7 +908,7 @@ private fun PeopleScreen(
                     OutlinedTextField(
                         value = uidDraft,
                         onValueChange = { uidDraft = it },
-                        placeholder = { Text("Enter friend's UID (SM-...)", fontSize = 13.sp, color = palette.textMuted) },
+                        placeholder = { Text("Enter friend's UID (e.g. vaibhav-4829)", fontSize = 13.sp, color = palette.textMuted) },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)

@@ -521,7 +521,7 @@ class SafeMessApi {
         token: String,
         uid: String
     ): UserSummary = withContext(Dispatchers.IO) {
-        val bodyJson = JSONObject().apply { put("uid", uid.trim().uppercase()) }
+        val bodyJson = JSONObject().apply { put("uid", uid.trim().lowercase()) }
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}/api/contacts/add")
             .header("Authorization", "Bearer $token")

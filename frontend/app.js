@@ -1390,6 +1390,7 @@
         if (msg.sender !== state.recipient) {
           maybeNotify(msg.sender, "Sent you an encrypted message");
           showToast(`New message from ${msg.sender}`);
+          searchUsers();
           return;
         }
         if (!state.sharedSecretKey) return;
@@ -1747,7 +1748,7 @@
   });
 
   async function handleAddByUid() {
-    const uid = addUidInput.value.trim().toUpperCase();
+    const uid = addUidInput.value.trim().toLowerCase();
     if (!uid || !state.token) return;
     try {
       const res = await fetch(`${state.backendUrl}/api/contacts/add`, {
