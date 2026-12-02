@@ -143,8 +143,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     init {
         createNotificationChannel()
+        flushPendingCrashLog()
         restoreSavedSession()
         checkForUpdates(manual = false)
+    }
+
+    private fun flushPendingCrashLog() {
+        val crash = prefs.getString("pending_crash_log", null) ?: return
+        prefs.edit().remove("pending_crash_log").apply()
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        val user = prefs.getString("auth_username", null)
+        viewModelScope.launch {
+            api.sendDiagnosticLog(serverUrl, user, "error", "Android Uncaught Crash", crash)
+        }
     }
 
     fun checkForUpdates(manual: Boolean = true) {

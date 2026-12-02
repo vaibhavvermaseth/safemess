@@ -371,15 +371,25 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 },
                 text = {
                     val pct = (state.updateProgress * 100).toInt()
-                    Text(
-                        text = if (state.isDownloadingUpdate) {
-                            if (pct > 0) "Downloading update... $pct%" else "Downloading update from server..."
-                        } else {
-                            "A new version of safeMess is ready on your server. Install now?"
-                        },
-                        color = palette.textMuted,
-                        fontSize = 14.sp
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (state.isDownloadingUpdate) {
+                                if (pct > 0) "Downloading update... $pct%" else "Downloading update from server..."
+                            } else {
+                                "A new version of safeMess is ready on your server. Install now?"
+                            },
+                            color = palette.textMuted,
+                            fontSize = 14.sp
+                        )
+                        val errMsg = state.statusMessage
+                        if (state.isError && !errMsg.isNullOrBlank()) {
+                            Text(
+                                text = errMsg,
+                                color = GoogleRed,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                 },
                 confirmButton = {
                     Button(
@@ -1085,202 +1095,257 @@ private fun ChatScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 10.dp)
         ) {
-            itemsIndexed(displayedMessages, key = { idx, msg -> "${idx}_${msg.localKey}" }) { _, msg ->
+            itemsIndexed(displayedMessages, key = { idx, msg -> "${idx}_${msg.localKey}" }) { idx, msg ->
                 val isMine = msg.sender == state.username
+                val prevMsg = if (idx > 0) displayedMessages[idx - 1] else null
+                val isGrouped = prevMsg != null && prevMsg.sender == msg.sender && msg.replyToId == null
                 val quotedTarget = remember(msg.replyToId, state.messages) {
                     msg.replyToId?.let { rid -> state.messages.find { it.id == rid } }
                 }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = when {
-                            msg.isDecryptionError -> palette.offlinePillBg
-                            isMine -> GoogleBlue
-                            else -> palette.receivedBubble
-                        },
-                        border = if (!isMine && !msg.isDecryptionError) BorderStroke(1.dp, palette.border) else null,
-                        modifier = Modifier
-                            .widthIn(max = 270.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .combinedClickable(
-                                onClick = {
-                                    if (msg.mediaKind != null) onSaveAttachment(msg)
-                                },
-                                onLongClick = {
-                                    if (!msg.isDecryptionError) sheetMessage = msg
-                                }
-                            )
-                    ) {
-                        Column {
-                            if (quotedTarget != null) {
-                                Surface(
-                                    color = if (isMine) Color(0x26FFFFFF) else palette.inset,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                                        Text(
-                                            text = if (quotedTarget.sender == state.username) "You" else quotedTarget.sender,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isMine) Color.White else GoogleBlue
-                                        )
-                                        Text(
-                                            text = quotedTarget.text.ifBlank { quotedTarget.fileName ?: "Attachment" },
-                                            fontSize = 11.sp,
-                                            color = if (isMine) Color(0xFFE6F4EA) else palette.textMuted,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                val shortTs = if (msg.timestamp.length >= 16) msg.timestamp.substring(11, 16) else msg.timestamp
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (msg.mediaKind != null) onSaveAttachment(msg)
+                            },
+                            onLongClick = {
+                                if (!msg.isDecryptionError) sheetMessage = msg
                             }
-                            if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
-                                val imgBmp = remember(msg.mediaBase64) {
-                                    runCatching {
-                                        val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
-                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                    }.getOrNull()
-                                }
-                                if (imgBmp != null) {
-                                    Column(modifier = Modifier.padding(6.dp)) {
-                                        Image(
-                                            bitmap = imgBmp,
-                                            contentDescription = msg.fileName ?: "Photo",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(210.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
-                                    }
-                                } else {
+                        )
+                        .padding(horizontal = 4.dp, vertical = if (isGrouped) 2.dp else 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // Left Gutter: 28dp rounded-square avatar (or spacer when grouped)
+                    Box(
+                        modifier = Modifier.width(28.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        if (!isGrouped) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isMine) GoogleBlue else Color(0xFF18181B),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .padding(top = 2.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = "[Invalid image]",
-                                        color = if (isMine) Color.White else palette.textPrimary,
-                                        modifier = Modifier.padding(12.dp)
+                                        text = msg.sender.take(2).uppercase(),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            } else if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
+                            }
+                        }
+                    }
+
+                    // Right Body Column (Flat Relay Layout)
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (!isGrouped) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (isMine) "You" else msg.sender,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "$shortTs${if (msg.edited) " · edited" else ""}",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = palette.textMuted
+                                )
+                                if (msg.pinned) {
+                                    Text(
+                                        text = "📌 Pinned",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = GoogleBlue
+                                    )
+                                }
+                                if (isMine) {
+                                    val tickText = when {
+                                        msg.seenAt != null -> "✓✓"
+                                        msg.deliveredAt != null -> "✓✓"
+                                        else -> "✓"
+                                    }
+                                    val tickColor = if (msg.seenAt != null) GoogleBlue else palette.textMuted
+                                    Text(
+                                        text = tickText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = tickColor
+                                    )
+                                }
+                            }
+                        }
+
+                        if (quotedTarget != null) {
+                            Surface(
+                                color = palette.itemBg,
+                                border = BorderStroke(1.dp, palette.border),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                    Text(
+                                        text = if (quotedTarget.sender == state.username) "You" else quotedTarget.sender,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = GoogleBlue
+                                    )
+                                    Text(
+                                        text = quotedTarget.text.ifBlank { quotedTarget.fileName ?: "Attachment" },
+                                        fontSize = 11.sp,
+                                        color = palette.textMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
+                            val imgBmp = remember(msg.mediaBase64) {
+                                runCatching {
+                                    val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
+                                    val opts = BitmapFactory.Options().apply {
+                                        if (bytes.size > 1_500_000) inSampleSize = 2
+                                    }
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                                }.getOrNull()
+                            }
+                            if (imgBmp != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    border = BorderStroke(1.dp, palette.border),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    Image(
+                                        bitmap = imgBmp,
+                                        contentDescription = msg.fileName ?: "Photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(210.dp)
+                                    )
+                                }
+                            } else {
+                                Text("[Invalid image]", color = palette.offlinePillText, fontSize = 13.sp)
+                            }
+                        } else if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = palette.card,
+                                border = BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .widthIn(max = 280.dp)
+                                    .padding(top = 4.dp)
+                            ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
                                         imageVector = SafeMessIcons.Document,
                                         contentDescription = "Document",
-                                        tint = if (isMine) Color.White else GoogleBlue,
-                                        modifier = Modifier.size(24.dp)
+                                        tint = GoogleBlue,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f, fill = false)) {
                                         Text(
                                             text = msg.fileName ?: "Document",
-                                            color = if (isMine) Color.White else palette.textPrimary,
-                                            fontSize = 13.sp,
+                                            color = palette.textPrimary,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = formatFileSize(msg.fileSize),
-                                            color = if (isMine) Color(0xFFDDE8FF) else palette.textMuted,
-                                            fontSize = 11.sp
+                                            color = palette.textMuted,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
                                         )
                                     }
                                     Icon(
                                         imageVector = SafeMessIcons.Download,
                                         contentDescription = "Save",
-                                        tint = if (isMine) Color.White else GoogleBlue,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                            } else {
-                                val formatted = remember(msg.text, isMine) {
-                                    buildAnnotatedString {
-                                        val parts = msg.text.split(Regex("(?=`[^`]+`)|(?<=`[^`]+`)"))
-                                        for (part in parts) {
-                                            if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-                                                withStyle(
-                                                    SpanStyle(
-                                                        fontFamily = FontFamily.Monospace,
-                                                        background = if (isMine) Color(0x33FFFFFF) else Color(0x18000000)
-                                                    )
-                                                ) {
-                                                    append(part.substring(1, part.length - 1))
-                                                }
-                                            } else {
-                                                append(part)
-                                            }
+                            }
+                        } else {
+                            // Safe inline `code` formatting without variable-length lookbehind regex
+                            val formatted = remember(msg.text) {
+                                buildAnnotatedString {
+                                    val codeRegex = Regex("`([^`]+)`")
+                                    var cursor = 0
+                                    for (m in codeRegex.findAll(msg.text)) {
+                                        if (m.range.first > cursor) {
+                                            append(msg.text.substring(cursor, m.range.first))
+                                        }
+                                        withStyle(
+                                            SpanStyle(
+                                                fontFamily = FontFamily.Monospace,
+                                                background = palette.inset
+                                            )
+                                        ) {
+                                            append(m.groupValues[1])
+                                        }
+                                        cursor = m.range.last + 1
+                                    }
+                                    if (cursor < msg.text.length) {
+                                        append(msg.text.substring(cursor))
+                                    }
+                                }
+                            }
+                            Text(
+                                text = formatted,
+                                color = if (msg.isDecryptionError) palette.offlinePillText else palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 20.sp
+                            )
+                        }
+
+                        if (msg.reactions.isNotEmpty() && msg.id > 0L) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(top = 5.dp)
+                            ) {
+                                msg.reactions.forEach { (emoji, users) ->
+                                    if (users.isNotEmpty()) {
+                                        val active = state.username in users
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = if (active) palette.onlinePillBg else palette.card,
+                                            border = BorderStroke(1.dp, if (active) GoogleBlue else palette.border),
+                                            modifier = Modifier.clickable { onToggleReaction(msg.id, emoji) }
+                                        ) {
+                                            Text(
+                                                text = "$emoji ${users.size}",
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (active) palette.onlinePillText else palette.textPrimary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
                                 }
-                                Text(
-                                    text = formatted,
-                                    color = when {
-                                        msg.isDecryptionError -> palette.offlinePillText
-                                        isMine -> Color.White
-                                        else -> palette.textPrimary
-                                    },
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                )
                             }
-                        }
-                    }
-
-                    if (msg.reactions.isNotEmpty() && msg.id > 0L) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(top = 3.dp)
-                        ) {
-                            msg.reactions.forEach { (emoji, users) ->
-                                if (users.isNotEmpty()) {
-                                    val active = state.username in users
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (active) palette.onlinePillBg else palette.card,
-                                        modifier = Modifier.clickable { onToggleReaction(msg.id, emoji) }
-                                    ) {
-                                        Text(
-                                            text = "$emoji ${users.size}",
-                                            fontSize = 11.sp,
-                                            color = if (active) palette.onlinePillText else palette.textPrimary,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val shortTs = if (msg.timestamp.length >= 16) msg.timestamp.substring(11, 16) else msg.timestamp
-                        Text(
-                            text = "$shortTs${if (msg.edited) " · edited" else ""}${if (msg.pinned) " · 📌" else ""}",
-                            fontSize = 10.sp,
-                            color = palette.textMuted
-                        )
-                        if (isMine) {
-                            val tickText = when {
-                                msg.seenAt != null -> "✓✓"
-                                msg.deliveredAt != null -> "✓✓"
-                                else -> "✓"
-                            }
-                            val tickColor = if (msg.seenAt != null) Color(0xFF22C55E) else palette.textMuted
-                            Text(
-                                text = tickText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = tickColor
-                            )
                         }
                     }
                 }

@@ -3,237 +3,307 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>safeMess v2.0</title>
+  <title>safeMess — Relay E2EE</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Slide-out Navigation / Settings Drawer -->
-  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
-  <aside id="sideDrawer" class="side-drawer" aria-hidden="true">
-    <div class="drawer-header">
-      <div class="drawer-profile">
-        <div id="drawerAvatar" class="avatar avatar-lg">?</div>
+  <!-- Auth Overlay (Centered Paper/Obsidian Card when logged out) -->
+  <section id="authView" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-monogram">S</div>
         <div>
-          <div id="drawerUsername" class="drawer-name">Guest</div>
-          <div class="drawer-sub">End-to-End Encrypted · v2.0.0</div>
+          <h1>safeMess <span class="ver-badge">v2.0</span></h1>
+          <p class="muted-text">Zero-Knowledge End-to-End Encrypted Messaging</p>
         </div>
       </div>
-      <button id="closeDrawerBtn" type="button" class="relay-btn btn-sm btn-neutral">✕</button>
+      <form id="authForm" class="auth-stack">
+        <div class="field">
+          <label for="usernameInput">Username</label>
+          <input id="usernameInput" type="text" placeholder="Unique username" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input id="passwordInput" type="password" placeholder="Minimum 4 characters" autocomplete="current-password" />
+        </div>
+        <div class="auth-actions">
+          <button id="loginBtn" type="submit" class="btn-primary" style="flex:1;">Log In</button>
+          <button id="registerBtn" type="button" class="btn-secondary" style="flex:1;">Sign Up</button>
+        </div>
+      </form>
+      <div id="authBanner" class="inline-banner hidden"></div>
     </div>
+  </section>
 
-    <div class="drawer-body">
-      <div class="drawer-section">
-        <input id="avatarFileInput" type="file" accept="image/*" class="hidden" />
-        <button id="changeAvatarBtn" type="button" class="drawer-item">
-          <span>🖼️ Set Profile Picture</span>
-        </button>
-        <button id="drawerFindPeopleBtn" type="button" class="drawer-item">
-          <span>🔍 Find People</span>
-        </button>
-        <button id="shareLinkBtn" type="button" class="drawer-item">
-          <span>🔗 Copy Invite Link</span>
-        </button>
+  <!-- Main 4-Pane Relay Workspace -->
+  <div id="workspaceView" class="relay-shell hidden">
+    <!-- 1. Leftmost Thin Rail (56px) -->
+    <aside class="rail">
+      <div class="rail-top">
+        <div class="rail-item-wrap">
+          <span class="rail-indicator"></span>
+          <button id="railWorkspaceBtn" type="button" class="rail-btn active" title="safeMess E2EE">S</button>
+        </div>
+        <div class="rail-divider"></div>
+        <button id="openPaletteBtn" type="button" class="rail-icon-btn" title="Command Palette (⌘K)">⌘</button>
+        <button id="openSettingsBtn" type="button" class="rail-icon-btn" title="Account & Security Settings">⚙</button>
       </div>
 
-      <div class="drawer-section">
-        <div class="drawer-label">Settings &amp; Notifications</div>
-        <label class="drawer-toggle-row">
-          <span>🔔 Notifications</span>
+      <div class="rail-bottom">
+        <button id="themeToggleBtn" type="button" class="rail-btn" title="Switch Paper / Obsidian theme">🌙</button>
+        <button id="railAvatarBtn" type="button" class="rail-avatar" title="Account & Status">
+          <span id="railAvatarText">?</span>
+          <span id="railStatusDot" class="status-dot online"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 2. Conversation & People Sidebar (280px) -->
+    <section id="sidebarPane" class="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">safeMess</span>
+        <span class="kbd-chip">v2.0</span>
+      </div>
+
+      <div class="sidebar-controls">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="userSearchInput" type="text" placeholder="Filter people..." autocomplete="off" />
+          <kbd class="kbd-chip">/</kbd>
+        </div>
+
+        <div class="filter-tabs">
+          <button type="button" class="filter-tab active" data-filter="all">All</button>
+          <button type="button" class="filter-tab" data-filter="online">Online</button>
+          <button type="button" class="filter-tab" id="refreshUsersBtn">Refresh</button>
+        </div>
+      </div>
+
+      <div id="userResultsList" class="conv-list">
+        <div class="empty-list">No other users found.</div>
+      </div>
+
+      <div class="sidebar-footer">
+        <span class="sync-indicator">
+          <span id="wsDot" class="mini-dot"></span>
+          <span id="wsStatusBadge">Offline</span>
+        </span>
+        <span class="mono-muted">E2EE · P-256</span>
+      </div>
+    </section>
+
+    <!-- 3. Main Conversation Canvas -->
+    <main class="main-canvas">
+      <header class="thread-header">
+        <div class="thread-header-left">
+          <button id="mobileBackBtn" type="button" class="icon-btn mobile-only" title="People">←</button>
+          <span id="peerStatusDot" class="status-dot offline"></span>
+          <strong id="activePeerLabel" class="thread-title">Select a conversation</strong>
+          <span class="header-sep"></span>
+          <span id="peerSubStatus" class="thread-sub">Choose someone from the sidebar</span>
+        </div>
+
+        <div class="thread-header-right">
+          <div id="sharedSecretPill" class="e2e-pill" title="End-to-End Encrypted">
+            <span>🔒</span>
+            <span class="mono-label">E2E</span>
+          </div>
+          <button id="toggleThreadSearchBtn" type="button" class="icon-btn hidden" title="Search in conversation">🔍</button>
+          <button id="toggleDrawerBtn" type="button" class="icon-btn" title="Toggle Details Drawer (⌘I)">◫</button>
+        </div>
+      </header>
+
+      <div id="statusBanner" class="inline-banner hidden" role="status"></div>
+
+      <div id="threadSearchBar" class="thread-search-bar hidden">
+        <input id="threadSearchInput" type="text" placeholder="Search messages in this conversation..." autocomplete="off" />
+        <span id="threadMatchCount" class="mono-muted">0 matches</span>
+        <button id="closeThreadSearchBtn" type="button" class="icon-btn">✕</button>
+      </div>
+
+      <div id="messagesList" class="messages-stream">
+        <div class="empty-state">Select a person on the left to start an end-to-end encrypted chat.</div>
+      </div>
+
+      <!-- Relay Composer -->
+      <div class="composer-outer">
+        <div class="composer-box">
+          <div id="replyBar" class="composer-banner hidden">
+            <div class="composer-banner-left">
+              <span class="accent-text">↩</span>
+              <span class="muted-text">Replying to</span>
+              <strong id="replyBarAuthor"></strong>:
+              <span id="replyBarText" class="truncate-text"></span>
+            </div>
+            <button id="cancelReplyBtn" type="button" class="icon-btn-sm">✕</button>
+          </div>
+
+          <div id="editingBar" class="composer-banner hidden">
+            <div class="composer-banner-left">
+              <span class="accent-text">✎</span>
+              <strong>Editing message</strong>
+            </div>
+            <button id="cancelEditBtn" type="button" class="icon-btn-sm">Cancel</button>
+          </div>
+
+          <div id="formattingBar" class="format-bar hidden">
+            <button type="button" class="fmt-btn" data-wrap="**">Bold</button>
+            <button type="button" class="fmt-btn" data-wrap="_">Italic</button>
+            <button type="button" class="fmt-btn" data-wrap="`">Code</button>
+            <button type="button" class="fmt-btn" id="insertCodeBlockBtn">Block</button>
+          </div>
+
+          <form id="messageForm">
+            <div class="textarea-wrap">
+              <textarea
+                id="messageInput"
+                rows="1"
+                placeholder="Select a conversation to message..."
+                autocomplete="off"
+                disabled
+              ></textarea>
+            </div>
+            <div class="composer-strip">
+              <div class="composer-tools">
+                <input id="attachmentInput" type="file" accept="image/*,.pdf,.doc,.docx,.txt,.zip,.csv,.json" class="hidden" />
+                <button id="attachBtn" type="button" class="icon-btn-sm" title="Attach photo or document" disabled>📎</button>
+                <button id="toggleFormatBtn" type="button" class="icon-btn-sm" title="Toggle formatting">&lt;/&gt;</button>
+              </div>
+              <div class="composer-submit">
+                <span class="shortcut-hint"><kbd>↵</kbd> send · <kbd>⇧↵</kbd> newline</span>
+                <button id="sendBtn" type="submit" class="send-btn" disabled>Send ↑</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+
+    <!-- 4. Collapsible Right Context Drawer (260px) -->
+    <aside id="rightDrawer" class="right-drawer">
+      <div class="drawer-head">
+        <span class="drawer-head-title">Details</span>
+        <button id="closeRightDrawerBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+
+      <div class="drawer-block">
+        <div class="drawer-identity">
+          <div id="drawerPeerAvatar" class="sq-avatar-lg">?</div>
+          <div class="min-w-0">
+            <div id="drawerPeerName" class="drawer-peer-name">No thread selected</div>
+            <div id="drawerPeerFp" class="mono-muted truncate-text">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-block">
+        <div class="drawer-section-label">Pinned Messages (<span id="pinnedCountEl">0</span>)</div>
+        <div id="pinnedListEl" class="pinned-list">
+          <p class="muted-small">No pinned messages yet.</p>
+        </div>
+      </div>
+
+      <div class="drawer-block">
+        <div class="drawer-section-label">Shared Media &amp; Files (<span id="sharedFilesCountEl">0</span>)</div>
+        <div id="sharedFilesListEl" class="shared-files-list">
+          <p class="muted-small">No shared files cached.</p>
+        </div>
+      </div>
+
+      <div class="drawer-block">
+        <div class="drawer-section-label">Your Key &amp; Preferences</div>
+        <div class="mini-kv"><span>My Fingerprint</span><code id="myFingerprintEl">—</code></div>
+        <div class="mini-kv"><span>Peer Fingerprint</span><code id="peerFingerprintEl">—</code></div>
+        <div class="mini-kv"><span>Secret</span><code id="derivedSecretStatusEl">Not derived</code></div>
+        <label class="toggle-row">
+          <span>🔔 Desktop Alerts</span>
           <input id="notificationsToggle" type="checkbox" />
         </label>
-        <label class="drawer-toggle-row">
-          <span>🌙 Obsidian Dark Mode</span>
+        <label class="toggle-row">
+          <span>🌙 Obsidian Mode</span>
           <input id="darkModeToggle" type="checkbox" />
         </label>
-        <button id="toggleDiagnosticsBtn" type="button" class="drawer-item">
-          <span>🛠️ Crypto &amp; Diagnostics</span>
-        </button>
+        <button id="openDiagnosticsBtn" type="button" class="drawer-action-btn">🛠️ View Raw Diagnostics</button>
       </div>
+    </aside>
+  </div>
 
-      <div class="drawer-section">
-        <div class="drawer-label">Security — Change Password</div>
-        <form id="changePasswordForm" class="drawer-pw-form">
+  <!-- Settings / Account Modal -->
+  <div id="settingsBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span>Account &amp; Security (@<span id="settingsUsername">user</span>)</span>
+        <button id="closeSettingsBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="avatarFileInput" type="file" accept="image/*" class="hidden" />
+        <button id="changeAvatarBtn" type="button" class="btn-secondary" style="width:100%;">🖼️ Set Profile Picture</button>
+        <button id="shareLinkBtn" type="button" class="btn-secondary" style="width:100%;">🔗 Copy Invite Link</button>
+        <div class="modal-divider"></div>
+        <div class="drawer-section-label">Change Password</div>
+        <form id="changePasswordForm" class="auth-stack">
           <input id="currentPwInput" type="password" placeholder="Current password" autocomplete="current-password" />
           <input id="newPwInput" type="password" placeholder="New password (min 4 chars)" autocomplete="new-password" />
-          <button type="submit" class="relay-btn btn-accent btn-sm">Update Password</button>
+          <button type="submit" class="btn-primary">Update Password</button>
         </form>
+        <div class="modal-divider"></div>
+        <button id="logoutBtn" type="button" class="btn-danger" style="width:100%;">Log Out</button>
       </div>
-    </div>
-
-    <div class="drawer-footer">
-      <button id="logoutBtn" type="button" class="relay-btn btn-danger-soft" style="width: 100%;">Log Out</button>
-    </div>
-  </aside>
-
-  <!-- Message Info Modal -->
-  <div id="msgInfoBackdrop" class="modal-backdrop hidden">
-    <div class="surface-card msg-info-modal" role="dialog" aria-modal="true">
-      <div class="modal-head">
-        <h3>Message Info</h3>
-        <button id="closeMsgInfoBtn" type="button" class="relay-btn btn-sm btn-neutral">✕</button>
-      </div>
-      <div id="msgInfoBody" class="msg-info-body"></div>
     </div>
   </div>
 
-  <!-- Touch-Hold / Context Action Sheet (Mobile & Quick Actions) -->
+  <!-- Command Palette Modal (⌘K) -->
+  <div id="paletteBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card palette-card" role="dialog" aria-modal="true">
+      <div class="palette-input-row">
+        <span>⌘</span>
+        <input id="paletteInput" type="text" placeholder="Jump to person, toggle theme, or search..." autocomplete="off" />
+        <kbd class="kbd-chip">ESC</kbd>
+      </div>
+      <div id="paletteResults" class="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Message Info Modal -->
+  <div id="msgInfoBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span>Message Info</span>
+        <button id="closeMsgInfoBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <div id="msgInfoBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Touch-Hold / Context Action Sheet -->
   <div id="msgSheetBackdrop" class="modal-backdrop hidden">
-    <div class="surface-card msg-sheet" role="dialog" aria-modal="true">
+    <div class="modal-card" role="dialog" aria-modal="true">
       <div id="msgSheetReactions" class="sheet-reactions"></div>
       <div id="msgSheetActions" class="sheet-actions"></div>
     </div>
   </div>
 
-  <div class="app-shell">
-    <header class="surface-card topbar">
-      <div class="brand">
-        <button id="openDrawerBtn" type="button" class="relay-btn btn-sm btn-neutral hidden" aria-label="Open menu">☰</button>
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="11" width="18" height="11" rx="4" />
-            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-          </svg>
-        </div>
-        <div>
-          <h1>safeMess <span class="ver-badge">v2.0</span></h1>
-          <p class="subtitle">Zero-Knowledge E2EE Messaging</p>
-        </div>
-      </div>
-
-      <div class="status-pills">
-        <button id="themeToggleBtn" type="button" class="relay-btn btn-sm btn-neutral" title="Toggle Paper / Obsidian mode">🌙 Obsidian</button>
-        <span id="wsStatusBadge" class="status-pill pill-offline">Offline</span>
-      </div>
-    </header>
-
-    <div id="statusBanner" class="status-banner hidden" role="status"></div>
-
-    <!-- Centered Auth View (visible when logged out) -->
-    <section id="authView" class="auth-center">
-      <div class="surface-card auth-card">
-        <h2>Welcome to safeMess</h2>
-        <p class="auth-desc">Sign in or create a unique username to chat with end-to-end encryption.</p>
-        <form id="authForm" class="auth-stack">
-          <div class="field">
-            <label for="usernameInput">Username</label>
-            <input id="usernameInput" type="text" placeholder="Unique username" autocomplete="username" />
-          </div>
-          <div class="field">
-            <label for="passwordInput">Password</label>
-            <input id="passwordInput" type="password" placeholder="Minimum 4 characters" autocomplete="current-password" />
-          </div>
-          <div class="auth-actions">
-            <button id="loginBtn" type="submit" class="relay-btn btn-accent" style="flex:1;">Log In</button>
-            <button id="registerBtn" type="button" class="relay-btn btn-neutral" style="flex:1;">Sign Up</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <!-- Main Messaging Workspace (visible when logged in) -->
-    <div id="workspaceView" class="workspace-grid hidden">
-      <aside class="surface-card users-panel">
-        <div class="panel-header">
-          <span>People</span>
-          <button id="refreshUsersBtn" type="button" class="relay-btn btn-sm btn-neutral">Refresh</button>
-        </div>
-        <div class="search-box">
-          <input id="userSearchInput" type="text" placeholder="Search username..." autocomplete="off" />
-        </div>
-        <div id="userResultsList" class="user-results">
-          <div class="empty-users">No other users found.</div>
-        </div>
-      </aside>
-
-      <main class="surface-card chat-container">
-        <div class="chat-header">
-          <div class="peer-info">
-            <div id="peerHeaderAvatar" class="avatar avatar-sm">?</div>
-            <div>
-              <strong id="activePeerLabel">Select a conversation</strong>
-              <div id="peerSubStatus" class="peer-sub">Choose someone from People to chat</div>
-            </div>
-          </div>
-          <div class="chat-header-right">
-            <button id="toggleThreadSearchBtn" type="button" class="relay-btn btn-sm btn-neutral hidden" title="Search messages">🔍</button>
-            <div id="sharedSecretPill" class="status-pill pill-muted">No Shared Secret</div>
-          </div>
-        </div>
-
-        <div id="threadSearchBar" class="thread-search-bar hidden">
-          <input id="threadSearchInput" type="text" placeholder="Filter messages in this chat..." autocomplete="off" />
-          <button id="closeThreadSearchBtn" type="button" class="relay-btn btn-sm btn-neutral">✕</button>
-        </div>
-
-        <div id="pinnedBanner" class="pinned-banner hidden"></div>
-
-        <div id="messagesList" class="messages-list">
-          <div class="empty-state">
-            Select a person on the left to start an end-to-end encrypted chat.
-          </div>
-        </div>
-
-        <div id="replyBar" class="reply-bar hidden">
-          <div class="reply-bar-content">
-            <span id="replyBarAuthor" class="reply-bar-author">Replying</span>
-            <span id="replyBarText" class="reply-bar-text"></span>
-          </div>
-          <button id="cancelReplyBtn" type="button" class="relay-btn btn-sm btn-neutral">✕</button>
-        </div>
-
-        <div id="editingBar" class="editing-bar hidden">
-          <span>Editing message...</span>
-          <button id="cancelEditBtn" type="button" class="relay-btn btn-sm btn-neutral">Cancel</button>
-        </div>
-
-        <form id="messageForm" class="composer">
-          <input id="attachmentInput" type="file" accept="image/*,.pdf,.doc,.docx,.txt,.zip,.csv,.json" class="hidden" />
-          <button id="attachBtn" type="button" class="relay-btn btn-neutral btn-sm" title="Send photo or document" disabled>📎</button>
-          <input
-            id="messageInput"
-            type="text"
-            placeholder="Write an encrypted message..."
-            autocomplete="off"
-            disabled
-          />
-          <button id="sendBtn" type="submit" class="relay-btn btn-accent" disabled>Send</button>
-        </form>
-      </main>
-    </div>
-
-    <!-- Collapsible Diagnostics Panel -->
-    <section id="debugPanelSection" class="surface-card debug-panel hidden">
-      <div class="debug-header-row">
+  <!-- Diagnostics Modal -->
+  <div id="diagBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card diag-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
         <span>Crypto &amp; Diagnostics</span>
-        <span id="logSyncStatus" class="sync-tag">Server Log Sync: Ready</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <span id="logSyncStatus" class="mono-muted">Ready</span>
+          <button id="closeDiagBtn" type="button" class="icon-btn-sm">✕</button>
+        </div>
       </div>
-      <div class="debug-content">
-        <div class="debug-grid">
-          <div class="debug-card">
-            <span class="debug-label">My Key Fingerprint (SHA-256)</span>
-            <code id="myFingerprintEl" class="debug-value">—</code>
-          </div>
-          <div class="debug-card">
-            <span class="debug-label">Peer Key Fingerprint</span>
-            <code id="peerFingerprintEl" class="debug-value">—</code>
-          </div>
-          <div class="debug-card">
-            <span class="debug-label">Shared Secret</span>
-            <code id="derivedSecretStatusEl" class="debug-value">Not derived</code>
-          </div>
-        </div>
-        <div class="debug-log-header">
-          <span>Encrypted Payloads &amp; Events</span>
-          <div class="debug-log-actions">
-            <button id="copyGeminiLogsBtn" type="button" class="relay-btn btn-sm btn-neutral">Copy for Gemini</button>
-            <button id="clearDebugLogBtn" type="button" class="relay-btn btn-sm btn-neutral">Clear</button>
-          </div>
-        </div>
+      <div class="modal-body">
         <pre id="debugPayloadLog" class="debug-log">Waiting for activity...</pre>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button id="copyGeminiLogsBtn" type="button" class="btn-secondary">Copy Logs</button>
+          <button id="clearDebugLogBtn" type="button" class="btn-secondary">Clear</button>
+        </div>
       </div>
-    </section>
+    </div>
   </div>
 
+  <div id="toastEl" class="toast hidden"><span class="mini-dot"></span><span id="toastText"></span></div>
   <script src="app.js"></script>
 </body>
 </html>

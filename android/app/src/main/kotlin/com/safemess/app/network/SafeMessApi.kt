@@ -260,28 +260,60 @@ class SafeMessApi {
         val fullUrl = if (apkPath.startsWith("http")) apkPath else "${normalizeBaseUrl(baseUrl)}$apkPath"
         val downloadClient = client.newBuilder()
             .readTimeout(180, TimeUnit.SECONDS)
-            .callTimeout(240, TimeUnit.SECONDS)
+            .callTimeout(300, TimeUnit.SECONDS)
             .build()
-        val request = Request.Builder().url(fullUrl).get().build()
-        downloadClient.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException("Download failed (${res.code})")
-            val body = res.body ?: throw IllegalStateException("Empty APK response")
-            val totalBytes = body.contentLength()
-            var copied = 0L
-            val buffer = ByteArray(16 * 1024)
-            body.byteStream().use { input ->
-                destFile.outputStream().use { out ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        out.write(buffer, 0, read)
-                        copied += read
-                        if (totalBytes > 0L) {
-                            onProgress((copied.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+
+        if (destFile.exists()) destFile.delete()
+        var downloaded = 0L
+        var totalBytes = -1L
+        var lastError: Exception? = null
+
+        for (attempt in 1..4) {
+            try {
+                val reqBuilder = Request.Builder().url(fullUrl).get()
+                if (downloaded > 0L) {
+                    reqBuilder.header("Range", "bytes=$downloaded-")
+                }
+                downloadClient.newCall(reqBuilder.build()).execute().use { res ->
+                    if (!res.isSuccessful && res.code != 206) {
+                        throw IllegalStateException("Download failed (${res.code})")
+                    }
+                    val body = res.body ?: throw IllegalStateException("Empty APK response")
+                    val isPartial = res.code == 206
+                    if (!isPartial && downloaded > 0L) {
+                        downloaded = 0L
+                        if (destFile.exists()) destFile.delete()
+                    }
+                    val len = body.contentLength()
+                    if (totalBytes <= 0L && len > 0L) {
+                        totalBytes = if (isPartial) downloaded + len else len
+                    }
+
+                    val buffer = ByteArray(16 * 1024)
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(destFile, isPartial).use { out ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                out.write(buffer, 0, read)
+                                downloaded += read
+                                if (totalBytes > 0L) {
+                                    onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                                }
+                            }
                         }
                     }
                 }
+                if (totalBytes <= 0L || downloaded >= totalBytes) {
+                    return@withContext
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 4) throw e
             }
+        }
+        if (totalBytes > 0L && downloaded < totalBytes) {
+            throw lastError ?: IllegalStateException("Incomplete APK download ($downloaded / $totalBytes bytes)")
         }
     }
 

@@ -5,6 +5,7 @@
   const DB_VERSION = 2;
   const STORE_NAME = "keypairs";
   const MEDIA_STORE = "media_cache";
+  const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
 
   function detectBackendUrl() {
     if (window.location.port === "5500") {
@@ -30,6 +31,8 @@
     editingMessageId: null,
     replyingTo: null,
     messages: [],
+    allUsers: [],
+    sidebarFilter: "all",
     threadSearchQuery: "",
     typingTimer: null,
     peerTypingTimer: null,
@@ -37,91 +40,129 @@
     debugEntries: [],
   };
 
-  const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
-
   // DOM
   const authView = document.getElementById("authView");
+  const authBanner = document.getElementById("authBanner");
   const workspaceView = document.getElementById("workspaceView");
   const authForm = document.getElementById("authForm");
   const usernameInput = document.getElementById("usernameInput");
   const passwordInput = document.getElementById("passwordInput");
   const registerBtn = document.getElementById("registerBtn");
+
+  const railAvatarBtn = document.getElementById("railAvatarBtn");
+  const railAvatarText = document.getElementById("railAvatarText");
+  const openPaletteBtn = document.getElementById("openPaletteBtn");
+  const openSettingsBtn = document.getElementById("openSettingsBtn");
+  const themeToggleBtn = document.getElementById("themeToggleBtn");
+
+  const sidebarPane = document.getElementById("sidebarPane");
   const userSearchInput = document.getElementById("userSearchInput");
   const refreshUsersBtn = document.getElementById("refreshUsersBtn");
   const userResultsList = document.getElementById("userResultsList");
+  const wsDot = document.getElementById("wsDot");
   const wsStatusBadge = document.getElementById("wsStatusBadge");
-  const statusBanner = document.getElementById("statusBanner");
+
+  const mobileBackBtn = document.getElementById("mobileBackBtn");
+  const peerStatusDot = document.getElementById("peerStatusDot");
   const activePeerLabel = document.getElementById("activePeerLabel");
   const peerSubStatus = document.getElementById("peerSubStatus");
-  const peerHeaderAvatar = document.getElementById("peerHeaderAvatar");
   const sharedSecretPill = document.getElementById("sharedSecretPill");
+  const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
+  const toggleDrawerBtn = document.getElementById("toggleDrawerBtn");
+  const statusBanner = document.getElementById("statusBanner");
+  const threadSearchBar = document.getElementById("threadSearchBar");
+  const threadSearchInput = document.getElementById("threadSearchInput");
+  const threadMatchCount = document.getElementById("threadMatchCount");
+  const closeThreadSearchBtn = document.getElementById("closeThreadSearchBtn");
   const messagesList = document.getElementById("messagesList");
+
+  const replyBar = document.getElementById("replyBar");
+  const replyBarAuthor = document.getElementById("replyBarAuthor");
+  const replyBarText = document.getElementById("replyBarText");
+  const cancelReplyBtn = document.getElementById("cancelReplyBtn");
+  const editingBar = document.getElementById("editingBar");
+  const cancelEditBtn = document.getElementById("cancelEditBtn");
+  const formattingBar = document.getElementById("formattingBar");
+  const toggleFormatBtn = document.getElementById("toggleFormatBtn");
+  const insertCodeBlockBtn = document.getElementById("insertCodeBlockBtn");
   const messageForm = document.getElementById("messageForm");
   const attachmentInput = document.getElementById("attachmentInput");
   const attachBtn = document.getElementById("attachBtn");
   const messageInput = document.getElementById("messageInput");
   const sendBtn = document.getElementById("sendBtn");
-  const editingBar = document.getElementById("editingBar");
-  const cancelEditBtn = document.getElementById("cancelEditBtn");
-  const replyBar = document.getElementById("replyBar");
-  const replyBarAuthor = document.getElementById("replyBarAuthor");
-  const replyBarText = document.getElementById("replyBarText");
-  const cancelReplyBtn = document.getElementById("cancelReplyBtn");
-  const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
-  const threadSearchBar = document.getElementById("threadSearchBar");
-  const threadSearchInput = document.getElementById("threadSearchInput");
-  const closeThreadSearchBtn = document.getElementById("closeThreadSearchBtn");
-  const pinnedBanner = document.getElementById("pinnedBanner");
-  const msgInfoBackdrop = document.getElementById("msgInfoBackdrop");
-  const closeMsgInfoBtn = document.getElementById("closeMsgInfoBtn");
-  const msgInfoBody = document.getElementById("msgInfoBody");
-  const msgSheetBackdrop = document.getElementById("msgSheetBackdrop");
-  const msgSheetReactions = document.getElementById("msgSheetReactions");
-  const msgSheetActions = document.getElementById("msgSheetActions");
-  const themeToggleBtn = document.getElementById("themeToggleBtn");
 
-  // Drawer DOM
-  const openDrawerBtn = document.getElementById("openDrawerBtn");
-  const closeDrawerBtn = document.getElementById("closeDrawerBtn");
-  const sideDrawer = document.getElementById("sideDrawer");
-  const drawerBackdrop = document.getElementById("drawerBackdrop");
-  const drawerAvatar = document.getElementById("drawerAvatar");
-  const drawerUsername = document.getElementById("drawerUsername");
-  const avatarFileInput = document.getElementById("avatarFileInput");
-  const changeAvatarBtn = document.getElementById("changeAvatarBtn");
-  const drawerFindPeopleBtn = document.getElementById("drawerFindPeopleBtn");
-  const shareLinkBtn = document.getElementById("shareLinkBtn");
+  const rightDrawer = document.getElementById("rightDrawer");
+  const closeRightDrawerBtn = document.getElementById("closeRightDrawerBtn");
+  const drawerPeerAvatar = document.getElementById("drawerPeerAvatar");
+  const drawerPeerName = document.getElementById("drawerPeerName");
+  const drawerPeerFp = document.getElementById("drawerPeerFp");
+  const pinnedCountEl = document.getElementById("pinnedCountEl");
+  const pinnedListEl = document.getElementById("pinnedListEl");
+  const sharedFilesCountEl = document.getElementById("sharedFilesCountEl");
+  const sharedFilesListEl = document.getElementById("sharedFilesListEl");
+  const myFingerprintEl = document.getElementById("myFingerprintEl");
+  const peerFingerprintEl = document.getElementById("peerFingerprintEl");
+  const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
   const notificationsToggle = document.getElementById("notificationsToggle");
   const darkModeToggle = document.getElementById("darkModeToggle");
-  const toggleDiagnosticsBtn = document.getElementById("toggleDiagnosticsBtn");
+  const openDiagnosticsBtn = document.getElementById("openDiagnosticsBtn");
+
+  const settingsBackdrop = document.getElementById("settingsBackdrop");
+  const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+  const settingsUsername = document.getElementById("settingsUsername");
+  const avatarFileInput = document.getElementById("avatarFileInput");
+  const changeAvatarBtn = document.getElementById("changeAvatarBtn");
+  const shareLinkBtn = document.getElementById("shareLinkBtn");
   const changePasswordForm = document.getElementById("changePasswordForm");
   const currentPwInput = document.getElementById("currentPwInput");
   const newPwInput = document.getElementById("newPwInput");
   const logoutBtn = document.getElementById("logoutBtn");
 
-  // Diagnostics DOM
-  const debugPanelSection = document.getElementById("debugPanelSection");
+  const paletteBackdrop = document.getElementById("paletteBackdrop");
+  const paletteInput = document.getElementById("paletteInput");
+  const paletteResults = document.getElementById("paletteResults");
+
+  const msgInfoBackdrop = document.getElementById("msgInfoBackdrop");
+  const closeMsgInfoBtn = document.getElementById("closeMsgInfoBtn");
+  const msgInfoBody = document.getElementById("msgInfoBody");
+
+  const msgSheetBackdrop = document.getElementById("msgSheetBackdrop");
+  const msgSheetReactions = document.getElementById("msgSheetReactions");
+  const msgSheetActions = document.getElementById("msgSheetActions");
+
+  const diagBackdrop = document.getElementById("diagBackdrop");
+  const closeDiagBtn = document.getElementById("closeDiagBtn");
   const logSyncStatus = document.getElementById("logSyncStatus");
-  const myFingerprintEl = document.getElementById("myFingerprintEl");
-  const peerFingerprintEl = document.getElementById("peerFingerprintEl");
-  const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
   const debugPayloadLog = document.getElementById("debugPayloadLog");
   const copyGeminiLogsBtn = document.getElementById("copyGeminiLogsBtn");
   const clearDebugLogBtn = document.getElementById("clearDebugLogBtn");
 
-  // ---------- Helpers ----------
+  const toastEl = document.getElementById("toastEl");
+  const toastText = document.getElementById("toastText");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastText.textContent = msg;
+    toastEl.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2400);
+  }
 
   function showBanner(message, type = "info") {
-    statusBanner.textContent = message;
-    statusBanner.className = `status-banner ${type}`;
+    const target = workspaceView.classList.contains("hidden") ? authBanner : statusBanner;
+    target.textContent = message;
+    target.className = `inline-banner ${type}`;
+    if (type === "success") {
+      setTimeout(() => target.classList.add("hidden"), 3000);
+    }
   }
 
   function hideBanner() {
-    statusBanner.className = "status-banner hidden";
-    statusBanner.textContent = "";
+    statusBanner.className = "inline-banner hidden";
+    authBanner.className = "inline-banner hidden";
   }
 
-  function setAvatarElement(el, username, avatarDataUrl) {
+  function setSqAvatar(el, username, avatarDataUrl) {
     el.innerHTML = "";
     if (avatarDataUrl) {
       const img = document.createElement("img");
@@ -129,23 +170,13 @@
       img.alt = username || "avatar";
       el.appendChild(img);
     } else {
-      el.textContent = (username || "?").slice(0, 1).toUpperCase();
+      el.textContent = (username || "?").slice(0, 2).toUpperCase();
     }
-  }
-
-  function openDrawer() {
-    sideDrawer.classList.add("open");
-    drawerBackdrop.classList.remove("hidden");
-  }
-
-  function closeDrawer() {
-    sideDrawer.classList.remove("open");
-    drawerBackdrop.classList.add("hidden");
   }
 
   function applyTheme(dark) {
     document.body.classList.toggle("dark", dark);
-    themeToggleBtn.textContent = dark ? "☀️ Paper" : "🌙 Obsidian";
+    themeToggleBtn.textContent = dark ? "☀️" : "🌙";
     darkModeToggle.checked = dark;
     localStorage.setItem("safemess_theme", dark ? "dark" : "light");
   }
@@ -169,11 +200,9 @@
           user_agent: navigator.userAgent,
         }),
       });
-      if (res.ok) {
-        logSyncStatus.textContent = `Server Log Sync: OK (${new Date().toLocaleTimeString()})`;
-      }
+      if (res.ok) logSyncStatus.textContent = `Synced (${new Date().toLocaleTimeString()})`;
     } catch {
-      logSyncStatus.textContent = "Server Log Sync: Offline";
+      logSyncStatus.textContent = "Offline";
     }
   }
 
@@ -196,27 +225,21 @@
   function arrayBufferToBase64(buffer) {
     const bytes = new Uint8Array(buffer);
     let binary = "";
-    for (let i = 0; i < bytes.byteLength; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
-    }
+    for (let i = 0; i < bytes.byteLength; i += 1) binary += String.fromCharCode(bytes[i]);
     return btoa(binary);
   }
 
   function base64ToUint8Array(base64) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
     return bytes;
   }
 
   async function computeFingerprint(spkiBase64) {
     const raw = base64ToUint8Array(spkiBase64);
     const digest = await window.crypto.subtle.digest("SHA-256", raw);
-    const hex = Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+    const hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
     return hex.slice(0, 32).match(/.{1,4}/g).join(":");
   }
 
@@ -246,16 +269,16 @@
     });
   }
 
-  async function saveCachedMedia(pair, msgId, sender, envelopeJson, timestamp) {
+  async function saveCachedMedia(pair, msgId, sender, text, timestamp) {
     const db = await openKeyDb();
     return new Promise((resolve) => {
       const tx = db.transaction(MEDIA_STORE, "readwrite");
       tx.objectStore(MEDIA_STORE).put({
-        cacheKey: `${pair}_${msgId}`,
+        cacheKey: `${pair}::${msgId || timestamp}`,
         pair,
         id: msgId,
         sender,
-        text: envelopeJson,
+        text,
         timestamp,
       });
       tx.oncomplete = () => resolve();
@@ -267,7 +290,8 @@
     const db = await openKeyDb();
     return new Promise((resolve) => {
       const tx = db.transaction(MEDIA_STORE, "readonly");
-      const req = tx.objectStore(MEDIA_STORE).index("pair").getAll(pair);
+      const index = tx.objectStore(MEDIA_STORE).index("pair");
+      const req = index.getAll(pair);
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => resolve([]);
     });
@@ -356,11 +380,7 @@
     const salt = window.crypto.getRandomValues(new Uint8Array(16));
     const iv = window.crypto.getRandomValues(new Uint8Array(12));
     const wrappingKey = await deriveWrappingKey(password, salt);
-    const encrypted = await window.crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      wrappingKey,
-      pkcs8Bytes
-    );
+    const encrypted = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, pkcs8Bytes);
     return {
       encrypted_private_key: arrayBufferToBase64(encrypted),
       key_salt: arrayBufferToBase64(salt.buffer),
@@ -437,19 +457,16 @@
     if (authenticated) {
       authView.classList.add("hidden");
       workspaceView.classList.remove("hidden");
-      openDrawerBtn.classList.remove("hidden");
-      wsStatusBadge.textContent = `Online: ${state.username}`;
-      wsStatusBadge.className = "clay-pill pill-online";
-      drawerUsername.textContent = state.username;
-      setAvatarElement(drawerAvatar, state.username, state.avatar);
+      settingsUsername.textContent = state.username;
+      setSqAvatar(railAvatarText, state.username, state.avatar);
+      wsStatusBadge.textContent = state.username;
+      wsDot.style.background = "var(--accent)";
     } else {
       authView.classList.remove("hidden");
       workspaceView.classList.add("hidden");
-      openDrawerBtn.classList.add("hidden");
-      debugPanelSection.classList.add("hidden");
-      closeDrawer();
+      settingsBackdrop.classList.add("hidden");
       wsStatusBadge.textContent = "Offline";
-      wsStatusBadge.className = "clay-pill pill-offline";
+      wsDot.style.background = "var(--danger)";
     }
   }
 
@@ -457,23 +474,11 @@
     myFingerprintEl.textContent = state.publicKeyFingerprint || "—";
     peerFingerprintEl.textContent = state.recipientFingerprint || "—";
     if (state.sharedSecretKey) {
-      derivedSecretStatusEl.textContent = `Active (ECDH P-256 -> AES-GCM-256 with ${state.recipient})`;
-      sharedSecretPill.textContent = "E2EE Verified";
-      sharedSecretPill.className = "clay-pill pill-online";
+      derivedSecretStatusEl.textContent = `Active (${state.recipient})`;
+      sharedSecretPill.classList.add("verified");
     } else {
       derivedSecretStatusEl.textContent = "Not derived";
-      sharedSecretPill.textContent = "No Shared Secret";
-      sharedSecretPill.className = "clay-pill pill-muted";
-    }
-  }
-
-  function clearMessages(emptyText) {
-    messagesList.innerHTML = "";
-    if (emptyText) {
-      const div = document.createElement("div");
-      div.className = "empty-state";
-      div.textContent = emptyText;
-      messagesList.appendChild(div);
+      sharedSecretPill.classList.remove("verified");
     }
   }
 
@@ -492,18 +497,12 @@
     return null;
   }
 
-  function renderInlineCode(container, rawText) {
-    const parts = String(rawText || "").split(/(`[^`]+`)/g);
-    for (const part of parts) {
-      if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-        const code = document.createElement("code");
-        code.className = "inline-code";
-        code.textContent = part.slice(1, -1);
-        container.appendChild(code);
-      } else if (part) {
-        container.appendChild(document.createTextNode(part));
-      }
-    }
+  function previewTextFor(msg) {
+    if (!msg) return "";
+    if (msg.isError) return msg.text;
+    const media = parseMediaPayload(msg.text);
+    if (media) return media.kind === "image" ? "📷 Photo" : `📄 ${media.name || "Document"}`;
+    return msg.text;
   }
 
   function formatDateHeading(ts) {
@@ -516,12 +515,101 @@
     return dayStr;
   }
 
-  function previewTextFor(msg) {
-    if (!msg) return "";
-    if (msg.isError) return msg.text;
-    const media = parseMediaPayload(msg.text);
-    if (media) return media.kind === "image" ? "📷 Photo" : `📄 ${media.name || "Document"}`;
-    return msg.text;
+  function renderFormattedBody(container, rawText, msgId) {
+    const fenceRegex = /```(\w+)?\n([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match;
+    const appendInline = (segment) => {
+      const parts = segment.split(/(`[^`]+`)/g);
+      for (const part of parts) {
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          const code = document.createElement("code");
+          code.className = "inline-code";
+          code.textContent = part.slice(1, -1);
+          container.appendChild(code);
+        } else if (part) {
+          container.appendChild(document.createTextNode(part));
+        }
+      }
+    };
+
+    while ((match = fenceRegex.exec(rawText)) !== null) {
+      if (match.index > lastIndex) appendInline(rawText.slice(lastIndex, match.index));
+      const lang = match[1] || "code";
+      const codeStr = match[2].trim();
+      const card = document.createElement("div");
+      card.className = "code-block-card";
+      const head = document.createElement("div");
+      head.className = "code-block-head";
+      const langSpan = document.createElement("span");
+      langSpan.textContent = lang;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "fmt-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", () => copyMessageText(codeStr));
+      head.appendChild(langSpan);
+      head.appendChild(copyBtn);
+      const pre = document.createElement("pre");
+      pre.className = "code-block-pre";
+      const codeEl = document.createElement("code");
+      codeEl.textContent = codeStr;
+      pre.appendChild(codeEl);
+      card.appendChild(head);
+      card.appendChild(pre);
+      container.appendChild(card);
+      lastIndex = fenceRegex.lastIndex;
+    }
+    if (lastIndex < rawText.length) appendInline(rawText.slice(lastIndex));
+  }
+
+  function updateRightDrawerLists() {
+    const pinnedMsgs = state.messages.filter((m) => m.pinned);
+    pinnedCountEl.textContent = String(pinnedMsgs.length);
+    pinnedListEl.innerHTML = "";
+    if (!pinnedMsgs.length) {
+      pinnedListEl.innerHTML = '<p class="muted-small">No pinned messages yet.</p>';
+    } else {
+      for (const pm of pinnedMsgs) {
+        const card = document.createElement("div");
+        card.className = "pinned-card";
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+            <strong>${pm.sender === state.username ? "You" : pm.sender}</strong>
+            <span class="mono-muted">${(pm.timestamp || "").slice(11, 16)}</span>
+          </div>
+          <div class="truncate-text" style="color:var(--text-sec);"></div>
+        `;
+        card.querySelector(".truncate-text").textContent = previewTextFor(pm);
+        card.addEventListener("click", () => {
+          const el = messagesList.querySelector(`[data-msg-id="${pm.id}"]`);
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        pinnedListEl.appendChild(card);
+      }
+    }
+
+    const mediaMsgs = state.messages.filter((m) => !m.isError && parseMediaPayload(m.text));
+    sharedFilesCountEl.textContent = String(mediaMsgs.length);
+    sharedFilesListEl.innerHTML = "";
+    if (!mediaMsgs.length) {
+      sharedFilesListEl.innerHTML = '<p class="muted-small">No shared files cached.</p>';
+    } else {
+      for (const mm of mediaMsgs) {
+        const media = parseMediaPayload(mm.text);
+        const card = document.createElement("div");
+        card.className = "shared-file-card";
+        card.innerHTML = `
+          <div class="mono-label truncate-text">${media.name || (media.kind === "image" ? "Photo" : "File")}</div>
+          <div class="mono-muted">${formatBytes(media.size || 0)}</div>
+        `;
+        card.addEventListener("click", () => {
+          const el = messagesList.querySelector(`[data-msg-id="${mm.id}"]`);
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        sharedFilesListEl.appendChild(card);
+      }
+    }
   }
 
   function renderMessages() {
@@ -530,57 +618,63 @@
       ? state.messages.filter((m) => previewTextFor(m).toLowerCase().includes(q))
       : state.messages;
 
-    const pinnedMsgs = state.messages.filter((m) => m.pinned);
-    if (pinnedMsgs.length > 0) {
-      const latestPin = pinnedMsgs[pinnedMsgs.length - 1];
-      pinnedBanner.textContent = `📌 ${pinnedMsgs.length} pinned · ${previewTextFor(latestPin).slice(0, 70)}`;
-      pinnedBanner.classList.remove("hidden");
-      pinnedBanner.onclick = () => {
-        const el = messagesList.querySelector(`[data-msg-id="${latestPin.id}"]`);
-        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-      };
-    } else {
-      pinnedBanner.classList.add("hidden");
-    }
+    threadMatchCount.textContent = `${list.length} match${list.length === 1 ? "" : "es"}`;
+    updateRightDrawerLists();
 
     messagesList.innerHTML = "";
     if (list.length === 0) {
-      clearMessages(
-        q
-          ? `No messages matching "${state.threadSearchQuery}".`
-          : `No messages with ${state.recipient || "this user"} yet. Say hello!`
-      );
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = q
+        ? `No messages matching "${state.threadSearchQuery}".`
+        : `No messages with ${state.recipient || "this user"} yet. Say hello!`;
+      messagesList.appendChild(empty);
       return;
     }
 
+    const streamInner = document.createElement("div");
+    streamInner.className = "stream-inner";
+
     let lastDate = "";
+    let prevMsg = null;
     for (const msg of list) {
       const dateHeading = formatDateHeading(msg.timestamp);
-      if (dateHeading !== lastDate) {
+      const showDivider = dateHeading !== lastDate;
+      if (showDivider) {
         lastDate = dateHeading;
         const div = document.createElement("div");
         div.className = "date-divider";
-        div.textContent = dateHeading;
-        messagesList.appendChild(div);
+        div.innerHTML = `
+          <div class="date-divider-line"></div>
+          <span class="date-divider-pill">${dateHeading}</span>
+          <div class="date-divider-line"></div>
+        `;
+        streamInner.appendChild(div);
       }
-      messagesList.appendChild(buildMessageElement(msg));
+
+      const isGrouped = !showDivider && prevMsg && prevMsg.sender === msg.sender && !msg.reply_to_id;
+      streamInner.appendChild(buildMessageElement(msg, isGrouped));
+      prevMsg = msg;
     }
+
+    messagesList.appendChild(streamInner);
     messagesList.scrollTop = messagesList.scrollHeight;
   }
 
-  function buildMessageElement(msg) {
+  function buildMessageElement(msg, isGrouped) {
     const isSent = msg.sender === state.username;
     const media = !msg.isError ? parseMediaPayload(msg.text) : null;
     const numericId = Number(msg.id) > 0 ? Number(msg.id) : null;
+    const shortTs = msg.timestamp ? msg.timestamp.replace("T", " ").slice(11, 16) : new Date().toTimeString().slice(0, 5);
 
-    const row = document.createElement("div");
-    row.className = `msg-row ${isSent ? "sent" : "received"}`;
-    row.dataset.msgId = String(msg.id);
+    const item = document.createElement("div");
+    item.className = `msg-item${isGrouped ? " grouped" : ""}`;
+    item.dataset.msgId = String(msg.id);
 
-    // Desktop hover toolbar
+    // Hover action toolbar (Relay-style)
     if (!msg.isError && numericId) {
-      const hoverBar = document.createElement("div");
-      hoverBar.className = "msg-hover-bar";
+      const bar = document.createElement("div");
+      bar.className = "msg-hover-bar";
       for (const emoji of QUICK_REACTIONS.slice(0, 3)) {
         const eb = document.createElement("button");
         eb.type = "button";
@@ -588,8 +682,12 @@
         eb.textContent = emoji;
         eb.title = `React ${emoji}`;
         eb.addEventListener("click", (e) => { e.stopPropagation(); toggleReaction(numericId, emoji); });
-        hoverBar.appendChild(eb);
+        bar.appendChild(eb);
       }
+      const sep = document.createElement("span");
+      sep.className = "hover-sep";
+      bar.appendChild(sep);
+
       const addBtn = (label, title, fn) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -597,38 +695,95 @@
         b.textContent = label;
         b.title = title;
         b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
-        hoverBar.appendChild(b);
+        bar.appendChild(b);
       };
-      addBtn("↩", "Reply", () => startReply(msg));
+      addBtn("↩", "Quote reply", () => startReply(msg));
       if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
       addBtn("📌", msg.pinned ? "Unpin" : "Pin", () => togglePin(numericId));
       addBtn("ⓘ", "Message Info", () => openMsgInfoModal(msg));
       if (isSent && !media) addBtn("✎", "Edit", () => startEditingMessage(numericId, msg.text));
       if (isSent) addBtn("🗑", "Delete", () => deleteMessageById(numericId));
-      row.appendChild(hoverBar);
+      item.appendChild(bar);
     }
 
-    const bubble = document.createElement("div");
-    bubble.className = `msg-bubble${msg.isError ? " decrypt-error" : ""}`;
-
-    // Touch-hold (long press) + right click for WhatsApp-style action sheet
+    // Touch-hold + context menu for mobile/desktop
     if (!msg.isError && numericId) {
       let pressTimer = null;
-      row.addEventListener("pointerdown", (e) => {
+      item.addEventListener("pointerdown", (e) => {
         if (e.button === 2) return;
         pressTimer = setTimeout(() => openMsgSheet(msg), 420);
       });
       const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
-      row.addEventListener("pointerup", cancelPress);
-      row.addEventListener("pointermove", cancelPress);
-      row.addEventListener("pointercancel", cancelPress);
-      row.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        openMsgSheet(msg);
-      });
+      item.addEventListener("pointerup", cancelPress);
+      item.addEventListener("pointermove", cancelPress);
+      item.addEventListener("pointercancel", cancelPress);
+      item.addEventListener("contextmenu", (e) => { e.preventDefault(); openMsgSheet(msg); });
     }
 
-    // Quoted reply callout
+    const grid = document.createElement("div");
+    grid.className = "msg-grid";
+
+    // Left Gutter (Avatar or hover timestamp)
+    const gutter = document.createElement("div");
+    gutter.className = "msg-gutter";
+    if (!isGrouped) {
+      const av = document.createElement("div");
+      av.className = `msg-avatar${isSent ? " mine" : ""}`;
+      av.textContent = (msg.sender || "?").slice(0, 2).toUpperCase();
+      gutter.appendChild(av);
+    } else {
+      const hts = document.createElement("span");
+      hts.className = "msg-hover-ts";
+      hts.textContent = shortTs;
+      gutter.appendChild(hts);
+    }
+    grid.appendChild(gutter);
+
+    // Right Body Column
+    const bodyCol = document.createElement("div");
+    bodyCol.className = "msg-body-col";
+
+    if (!isGrouped) {
+      const head = document.createElement("div");
+      head.className = "msg-header-line";
+
+      const senderEl = document.createElement("span");
+      senderEl.className = "msg-sender";
+      senderEl.textContent = isSent ? "You" : msg.sender;
+      head.appendChild(senderEl);
+
+      const tsEl = document.createElement("span");
+      tsEl.className = "msg-ts";
+      tsEl.textContent = `${shortTs}${msg.edited ? " · edited" : ""}`;
+      head.appendChild(tsEl);
+
+      if (msg.pinned) {
+        const pinEl = document.createElement("span");
+        pinEl.className = "msg-pin-tag";
+        pinEl.textContent = "📌 Pinned";
+        head.appendChild(pinEl);
+      }
+
+      if (isSent) {
+        const tick = document.createElement("span");
+        if (msg.seen_at) {
+          tick.className = "msg-tick seen";
+          tick.textContent = "✓✓";
+          tick.title = `Seen: ${msg.seen_at}`;
+        } else if (msg.delivered_at) {
+          tick.className = "msg-tick";
+          tick.textContent = "✓✓";
+          tick.title = `Delivered: ${msg.delivered_at}`;
+        } else {
+          tick.className = "msg-tick";
+          tick.textContent = "✓";
+          tick.title = "Sent";
+        }
+        head.appendChild(tick);
+      }
+      bodyCol.appendChild(head);
+    }
+
     if (msg.reply_to_id) {
       const target = state.messages.find((m) => Number(m.id) === Number(msg.reply_to_id));
       if (target) {
@@ -637,11 +792,12 @@
         const qa = document.createElement("span");
         qa.className = "msg-quote-author";
         qa.textContent = target.sender === state.username ? "You" : target.sender;
-        const qt = document.createElement("span");
-        qt.textContent = previewTextFor(target).slice(0, 90);
+        const qt = document.createElement("div");
+        qt.className = "msg-quote-text";
+        qt.textContent = previewTextFor(target);
         quote.appendChild(qa);
         quote.appendChild(qt);
-        bubble.appendChild(quote);
+        bodyCol.appendChild(quote);
       }
     }
 
@@ -651,46 +807,39 @@
       img.src = dataUrl;
       img.alt = media.name || "Photo";
       img.className = "chat-media-img";
-      img.title = "Click to open/download";
       img.addEventListener("click", () => {
         const a = document.createElement("a");
         a.href = dataUrl;
         a.download = media.name || "safemess-photo.jpg";
         a.click();
       });
-      bubble.appendChild(img);
+      bodyCol.appendChild(img);
     } else if (media && media.kind === "file") {
       const dataUrl = `data:${media.mime || "application/octet-stream"};base64,${media.data}`;
       const card = document.createElement("div");
-      card.className = "doc-card";
-      const icon = document.createElement("span");
-      icon.textContent = "📄";
-      const info = document.createElement("div");
-      info.className = "doc-info";
-      const nameEl = document.createElement("span");
-      nameEl.className = "doc-name";
-      nameEl.textContent = media.name || "Document";
-      const sizeEl = document.createElement("span");
-      sizeEl.className = "doc-size";
-      sizeEl.textContent = formatBytes(media.size || 0);
-      info.appendChild(nameEl);
-      info.appendChild(sizeEl);
+      card.className = "attach-card";
+      card.innerHTML = `
+        <div class="min-w-0">
+          <div class="mono-label truncate-text">📄 ${media.name || "Document"}</div>
+          <div class="mono-muted">${formatBytes(media.size || 0)}</div>
+        </div>
+      `;
       const dl = document.createElement("a");
-      dl.className = "doc-dl";
+      dl.className = "btn-secondary";
+      dl.style.textDecoration = "none";
       dl.href = dataUrl;
       dl.download = media.name || "document";
       dl.textContent = "Save";
-      card.appendChild(icon);
-      card.appendChild(info);
       card.appendChild(dl);
-      bubble.appendChild(card);
+      bodyCol.appendChild(card);
     } else {
-      renderInlineCode(bubble, msg.text);
+      const txtEl = document.createElement("div");
+      txtEl.className = `msg-text${msg.isError ? " decrypt-error" : ""}`;
+      if (msg.isError) txtEl.textContent = msg.text;
+      else renderFormattedBody(txtEl, msg.text, numericId);
+      bodyCol.appendChild(txtEl);
     }
 
-    row.appendChild(bubble);
-
-    // Reactions row
     const reactions = msg.reactions || {};
     const reactionEntries = Object.entries(reactions).filter(([, users]) => Array.isArray(users) && users.length > 0);
     if (reactionEntries.length > 0 && numericId) {
@@ -699,48 +848,17 @@
       for (const [emoji, users] of reactionEntries) {
         const pill = document.createElement("button");
         pill.type = "button";
-        const active = users.includes(state.username);
-        pill.className = `reaction-pill${active ? " active" : ""}`;
+        pill.className = `reaction-pill${users.includes(state.username) ? " active" : ""}`;
         pill.textContent = `${emoji} ${users.length}`;
         pill.addEventListener("click", () => toggleReaction(numericId, emoji));
         reactBar.appendChild(pill);
       }
-      row.appendChild(reactBar);
+      bodyCol.appendChild(reactBar);
     }
 
-    const meta = document.createElement("div");
-    meta.className = "msg-meta";
-    const timeStr = msg.timestamp ? msg.timestamp.replace("T", " ").slice(11, 16) : new Date().toTimeString().slice(0, 5);
-    const metaLabel = document.createElement("span");
-    metaLabel.textContent = `${timeStr}${msg.edited ? " · edited" : ""}`;
-    meta.appendChild(metaLabel);
-
-    if (msg.pinned) {
-      const pinSpan = document.createElement("span");
-      pinSpan.className = "pin-tag";
-      pinSpan.textContent = "· 📌 Pinned";
-      meta.appendChild(pinSpan);
-    }
-
-    if (isSent) {
-      const tick = document.createElement("span");
-      if (msg.seen_at) {
-        tick.className = "tick-seen";
-        tick.textContent = "✓✓";
-        tick.title = `Seen: ${msg.seen_at}`;
-      } else if (msg.delivered_at) {
-        tick.className = "tick-delivered";
-        tick.textContent = "✓✓";
-        tick.title = `Delivered: ${msg.delivered_at}`;
-      } else {
-        tick.textContent = "✓";
-        tick.title = "Sent";
-      }
-      meta.appendChild(tick);
-    }
-
-    row.appendChild(meta);
-    return row;
+    grid.appendChild(bodyCol);
+    item.appendChild(grid);
+    return item;
   }
 
   function appendMessageBubble(msg) {
@@ -749,15 +867,13 @@
   }
 
   function copyMessageText(text) {
-    navigator.clipboard.writeText(text).then(() => {
-      showBanner("Copied to clipboard.", "success");
-    }).catch(() => {});
+    navigator.clipboard.writeText(text).then(() => showToast("Copied to clipboard")).catch(() => {});
   }
 
   function startReply(msg) {
     cancelEditing();
     state.replyingTo = msg;
-    replyBarAuthor.textContent = `Replying to ${msg.sender === state.username ? "yourself" : msg.sender}`;
+    replyBarAuthor.textContent = msg.sender === state.username ? "You" : msg.sender;
     replyBarText.textContent = previewTextFor(msg);
     replyBar.classList.remove("hidden");
     messageInput.focus();
@@ -790,6 +906,7 @@
     if (!msgId) return;
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: "pin", id: msgId }));
+      showToast("Updated pinned messages");
       return;
     }
     const res = await fetch(`${state.backendUrl}/api/messages/${msgId}/pin`, {
@@ -800,6 +917,7 @@
       const data = await res.json();
       state.messages = state.messages.map((m) => (Number(m.id) === msgId ? { ...m, pinned: data.pinned } : m));
       renderMessages();
+      showToast("Updated pinned messages");
     }
   }
 
@@ -862,7 +980,7 @@
       msgSheetActions.appendChild(b);
     };
 
-    addAction("↩ Reply", () => startReply(msg));
+    addAction("↩ Quote Reply", () => startReply(msg));
     if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
     addAction("ⓘ Message Info (Sent / Delivered / Seen)", () => openMsgInfoModal(msg));
     addAction(msg.pinned ? "📌 Unpin Message" : "📌 Pin Message", () => togglePin(numericId));
@@ -885,7 +1003,7 @@
     state.editingMessageId = null;
     messageInput.value = "";
     editingBar.classList.add("hidden");
-    sendBtn.textContent = "Send";
+    sendBtn.textContent = "Send ↑";
   }
 
   async function deleteMessageById(id) {
@@ -897,22 +1015,25 @@
       if (!res.ok) throw new Error("Failed to delete message");
       state.messages = state.messages.filter((m) => Number(m.id) !== Number(id));
       renderMessages();
+      showToast("Message deleted");
     } catch (err) {
       showBanner(err.message, "error");
     }
   }
 
   function renderUserResults(users) {
+    state.allUsers = users;
+    const filtered = state.sidebarFilter === "online" ? users.filter((u) => u.online) : users;
     userResultsList.innerHTML = "";
-    if (!users.length) {
+    if (!filtered.length) {
       const empty = document.createElement("div");
-      empty.className = "empty-users";
-      empty.textContent = userSearchInput.value.trim() ? "No matching users." : "No other users yet.";
+      empty.className = "empty-list";
+      empty.textContent = userSearchInput.value.trim() ? "No matching people." : "No other users yet.";
       userResultsList.appendChild(empty);
       return;
     }
 
-    for (const user of users) {
+    for (const user of filtered) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `user-item${user.username === state.recipient ? " active" : ""}`;
@@ -920,85 +1041,71 @@
       const left = document.createElement("div");
       left.className = "user-left";
       const av = document.createElement("div");
-      av.className = "avatar avatar-sm";
-      setAvatarElement(av, user.username, user.avatar);
+      av.className = "sq-avatar-sm";
+      setSqAvatar(av, user.username, user.avatar);
       const nameSpan = document.createElement("span");
+      nameSpan.className = "user-name-txt";
       nameSpan.textContent = user.username;
       left.appendChild(av);
       left.appendChild(nameSpan);
 
-      const statusSpan = document.createElement("span");
-      statusSpan.className = `user-dot${user.online ? " online" : ""}`;
-      statusSpan.textContent = user.online ? "●" : "○";
-
+      const dot = document.createElement("span");
+      dot.className = `status-dot${user.online ? " online" : ""}`;
       btn.appendChild(left);
-      btn.appendChild(statusSpan);
+      btn.appendChild(dot);
       btn.addEventListener("click", () => selectRecipientAndLoadChat(user.username));
       userResultsList.appendChild(btn);
     }
   }
 
-  // ---------- Auth & Profile ----------
+  // ---------- Auth ----------
 
   async function authenticate(mode) {
-    if (!window.crypto || !window.crypto.subtle) {
-      showBanner("Web Crypto API requires HTTPS or localhost.", "error");
-      return;
-    }
+    hideBanner();
     const username = usernameInput.value.trim();
     const password = passwordInput.value;
     if (!username) return showBanner("Please enter a username.", "error");
-    if (!password || password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
-    hideBanner();
+    if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
 
     try {
-      let keyPair;
-      let publicKeyBase64;
-      let requestBody;
+      const endpoint = mode === "register" ? "/api/register" : "/api/login";
+      let payload;
+      let resolvedKeys;
 
       if (mode === "register") {
-        const created = await generateAndStoreKeyPair(username);
-        keyPair = created.keyPair;
-        publicKeyBase64 = created.publicKeyBase64;
-        const wrapped = await wrapPrivateKey(keyPair.privateKey, password);
-        requestBody = { username, password, public_key: publicKeyBase64, ...wrapped };
+        resolvedKeys = await ensureUserKeyPair(username);
+        const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
+        payload = { username, password, public_key: resolvedKeys.publicKeyBase64, ...wrapped };
       } else {
-        requestBody = { username, password };
+        payload = { username, password };
       }
 
-      const endpoint = mode === "register" ? "/api/register" : "/api/login";
       const res = await fetch(`${state.backendUrl}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify(payload),
       });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `${mode} failed (${res.status})`);
-      }
-
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `Authentication failed (${res.status})`);
+
       if (mode === "login") {
         if (data.encrypted_private_key && data.key_salt && data.key_iv) {
-          keyPair = await unwrapKeyPairFromBackup(
+          const kp = await unwrapKeyPairFromBackup(
             data.encrypted_private_key,
             data.key_salt,
             data.key_iv,
             data.public_key,
             password
           );
-          publicKeyBase64 = data.public_key;
-          await saveStoredKeyPair(data.username, keyPair, publicKeyBase64);
+          await saveStoredKeyPair(data.username, kp, data.public_key);
+          resolvedKeys = { keyPair: kp, publicKeyBase64: data.public_key };
         } else {
-          const ensured = await ensureUserKeyPair(data.username);
-          keyPair = ensured.keyPair;
-          publicKeyBase64 = ensured.publicKeyBase64;
-          const wrapped = await wrapPrivateKey(keyPair.privateKey, password);
+          resolvedKeys = await ensureUserKeyPair(data.username);
+          const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
           await fetch(`${state.backendUrl}/api/keys/backup`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.token}` },
-            body: JSON.stringify({ public_key: publicKeyBase64, ...wrapped }),
+            body: JSON.stringify({ public_key: resolvedKeys.publicKeyBase64, ...wrapped }),
           });
         }
       }
@@ -1006,30 +1113,22 @@
       state.username = data.username;
       state.avatar = data.avatar || "";
       state.token = data.token;
-      state.keyPair = keyPair;
-      state.publicKeyBase64 = publicKeyBase64;
-      state.publicKeyFingerprint = await computeFingerprint(publicKeyBase64);
-      state.recipient = "";
-      state.sharedSecretKey = null;
+      state.keyPair = resolvedKeys.keyPair;
+      state.publicKeyBase64 = resolvedKeys.publicKeyBase64;
+      state.publicKeyFingerprint = await computeFingerprint(resolvedKeys.publicKeyBase64);
 
-      localStorage.setItem(
-        "safemess_session",
-        JSON.stringify({ username: data.username, token: data.token })
-      );
-
-      appendDebugLog(`Auth ${mode} OK`, { username: data.username, fingerprint: state.publicKeyFingerprint });
+      localStorage.setItem("safemess_session", JSON.stringify({ username: state.username, token: state.token }));
       setAuthenticatedUI(true);
       updateDebugCryptoPanel();
       connectWebSocket(state.backendUrl, state.username, state.token);
       await searchUsers();
-      showBanner(mode === "register" ? `Welcome, ${state.username}!` : `Signed in as ${state.username}.`, "success");
+      showToast(`Signed in as ${state.username}`);
     } catch (err) {
-      appendDebugLog(`Auth ${mode} Error`, { error: err.message }, { level: "error" });
       showBanner(err.message || "Authentication failed.", "error");
     }
   }
 
-  function logout() {
+  async function logout() {
     const oldToken = state.token;
     localStorage.removeItem("safemess_session");
     if (oldToken) {
@@ -1040,21 +1139,21 @@
     }
     if (state.ws) {
       state.ws.onclose = null;
-      state.ws.close();
+      state.ws.close(1000, "Logout");
       state.ws = null;
     }
     state.username = "";
     state.avatar = "";
     state.token = "";
     state.recipient = "";
+    state.messages = [];
     state.keyPair = null;
     state.sharedSecretKey = null;
     cancelEditing();
+    cancelReply();
     passwordInput.value = "";
     activePeerLabel.textContent = "Select a conversation";
-    peerSubStatus.textContent = "Choose someone from People to chat";
-    setAvatarElement(peerHeaderAvatar, "?", "");
-    clearMessages("Select a person on the left to start an end-to-end encrypted chat.");
+    peerSubStatus.textContent = "Choose someone from the sidebar";
     setAuthenticatedUI(false);
     updateDebugCryptoPanel();
     hideBanner();
@@ -1071,9 +1170,7 @@
         canvas.height = 128;
         const ctx = canvas.getContext("2d");
         const size = Math.min(img.width, img.height);
-        const sx = (img.width - size) / 2;
-        const sy = (img.height - size) / 2;
-        ctx.drawImage(img, sx, sy, size, size, 0, 0, 128, 128);
+        ctx.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 128, 128);
         const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
         try {
           const res = await fetch(`${state.backendUrl}/api/profile/avatar`, {
@@ -1083,8 +1180,8 @@
           });
           if (!res.ok) throw new Error("Failed to save profile picture");
           state.avatar = dataUrl;
-          setAvatarElement(drawerAvatar, state.username, dataUrl);
-          showBanner("Profile picture updated!", "success");
+          setSqAvatar(railAvatarText, state.username, dataUrl);
+          showToast("Profile picture updated");
         } catch (err) {
           showBanner(err.message, "error");
         }
@@ -1106,11 +1203,7 @@
       const res = await fetch(`${state.backendUrl}/api/profile/change-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-          ...wrapped,
-        }),
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword, ...wrapped }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -1118,8 +1211,8 @@
       }
       currentPwInput.value = "";
       newPwInput.value = "";
-      closeDrawer();
-      showBanner("Password updated and encrypted key backup re-wrapped!", "success");
+      settingsBackdrop.classList.add("hidden");
+      showToast("Password updated");
     } catch (err) {
       showBanner(err.message, "error");
     }
@@ -1158,12 +1251,10 @@
 
     ws.onopen = () => {
       wsReconnectDelay = 2000;
-      wsStatusBadge.textContent = `Online: ${state.username}`;
-      wsStatusBadge.className = "clay-pill pill-online";
+      wsStatusBadge.textContent = `${state.username} · Synced`;
+      wsDot.style.background = "var(--accent)";
       wsPingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping" }));
-        }
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
       }, 25000);
     };
 
@@ -1173,7 +1264,6 @@
       if (msg.type === "pong") return;
 
       if (msg.type === "ack") {
-        // Update local temporary message id with real SQLite id
         const pending = state.messages.find((m) => String(m.id).startsWith("local_") && m.iv === msg.iv)
           || state.messages.find((m) => String(m.id).startsWith("local_"));
         if (pending && msg.id) {
@@ -1268,7 +1358,7 @@
         appendDebugLog("WS Received", msg);
         if (msg.sender !== state.recipient) {
           maybeNotify(msg.sender, "Sent you an encrypted message");
-          showBanner(`New message from '${msg.sender}'.`, "info");
+          showToast(`New message from ${msg.sender}`);
           return;
         }
         if (!state.sharedSecretKey) return;
@@ -1312,13 +1402,11 @@
       clearInterval(wsPingTimer);
       if (state.ws === ws && state.token) {
         wsStatusBadge.textContent = "Reconnecting...";
-        wsStatusBadge.className = "clay-pill pill-offline";
+        wsDot.style.background = "var(--danger)";
         const delay = wsReconnectDelay;
         wsReconnectDelay = Math.min(wsReconnectDelay * 2, 10000);
         wsReconnectTimer = setTimeout(() => {
-          if (state.token && state.username) {
-            connectWebSocket(state.backendUrl, state.username, state.token);
-          }
+          if (state.token && state.username) connectWebSocket(state.backendUrl, state.username, state.token);
         }, delay);
       }
     };
@@ -1327,6 +1415,7 @@
   async function selectRecipientAndLoadChat(recipient) {
     hideBanner();
     cancelEditing();
+    cancelReply();
     try {
       const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`);
       if (!keyRes.ok) throw new Error(`Could not find user '${recipient}'`);
@@ -1339,12 +1428,16 @@
 
       activePeerLabel.textContent = state.recipient;
       peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
-      setAvatarElement(peerHeaderAvatar, state.recipient, state.recipientAvatar);
+      peerStatusDot.className = "status-dot online";
+      drawerPeerName.textContent = state.recipient;
+      drawerPeerFp.textContent = state.recipientFingerprint;
+      setSqAvatar(drawerPeerAvatar, state.recipient, state.recipientAvatar);
       toggleThreadSearchBtn.classList.remove("hidden");
       attachBtn.disabled = false;
       messageInput.disabled = false;
+      messageInput.placeholder = `Message ${state.recipient}...`;
       sendBtn.disabled = false;
-      cancelReply();
+      sidebarPane.classList.add("mobile-hidden");
       updateDebugCryptoPanel();
       await searchUsers();
 
@@ -1392,12 +1485,7 @@
 
       for (const cached of cachedMedia) {
         if (!seenIds.has(String(cached.id))) {
-          mergedItems.push({
-            id: cached.id,
-            sender: cached.sender,
-            text: cached.text,
-            timestamp: cached.timestamp,
-          });
+          mergedItems.push({ id: cached.id, sender: cached.sender, text: cached.text, timestamp: cached.timestamp });
         }
       }
 
@@ -1468,22 +1556,13 @@
       });
       cancelReply();
       messageInput.value = "";
+      messageInput.style.height = "auto";
       messageInput.focus();
     } catch (err) {
       showBanner(`Encryption failed: ${err.message}`, "error");
     }
   }
 
-  // ---------- Events ----------
-
-  authForm.addEventListener("submit", (e) => { e.preventDefault(); authenticate("login"); });
-  registerBtn.addEventListener("click", () => authenticate("register"));
-  logoutBtn.addEventListener("click", logout);
-  userSearchInput.addEventListener("input", () => {
-    clearTimeout(state.searchTimer);
-    state.searchTimer = setTimeout(searchUsers, 200);
-  });
-  refreshUsersBtn.addEventListener("click", searchUsers);
   async function readAndCompressImage(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -1503,8 +1582,7 @@
           canvas.width = w;
           canvas.height = h;
           canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-          resolve(dataUrl.split(",")[1]);
+          resolve(canvas.toDataURL("image/jpeg", 0.82).split(",")[1]);
         };
         img.src = reader.result;
       };
@@ -1517,22 +1595,17 @@
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
       return showBanner("WebSocket is not connected.", "error");
     }
-    const maxBytes = 5 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      return showBanner("File too large (max 5 MB).", "error");
-    }
+    if (file.size > 5 * 1024 * 1024) return showBanner("File too large (max 5 MB).", "error");
 
     try {
       const isImage = file.type.startsWith("image/");
       let base64Data;
       let mime = file.type || "application/octet-stream";
-
       if (isImage) {
         base64Data = await readAndCompressImage(file);
         mime = "image/jpeg";
       } else {
-        const buf = await file.arrayBuffer();
-        base64Data = arrayBufferToBase64(buf);
+        base64Data = arrayBufferToBase64(await file.arrayBuffer());
       }
 
       const envelope = JSON.stringify({
@@ -1545,22 +1618,17 @@
       });
 
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, envelope);
-      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true };
-      state.ws.send(JSON.stringify(wirePayload));
+      state.ws.send(JSON.stringify({ sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true }));
       const pair = [state.username, state.recipient].sort().join("::");
       const localTs = new Date().toISOString().slice(0, 19);
       await saveCachedMedia(pair, `local_${Date.now()}`, state.username, envelope, localTs);
-      appendDebugLog(`WS Sent Encrypted ${isImage ? "Photo" : "Document"}`, {
-        name: file.name,
-        iv,
-        ciphertextBytes: ciphertext.length,
-      });
 
       appendMessageBubble({
         id: `local_${Date.now()}`,
         sender: state.username,
         text: envelope,
-        timestamp: new Date().toISOString().slice(0, 19),
+        timestamp: localTs,
+        iv,
       });
     } catch (err) {
       showBanner(`Failed to send attachment: ${err.message}`, "error");
@@ -1569,11 +1637,97 @@
     }
   }
 
+  function renderPalette() {
+    const q = paletteInput.value.trim().toLowerCase();
+    paletteResults.innerHTML = "";
+
+    const themeBtn = document.createElement("button");
+    themeBtn.type = "button";
+    themeBtn.className = "palette-item";
+    themeBtn.innerHTML = `<span>Switch to ${document.body.classList.contains("dark") ? "Paper (Light)" : "Obsidian (Dark)"}</span><span class="mono-muted">Theme</span>`;
+    themeBtn.addEventListener("click", () => {
+      applyTheme(!document.body.classList.contains("dark"));
+      paletteBackdrop.classList.add("hidden");
+    });
+    paletteResults.appendChild(themeBtn);
+
+    for (const u of state.allUsers.filter((u) => u.username.toLowerCase().includes(q))) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "palette-item";
+      item.innerHTML = `<span>${u.username}</span><span class="mono-muted">${u.online ? "Online" : "Offline"}</span>`;
+      item.addEventListener("click", () => {
+        paletteBackdrop.classList.add("hidden");
+        selectRecipientAndLoadChat(u.username);
+      });
+      paletteResults.appendChild(item);
+    }
+  }
+
+  // ---------- Events ----------
+
+  authForm.addEventListener("submit", (e) => { e.preventDefault(); authenticate("login"); });
+  registerBtn.addEventListener("click", () => authenticate("register"));
+  logoutBtn.addEventListener("click", logout);
+
+  userSearchInput.addEventListener("input", () => {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(searchUsers, 200);
+  });
+  refreshUsersBtn.addEventListener("click", searchUsers);
+  document.querySelectorAll(".filter-tab[data-filter]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".filter-tab[data-filter]").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      state.sidebarFilter = tab.dataset.filter;
+      renderUserResults(state.allUsers);
+    });
+  });
+
+  mobileBackBtn.addEventListener("click", () => sidebarPane.classList.remove("mobile-hidden"));
+
   messageForm.addEventListener("submit", handleSendMessage);
+  messageInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage(e);
+    }
+  });
+  messageInput.addEventListener("input", () => {
+    messageInput.style.height = "auto";
+    messageInput.style.height = `${Math.min(messageInput.scrollHeight, 150)}px`;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
+      state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: true }));
+      clearTimeout(state.typingTimer);
+      state.typingTimer = setTimeout(() => {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
+          state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: false }));
+        }
+      }, 2000);
+    }
+  });
+
   attachBtn.addEventListener("click", () => attachmentInput.click());
   attachmentInput.addEventListener("change", (e) => handleAttachmentSelected(e.target.files[0]));
   cancelEditBtn.addEventListener("click", cancelEditing);
   cancelReplyBtn.addEventListener("click", cancelReply);
+
+  toggleFormatBtn.addEventListener("click", () => formattingBar.classList.toggle("hidden"));
+  document.querySelectorAll(".fmt-btn[data-wrap]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const wrap = btn.dataset.wrap;
+      const start = messageInput.selectionStart;
+      const end = messageInput.selectionEnd;
+      const sel = messageInput.value.slice(start, end) || "text";
+      messageInput.value = messageInput.value.slice(0, start) + wrap + sel + wrap + messageInput.value.slice(end);
+      messageInput.focus();
+    });
+  });
+  insertCodeBlockBtn.addEventListener("click", () => {
+    messageInput.value = (messageInput.value ? `${messageInput.value}\n` : "") + "```ts\n\n```";
+    messageInput.focus();
+  });
+
   toggleThreadSearchBtn.addEventListener("click", () => {
     threadSearchBar.classList.toggle("hidden");
     if (!threadSearchBar.classList.contains("hidden")) threadSearchInput.focus();
@@ -1589,32 +1743,40 @@
     state.threadSearchQuery = threadSearchInput.value;
     renderMessages();
   });
-  closeMsgInfoBtn.addEventListener("click", () => msgInfoBackdrop.classList.add("hidden"));
-  msgInfoBackdrop.addEventListener("click", (e) => {
-    if (e.target === msgInfoBackdrop) msgInfoBackdrop.classList.add("hidden");
+
+  toggleDrawerBtn.addEventListener("click", () => {
+    if (window.innerWidth <= 960) rightDrawer.classList.toggle("mobile-open");
+    else rightDrawer.classList.toggle("hidden");
   });
-  msgSheetBackdrop.addEventListener("click", (e) => {
-    if (e.target === msgSheetBackdrop) msgSheetBackdrop.classList.add("hidden");
-  });
-  messageInput.addEventListener("input", () => {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
-      state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: true }));
-      clearTimeout(state.typingTimer);
-      state.typingTimer = setTimeout(() => {
-        if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
-          state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: false }));
-        }
-      }, 2000);
-    }
+  closeRightDrawerBtn.addEventListener("click", () => {
+    rightDrawer.classList.remove("mobile-open");
+    if (window.innerWidth > 960) rightDrawer.classList.add("hidden");
   });
 
-  openDrawerBtn.addEventListener("click", openDrawer);
-  closeDrawerBtn.addEventListener("click", closeDrawer);
-  drawerBackdrop.addEventListener("click", closeDrawer);
-  drawerFindPeopleBtn.addEventListener("click", () => { closeDrawer(); userSearchInput.focus(); });
+  openSettingsBtn.addEventListener("click", () => settingsBackdrop.classList.remove("hidden"));
+  railAvatarBtn.addEventListener("click", () => settingsBackdrop.classList.remove("hidden"));
+  closeSettingsBtn.addEventListener("click", () => settingsBackdrop.classList.add("hidden"));
+  settingsBackdrop.addEventListener("click", (e) => { if (e.target === settingsBackdrop) settingsBackdrop.classList.add("hidden"); });
   changeAvatarBtn.addEventListener("click", () => avatarFileInput.click());
   avatarFileInput.addEventListener("change", (e) => handleAvatarUpload(e.target.files[0]));
   changePasswordForm.addEventListener("submit", handleChangePassword);
+
+  openPaletteBtn.addEventListener("click", () => {
+    paletteBackdrop.classList.remove("hidden");
+    paletteInput.value = "";
+    renderPalette();
+    paletteInput.focus();
+  });
+  paletteInput.addEventListener("input", renderPalette);
+  paletteBackdrop.addEventListener("click", (e) => { if (e.target === paletteBackdrop) paletteBackdrop.classList.add("hidden"); });
+
+  openDiagnosticsBtn.addEventListener("click", () => diagBackdrop.classList.remove("hidden"));
+  closeDiagBtn.addEventListener("click", () => diagBackdrop.classList.add("hidden"));
+  diagBackdrop.addEventListener("click", (e) => { if (e.target === diagBackdrop) diagBackdrop.classList.add("hidden"); });
+
+  closeMsgInfoBtn.addEventListener("click", () => msgInfoBackdrop.classList.add("hidden"));
+  msgInfoBackdrop.addEventListener("click", (e) => { if (e.target === msgInfoBackdrop) msgInfoBackdrop.classList.add("hidden"); });
+  msgSheetBackdrop.addEventListener("click", (e) => { if (e.target === msgSheetBackdrop) msgSheetBackdrop.classList.add("hidden"); });
 
   notificationsToggle.addEventListener("change", async () => {
     if (notificationsToggle.checked && "Notification" in window && Notification.permission === "default") {
@@ -1623,32 +1785,47 @@
     state.notificationsEnabled = notificationsToggle.checked;
     localStorage.setItem("safemess_notifications", String(state.notificationsEnabled));
   });
-
   themeToggleBtn.addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
   darkModeToggle.addEventListener("change", () => applyTheme(darkModeToggle.checked));
-  toggleDiagnosticsBtn.addEventListener("click", () => {
-    debugPanelSection.classList.toggle("hidden");
-    closeDrawer();
-  });
 
   shareLinkBtn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      showBanner(`Invite link copied: ${window.location.origin}`, "success");
-    } catch {
-      showBanner(`Share this link: ${window.location.origin}`, "info");
-    }
-    closeDrawer();
+    await navigator.clipboard.writeText(window.location.origin).catch(() => {});
+    showToast(`Copied invite link: ${window.location.origin}`);
+    settingsBackdrop.classList.add("hidden");
   });
 
   copyGeminiLogsBtn.addEventListener("click", async () => {
     const bundle = { origin: window.location.origin, username: state.username, recentEvents: state.debugEntries.slice(0, 20) };
     await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2)).catch(() => {});
-    showBanner("Diagnostic logs copied for Gemini.", "success");
+    showToast("Diagnostic logs copied");
   });
   clearDebugLogBtn.addEventListener("click", () => {
     state.debugEntries = [];
     debugPayloadLog.textContent = "Log cleared.";
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      paletteBackdrop.classList.toggle("hidden");
+      if (!paletteBackdrop.classList.contains("hidden")) {
+        paletteInput.value = "";
+        renderPalette();
+        paletteInput.focus();
+      }
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      toggleDrawerBtn.click();
+    } else if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      userSearchInput.focus();
+    } else if (e.key === "Escape") {
+      paletteBackdrop.classList.add("hidden");
+      settingsBackdrop.classList.add("hidden");
+      diagBackdrop.classList.add("hidden");
+      msgInfoBackdrop.classList.add("hidden");
+      msgSheetBackdrop.classList.add("hidden");
+    }
   });
 
   async function restoreSavedSession() {
@@ -1683,9 +1860,7 @@
       updateDebugCryptoPanel();
       connectWebSocket(state.backendUrl, state.username, state.token);
       await searchUsers();
-    } catch {
-      // Keep session if offline/network error; user can retry
-    }
+    } catch {}
   }
 
   restoreSavedSession();
