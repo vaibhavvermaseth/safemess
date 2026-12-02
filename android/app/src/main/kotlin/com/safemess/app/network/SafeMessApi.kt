@@ -88,8 +88,8 @@ class SafeMessApi {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .pingInterval(25, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .pingInterval(45, TimeUnit.SECONDS)
         .build()
 
     private fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')

@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -104,6 +106,7 @@ private data class ClayPalette(
     val card: Color,
     val inset: Color,
     val itemBg: Color,
+    val border: Color,
     val receivedBubble: Color,
     val textPrimary: Color,
     val textMuted: Color,
@@ -119,6 +122,7 @@ private val LightClayPalette = ClayPalette(
     card = Color(0xFFFFFFFF),
     inset = Color(0xFFEEEEEC),
     itemBg = Color(0xFFF2F2F0),
+    border = Color(0xFFE5E7EB),
     receivedBubble = Color(0xFFFFFFFF),
     textPrimary = Color(0xFF18181B),
     textMuted = Color(0xFF71717A),
@@ -134,6 +138,7 @@ private val DarkClayPalette = ClayPalette(
     card = Color(0xFF18181B),
     inset = Color(0xFF222226),
     itemBg = Color(0xFF1E1E22),
+    border = Color(0xFF27272A),
     receivedBubble = Color(0xFF222226),
     textPrimary = Color(0xFFF4F4F5),
     textMuted = Color(0xFFA1A1AA),
@@ -626,11 +631,10 @@ private fun TopHeader(
 ) {
     val palette = LocalClayPalette.current
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(14.dp),
         color = palette.card,
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(8.dp, RoundedCornerShape(22.dp), ambientColor = palette.shadowTint)
+        border = BorderStroke(1.dp, palette.border),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -736,11 +740,10 @@ private fun AuthScreen(
     var password by remember { mutableStateOf("") }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = palette.card,
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(10.dp, RoundedCornerShape(24.dp), ambientColor = palette.shadowTint)
+        border = BorderStroke(1.dp, palette.border),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -791,11 +794,10 @@ private fun PeopleScreen(
 ) {
     val palette = LocalClayPalette.current
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = palette.card,
-        modifier = Modifier
-            .fillMaxSize()
-            .shadow(10.dp, RoundedCornerShape(24.dp), ambientColor = palette.shadowTint)
+        border = BorderStroke(1.dp, palette.border),
+        modifier = Modifier.fillMaxSize()
     ) {
         Column(
             modifier = Modifier
@@ -843,11 +845,12 @@ private fun PeopleScreen(
 private fun UserRowItem(user: UserSummary, onClick: () -> Unit) {
     val palette = LocalClayPalette.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = palette.itemBg,
+        border = BorderStroke(1.dp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1082,7 +1085,7 @@ private fun ChatScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 10.dp)
         ) {
-            items(displayedMessages, key = { it.localKey }) { msg ->
+            itemsIndexed(displayedMessages, key = { idx, msg -> "${idx}_${msg.localKey}" }) { _, msg ->
                 val isMine = msg.sender == state.username
                 val quotedTarget = remember(msg.replyToId, state.messages) {
                     msg.replyToId?.let { rid -> state.messages.find { it.id == rid } }
@@ -1092,15 +1095,16 @@ private fun ChatScreen(
                     horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = when {
                             msg.isDecryptionError -> palette.offlinePillBg
                             isMine -> GoogleBlue
                             else -> palette.receivedBubble
                         },
+                        border = if (!isMine && !msg.isDecryptionError) BorderStroke(1.dp, palette.border) else null,
                         modifier = Modifier
                             .widthIn(max = 270.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .combinedClickable(
                                 onClick = {
                                     if (msg.mediaKind != null) onSaveAttachment(msg)

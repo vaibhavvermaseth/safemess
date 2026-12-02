@@ -303,17 +303,43 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (savedToken.isBlank() || savedUser.isBlank()) return
 
+        // Optimistically restore immediately from local identity so app restart has zero wait
+        val localId = runCatching { crypto.ensureUserKeyPair(savedUser) }.getOrNull()
+        if (localId != null) {
+            identity = localId
+            authToken = savedToken
+            sharedSecret = null
+            _uiState.update {
+                it.copy(
+                    screen = AppScreen.PEOPLE,
+                    username = savedUser,
+                    myFingerprint = localId.fingerprint
+                )
+            }
+            connectWs(serverUrl, savedUser, savedToken)
+            refreshUsers()
+        }
+
         viewModelScope.launch {
             try {
                 val me = api.getSessionMe(serverUrl, savedToken)
                 if (me == null) {
                     prefs.edit().remove("auth_token").remove("auth_username").apply()
+                    webSocket?.close(1000, "Session expired")
+                    webSocket = null
+                    authToken = ""
+                    identity = null
+                    _uiState.update {
+                        SafeMessUiState(
+                            serverUrl = it.serverUrl,
+                            notificationsEnabled = it.notificationsEnabled
+                        )
+                    }
                     return@launch
                 }
                 val id = crypto.ensureUserKeyPair(me.username)
                 identity = id
                 authToken = savedToken
-                sharedSecret = null
 
                 _uiState.update {
                     it.copy(
@@ -323,8 +349,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         myFingerprint = id.fingerprint
                     )
                 }
-                connectWs(serverUrl, me.username, savedToken)
-                refreshUsers()
+                if (localId == null) {
+                    connectWs(serverUrl, me.username, savedToken)
+                    refreshUsers()
+                }
             } catch (_: Exception) {
                 // Keep saved credentials if offline/tunnel temporarily unreachable
             }
@@ -546,7 +574,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     "Reconnect",
                     "Logout",
                     "Cleared",
-                    "Backgrounded"
+                    "Backgrounded",
+                    "Moved to background"
                 )
                 if (reason !in expectedReasons) {
                     viewModelScope.launch {
@@ -789,45 +818,47 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 sharedSecret = derived
 
                 val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername)
-                val bubbles = history.map { item ->
-                    try {
-                        val plain = crypto.decrypt(derived, item.ciphertext, item.iv)
-                        val bubble = buildBubbleFromPlaintext(
-                            id = item.id,
-                            localKey = "srv_${item.id}",
-                            sender = item.sender,
-                            plaintext = plain,
-                            timestamp = item.timestamp,
-                            edited = item.edited,
-                            iv = item.iv,
-                            deliveredAt = item.deliveredAt,
-                            seenAt = item.seenAt,
-                            reactions = item.reactions,
-                            pinned = item.pinned,
-                            replyToId = item.replyToId
-                        )
-                        if (bubble.mediaKind != null) {
-                            saveBubbleToMediaCache(state.username, peerUsername, bubble)
-                            if (item.sender != state.username) {
-                                ackMediaViaWsOrHttp(state.serverUrl, item.id)
+                val merged = withContext(Dispatchers.Default) {
+                    val bubbles = history.map { item ->
+                        try {
+                            val plain = crypto.decrypt(derived, item.ciphertext, item.iv)
+                            val bubble = buildBubbleFromPlaintext(
+                                id = item.id,
+                                localKey = "srv_${item.id}",
+                                sender = item.sender,
+                                plaintext = plain,
+                                timestamp = item.timestamp,
+                                edited = item.edited,
+                                iv = item.iv,
+                                deliveredAt = item.deliveredAt,
+                                seenAt = item.seenAt,
+                                reactions = item.reactions,
+                                pinned = item.pinned,
+                                replyToId = item.replyToId
+                            )
+                            if (bubble.mediaKind != null) {
+                                saveBubbleToMediaCache(state.username, peerUsername, bubble)
+                                if (item.sender != state.username) {
+                                    ackMediaViaWsOrHttp(state.serverUrl, item.id)
+                                }
                             }
+                            bubble
+                        } catch (_: Exception) {
+                            ChatBubble(
+                                id = item.id,
+                                localKey = "err_${item.id}_${item.iv}",
+                                sender = item.sender,
+                                text = "[Unable to decrypt — key mismatch]",
+                                timestamp = item.timestamp,
+                                isDecryptionError = true
+                            )
                         }
-                        bubble
-                    } catch (_: Exception) {
-                        ChatBubble(
-                            id = item.id,
-                            localKey = "err_${item.id}_${item.iv}",
-                            sender = item.sender,
-                            text = "[Unable to decrypt — key mismatch]",
-                            timestamp = item.timestamp,
-                            isDecryptionError = true
-                        )
                     }
+                    mergeServerAndCachedMessages(
+                        bubbles,
+                        loadCachedMediaForPair(state.username, peerUsername)
+                    )
                 }
-                val merged = mergeServerAndCachedMessages(
-                    bubbles,
-                    loadCachedMediaForPair(state.username, peerUsername)
-                )
 
                 _uiState.update {
                     it.copy(
