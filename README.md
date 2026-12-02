@@ -1,86 +1,103 @@
 # safeMess
 
-A minimal, self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 chat application with a Google-inspired claymorphic web UI.
-
-- **Frontend:** Plain HTML, CSS, and Vanilla JavaScript (no PWA, no Service Workers, no bundler). Served directly by FastAPI on `/` so users never need to enter a backend URL manually.
-- **Cryptography:** Client-side Web Crypto API (`ECDH P-256` key exchange + `AES-GCM 256-bit` encryption with a fresh 12-byte IV per message). Private keys are stored non-extractably in browser `IndexedDB` and never leave the client.
-- **Backend:** Decoupled Python `FastAPI` + `Uvicorn` + `WebSockets` + `SQLite` (`backend/chat.db`), ready for a future native Android client.
-- **Remote Diagnostics:** Non-sensitive client errors and crypto/WebSocket events are synced to `POST /api/logs` (`client_logs` table in `chat.db`) and can be read at `GET /api/logs` or copied from the UI for Gemini debugging.
+A self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 messaging application with a standalone **Web Client**, a native **Android (Kotlin + Jetpack Compose)** app, and a local-only **Admin Dashboard** (`dev safeMess`).
 
 ---
 
-## 1. Run Locally (Single Command)
+## Architecture & Security Model
 
-FastAPI now serves both the API and the `frontend/` UI from the same origin:
-
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-Open **`http://localhost:8000`** in two browser tabs, sign up as two different users (e.g., `alice` and `bob`), search for each other in **People**, and chat.
+- **Zero-Knowledge Server:** The backend never receives plaintext messages or unencrypted private keys. It only stores public keys, password-wrapped key backups, and Base64 `ciphertext` + `iv` pairs.
+- **Key Exchange:** `ECDH` on curve `P-256` (`secp256r1`), with public keys exported in cross-platform **X.509 SPKI Base64** format.
+- **Message Encryption:** `AES-GCM` (256-bit) using the ECDH-derived shared secret and a fresh random **12-byte IV** per message.
+- **Multi-Device Key Sync:** On sign-up, the client wraps the `PKCS#8` private key locally with a key derived from the user's password (`PBKDF2-HMAC-SHA256`, 100,000 iterations + `AES-GCM-256`) before uploading the encrypted backup. On login from another device, the private key is unwrapped locally.
 
 ---
 
-## 2. Host 24/7 from an Android Smartphone (Easiest & Safest Method)
+## Tech Stack
 
-Because mobile carriers use CGNAT and dynamic IPs, opening router ports is unreliable and unsafe. The safest, zero-port-forwarding method is **Termux + Cloudflare Tunnel (`cloudflared`)**:
-
-### Step A: Install Termux & Backend on Your Phone
-1. Install **Termux** from **F-Droid** (do not use the outdated Play Store version).
-2. Inside Termux, update packages and install Python + Git:
-   ```bash
-   pkg update && pkg upgrade -y
-   pkg install python git cloudflared -y
-   ```
-3. Copy or `git clone` `safeMess` onto the phone, then install Python dependencies:
-   ```bash
-   cd safeMess/backend
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-### Step B: Keep Termux Alive 24/7
-1. Run `termux-wake-lock` in Termux so Android doesn't sleep the CPU.
-2. In Android **Settings → Apps → Termux → Battery**, set it to **Unrestricted**.
-3. Keep the phone plugged into a charger (ideally with an 80% charge limit if your phone supports it).
-
-### Step C: Expose Safely Over HTTPS with Cloudflare Tunnel
-1. Start `safeMess` in Termux:
-   ```bash
-   uvicorn main:app --host 127.0.0.1 --port 8000
-   ```
-2. In a second Termux session (swipe from left → **New Session**):
-   - **Quick temporary URL (no account needed):**
-     ```bash
-     cloudflared tunnel --url http://127.0.0.1:8000
-     ```
-     This gives you a free `https://....trycloudflare.com` URL (with automatic HTTPS + WSS for Web Crypto & WebSockets).
-   - **Permanent custom domain URL (recommended for 24/7):**
-     Create a free Cloudflare account, add a domain, run `cloudflared tunnel login`, create a named tunnel pointing to `http://127.0.0.1:8000`, and route your subdomain (e.g. `https://chat.yourdomain.com`).
+| Component | Technology |
+| :--- | :--- |
+| **Backend & DB** | Python, FastAPI, Uvicorn, WebSockets, SQLite (`chat.db`) |
+| **Web Client** | Vanilla HTML5, CSS3 (Claymorphism + Dark Mode), Vanilla JS, Web Crypto API, IndexedDB |
+| **Android App** | Kotlin, Jetpack Compose (Material 3), OkHttp (REST + WebSockets), Java `KeyAgreement` / `Cipher` |
+| **Tunneling & Alerts** | Cloudflare Tunnel (`cloudflared` over HTTP/2), `ntfy.sh` / Telegram notifications |
+| **Local Admin** | FastAPI (`dev-admin/`) bound strictly to `127.0.0.1:8001` |
 
 ---
 
-## 3. Inspect `chat.db` and Diagnostic Logs
+## Project Structure
 
-### View Stored Logs via Browser or `curl`
-```bash
-curl http://localhost:8000/api/logs
+```text
+safeMess/
+├── backend/
+│   ├── main.py             # FastAPI server, SQLite schema, REST & WebSocket routes
+│   └── requirements.txt    # fastapi, uvicorn[standard], websockets
+├── frontend/
+│   ├── index.html          # Standalone web chat UI + slide-out drawer
+│   ├── style.css           # Claymorphism light/dark theme
+│   └── app.js              # Web Crypto ECDH/AES-GCM, IndexedDB, WS client
+├── android/
+│   └── app/src/main/...    # Native Kotlin + Jetpack Compose E2EE Android app
+├── dev-admin/
+│   ├── main.py             # Local-only admin API (user deletion & client logs)
+│   └── index.html          # Local admin dashboard
+├── start.sh                # One-command launcher (with optional --tunnel)
+└── dev-safemess.sh         # One-command local admin launcher
 ```
 
-### Inspect `chat.db` with `sqlite3`
+---
+
+## Quick Start (Backend + Web Client)
+
+### 1. Run Locally
 ```bash
-sqlite3 backend/chat.db
+git clone https://github.com/<your-username>/safeMess.git
+cd safeMess
+./start.sh
 ```
-```sql
-.headers on
-.mode column
-SELECT id, username, substr(public_key, 1, 28) || '...' AS pubkey, created_at FROM users;
-SELECT id, sender, recipient, substr(ciphertext, 1, 24) || '...' AS cipher, iv, timestamp FROM messages;
-SELECT id, username, level, event, created_at FROM client_logs ORDER BY id DESC LIMIT 20;
-.quit
+Open **`http://localhost:8000`** in your browser. FastAPI serves both the web frontend and the backend API from the same origin.
+
+### 2. Expose Over HTTPS Across Any Network (Optional)
+Install `cloudflared` and run:
+```bash
+./start.sh --tunnel
 ```
+This opens a public `https://....trycloudflare.com` tunnel (using `--protocol http2`) so both the web app and Android app can connect from any network.
+
+---
+
+## Build the Android App
+
+```bash
+cd android
+./gradlew assembleDebug
+```
+The APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+*(For a signed release build, configure a keystore in `android/app/build.gradle.kts` and run `./gradlew assembleRelease`.)*
+
+---
+
+## Local Admin Dashboard (`dev safeMess`)
+
+Inspect users, delete test accounts, and view synced client diagnostic logs locally (never exposed over the tunnel):
+
+```bash
+./dev-safemess.sh
+```
+Open **`http://127.0.0.1:8001`**.
+
+---
+
+## REST & WebSocket API
+
+- `POST /api/register` — Register unique username (case-insensitive), password, SPKI `public_key`, and encrypted key backup
+- `POST /api/login` — Authenticate and return session `token` + encrypted key backup
+- `GET /api/auth/me` — Validate saved session token
+- `POST /api/logout` — Revoke session token
+- `GET /api/users/search?q=...` — Search users by username
+- `GET /api/users/{username}/public-key` — Fetch peer SPKI public key & avatar
+- `GET /api/messages/{user1}/{user2}` — Fetch encrypted message history
+- `PUT /api/messages/{id}` & `DELETE /api/messages/{id}` — Edit or delete own encrypted messages
+- `PUT /api/profile/avatar` & `POST /api/profile/change-password` — Update avatar or re-wrap private key with new password
+- `WS /ws/{username}?token=...` — Real-time encrypted message routing
