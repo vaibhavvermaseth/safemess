@@ -1,10 +1,15 @@
 package com.safemess.app.ui
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,6 +28,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import javax.crypto.spec.SecretKeySpec
 
 data class ChatBubble(
@@ -33,7 +39,12 @@ data class ChatBubble(
     val timestamp: String,
     val edited: Boolean = false,
     val iv: String = "",
-    val isDecryptionError: Boolean = false
+    val isDecryptionError: Boolean = false,
+    val mediaKind: String? = null,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val fileSize: Long = 0L,
+    val mediaBase64: String? = null
 )
 
 enum class AppScreen {
@@ -362,11 +373,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 val secret = sharedSecret ?: return
                 val bubble = try {
-                    ChatBubble(
+                    val plain = crypto.decrypt(secret, wireMsg.ciphertext, wireMsg.iv)
+                    buildBubbleFromPlaintext(
                         id = wireMsg.id,
                         localKey = "srv_${wireMsg.id}",
                         sender = wireMsg.sender,
-                        text = crypto.decrypt(secret, wireMsg.ciphertext, wireMsg.iv),
+                        plaintext = plain,
                         timestamp = wireMsg.timestamp,
                         edited = wireMsg.edited,
                         iv = wireMsg.iv
@@ -414,11 +426,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername)
                 val bubbles = history.map { item ->
                     try {
-                        ChatBubble(
+                        val plain = crypto.decrypt(derived, item.ciphertext, item.iv)
+                        buildBubbleFromPlaintext(
                             id = item.id,
                             localKey = "srv_${item.id}",
                             sender = item.sender,
-                            text = crypto.decrypt(derived, item.ciphertext, item.iv),
+                            plaintext = plain,
                             timestamp = item.timestamp,
                             edited = item.edited,
                             iv = item.iv
@@ -526,6 +539,165 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(messages = it.messages + localBubble) }
         } catch (e: Exception) {
             setError("Encryption failed: ${e.message}")
+        }
+    }
+
+    private fun buildBubbleFromPlaintext(
+        id: Long,
+        localKey: String,
+        sender: String,
+        plaintext: String,
+        timestamp: String,
+        edited: Boolean,
+        iv: String
+    ): ChatBubble {
+        if (plaintext.startsWith("{")) {
+            val obj = runCatching { JSONObject(plaintext) }.getOrNull()
+            if (obj != null && obj.optString("__safemess__") == "media" && obj.has("data")) {
+                return ChatBubble(
+                    id = id,
+                    localKey = localKey,
+                    sender = sender,
+                    text = "",
+                    timestamp = timestamp,
+                    edited = edited,
+                    iv = iv,
+                    mediaKind = obj.optString("kind", "file"),
+                    fileName = obj.optString("name", "attachment"),
+                    mimeType = obj.optString("mime", "application/octet-stream"),
+                    fileSize = obj.optLong("size", 0L),
+                    mediaBase64 = obj.getString("data")
+                )
+            }
+        }
+        return ChatBubble(
+            id = id,
+            localKey = localKey,
+            sender = sender,
+            text = plaintext,
+            timestamp = timestamp,
+            edited = edited,
+            iv = iv
+        )
+    }
+
+    fun sendAttachment(uri: Uri) {
+        val state = _uiState.value
+        val secret = sharedSecret ?: return setError("Shared secret not derived.")
+        val ws = webSocket ?: return setError("WebSocket not connected.")
+
+        viewModelScope.launch {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val mimeRaw = resolver.getType(uri) ?: "application/octet-stream"
+                var fileName = "attachment"
+                var fileSize = 0L
+
+                resolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
+                        if (sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
+                    }
+                }
+
+                if (fileSize > 5 * 1024 * 1024) {
+                    setError("File too large (max 5 MB).")
+                    return@launch
+                }
+
+                val isImage = mimeRaw.startsWith("image/")
+                val prepared = withContext(Dispatchers.IO) {
+                    val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Cannot read selected file")
+                    if (rawBytes.size > 5 * 1024 * 1024) {
+                        throw IllegalStateException("File too large (max 5 MB)")
+                    }
+                    if (isImage) {
+                        val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                            ?: throw IllegalStateException("Invalid image")
+                        val maxDim = 1280
+                        val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
+                            val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
+                            Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true)
+                        } else bmp
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        Triple("image/jpeg", out.size().toLong(), Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                    } else {
+                        Triple(mimeRaw, rawBytes.size.toLong(), Base64.encodeToString(rawBytes, Base64.NO_WRAP))
+                    }
+                }
+
+                val envelope = JSONObject().apply {
+                    put("__safemess__", "media")
+                    put("kind", if (isImage) "image" else "file")
+                    put("name", fileName)
+                    put("mime", prepared.first)
+                    put("size", prepared.second)
+                    put("data", prepared.third)
+                }.toString()
+
+                val encrypted = crypto.encrypt(secret, envelope)
+                val wirePayload = JSONObject().apply {
+                    put("sender", state.username)
+                    put("recipient", state.peerUsername)
+                    put("ciphertext", encrypted.ciphertext)
+                    put("iv", encrypted.iv)
+                }
+                ws.send(wirePayload.toString())
+
+                val localBubble = buildBubbleFromPlaintext(
+                    id = 0L,
+                    localKey = "local_${System.nanoTime()}",
+                    sender = state.username,
+                    plaintext = envelope,
+                    timestamp = "Just now",
+                    edited = false,
+                    iv = encrypted.iv
+                )
+                _uiState.update { it.copy(messages = it.messages + localBubble) }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to send attachment")
+            }
+        }
+    }
+
+    fun saveAttachmentToDownloads(bubble: ChatBubble) {
+        val b64 = bubble.mediaBase64 ?: return
+        val name = bubble.fileName ?: "safemess-file"
+        val mime = bubble.mimeType ?: "application/octet-stream"
+
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, name)
+                            put(MediaStore.Downloads.MIME_TYPE, mime)
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val resolver = getApplication<Application>().contentResolver
+                        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                            ?: throw IllegalStateException("Cannot create download file")
+                        resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                    } else {
+                        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        dir.mkdirs()
+                        File(dir, name).writeBytes(bytes)
+                    }
+                }
+                _uiState.update {
+                    it.copy(statusMessage = "Saved '$name' to Downloads!", isError = false)
+                }
+            } catch (e: Exception) {
+                setError("Failed to save file: ${e.message}")
+            }
         }
     }
 

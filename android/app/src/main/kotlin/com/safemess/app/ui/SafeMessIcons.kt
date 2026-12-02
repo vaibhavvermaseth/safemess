@@ -173,4 +173,44 @@ object SafeMessIcons {
             horizontalLineTo(4f); close()
         }
     }
+
+    val AttachFile: ImageVector by lazy {
+        icon("AttachFile") {
+            moveTo(16.5f, 6f); verticalLineTo(17.5f)
+            curveTo(16.5f, 19.71f, 14.71f, 21.5f, 12.5f, 21.5f)
+            reflectiveCurveTo(8.5f, 19.71f, 8.5f, 17.5f); verticalLineTo(5f)
+            curveTo(8.5f, 3.62f, 9.62f, 2.5f, 11f, 2.5f)
+            reflectiveCurveTo(13.5f, 3.62f, 13.5f, 5f); verticalLineTo(15.5f)
+            curveTo(13.5f, 16.05f, 13.05f, 16.5f, 12.5f, 16.5f)
+            reflectiveCurveTo(11.5f, 16.05f, 11.5f, 15.5f); verticalLineTo(6f)
+            horizontalLineTo(10f); verticalLineTo(15.5f)
+            curveTo(10f, 16.88f, 11.12f, 18f, 12.5f, 18f)
+            reflectiveCurveTo(15f, 16.88f, 15f, 15.5f); verticalLineTo(5f)
+            curveTo(15f, 2.79f, 13.21f, 1f, 11f, 1f)
+            reflectiveCurveTo(7f, 2.79f, 7f, 5f); verticalLineTo(17.5f)
+            curveTo(7f, 20.54f, 9.46f, 23f, 12.5f, 23f)
+            reflectiveCurveTo(18f, 20.54f, 18f, 17.5f); verticalLineTo(6f)
+            horizontalLineTo(16.5f); close()
+        }
+    }
+
+    val Document: ImageVector by lazy {
+        icon("Document") {
+            moveTo(14f, 2f); horizontalLineTo(6f)
+            curveTo(4.9f, 2f, 4f, 2.9f, 4f, 4f); verticalLineTo(20f)
+            curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); horizontalLineTo(18f)
+            curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); verticalLineTo(8f); close()
+            moveTo(16f, 18f); horizontalLineTo(8f); verticalLineTo(16f); horizontalLineTo(16f); close()
+            moveTo(16f, 14f); horizontalLineTo(8f); verticalLineTo(12f); horizontalLineTo(16f); close()
+            moveTo(13f, 9f); verticalLineTo(3.5f); lineTo(18.5f, 9f); close()
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
+            moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(3f); horizontalLineTo(9f)
+            verticalLineTo(9f); horizontalLineTo(5f); lineTo(12f, 16f); close()
+        }
+    }
 }

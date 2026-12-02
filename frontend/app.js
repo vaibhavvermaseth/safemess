@@ -49,6 +49,8 @@
   const sharedSecretPill = document.getElementById("sharedSecretPill");
   const messagesList = document.getElementById("messagesList");
   const messageForm = document.getElementById("messageForm");
+  const attachmentInput = document.getElementById("attachmentInput");
+  const attachBtn = document.getElementById("attachBtn");
   const messageInput = document.getElementById("messageInput");
   const sendBtn = document.getElementById("sendBtn");
   const editingBar = document.getElementById("editingBar");
@@ -409,11 +411,27 @@
     }
   }
 
+  function formatBytes(bytes) {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function parseMediaPayload(rawText) {
+    if (!rawText || !rawText.startsWith("{")) return null;
+    try {
+      const obj = JSON.parse(rawText);
+      if (obj && obj.__safemess__ === "media" && obj.data) return obj;
+    } catch {}
+    return null;
+  }
+
   function appendMessageBubble({ id, sender, text, timestamp, edited = false, isError = false }) {
     const empty = messagesList.querySelector(".empty-state");
     if (empty) empty.remove();
 
     const isSent = sender === state.username;
+    const media = !isError ? parseMediaPayload(text) : null;
     const row = document.createElement("div");
     row.className = `msg-row ${isSent ? "sent" : "received"}`;
     if (id) row.dataset.msgId = String(id);
@@ -423,18 +441,63 @@
 
     const bubble = document.createElement("div");
     bubble.className = `msg-bubble${isError ? " decrypt-error" : ""}`;
-    bubble.textContent = text;
+
+    if (media && media.kind === "image") {
+      const dataUrl = `data:${media.mime || "image/jpeg"};base64,${media.data}`;
+      const img = document.createElement("img");
+      img.src = dataUrl;
+      img.alt = media.name || "Photo";
+      img.className = "chat-media-img";
+      img.title = "Click to open/download";
+      img.addEventListener("click", () => {
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = media.name || "safemess-photo.jpg";
+        a.click();
+      });
+      bubble.appendChild(img);
+    } else if (media && media.kind === "file") {
+      const dataUrl = `data:${media.mime || "application/octet-stream"};base64,${media.data}`;
+      const card = document.createElement("div");
+      card.className = "doc-card";
+      const icon = document.createElement("span");
+      icon.textContent = "📄";
+      const info = document.createElement("div");
+      info.className = "doc-info";
+      const nameEl = document.createElement("span");
+      nameEl.className = "doc-name";
+      nameEl.textContent = media.name || "Document";
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "doc-size";
+      sizeEl.textContent = formatBytes(media.size || 0);
+      info.appendChild(nameEl);
+      info.appendChild(sizeEl);
+      const dl = document.createElement("a");
+      dl.className = "doc-dl";
+      dl.href = dataUrl;
+      dl.download = media.name || "document";
+      dl.textContent = "Save";
+      card.appendChild(icon);
+      card.appendChild(info);
+      card.appendChild(dl);
+      bubble.appendChild(card);
+    } else {
+      bubble.textContent = text;
+    }
 
     if (isSent && id && !isError) {
       const actions = document.createElement("div");
       actions.className = "msg-actions";
 
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "msg-action-btn";
-      editBtn.title = "Edit message";
-      editBtn.textContent = "✎";
-      editBtn.addEventListener("click", () => startEditingMessage(id, bubble.textContent));
+      if (!media) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "msg-action-btn";
+        editBtn.title = "Edit message";
+        editBtn.textContent = "✎";
+        editBtn.addEventListener("click", () => startEditingMessage(id, bubble.textContent));
+        actions.appendChild(editBtn);
+      }
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -443,7 +506,6 @@
       delBtn.textContent = "🗑";
       delBtn.addEventListener("click", () => deleteMessageById(id));
 
-      actions.appendChild(editBtn);
       actions.appendChild(delBtn);
       wrap.appendChild(actions);
     }
@@ -838,6 +900,7 @@
       activePeerLabel.textContent = state.recipient;
       peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
       setAvatarElement(peerHeaderAvatar, state.recipient, state.recipientAvatar);
+      attachBtn.disabled = false;
       messageInput.disabled = false;
       sendBtn.disabled = false;
       updateDebugCryptoPanel();
@@ -937,7 +1000,91 @@
     state.searchTimer = setTimeout(searchUsers, 200);
   });
   refreshUsersBtn.addEventListener("click", searchUsers);
+  async function readAndCompressImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Failed to read image"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image"));
+        img.onload = () => {
+          const maxDim = 1280;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          resolve(dataUrl.split(",")[1]);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleAttachmentSelected(file) {
+    if (!file || !state.sharedSecretKey || !state.recipient) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      return showBanner("WebSocket is not connected.", "error");
+    }
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      return showBanner("File too large (max 5 MB).", "error");
+    }
+
+    try {
+      const isImage = file.type.startsWith("image/");
+      let base64Data;
+      let mime = file.type || "application/octet-stream";
+
+      if (isImage) {
+        base64Data = await readAndCompressImage(file);
+        mime = "image/jpeg";
+      } else {
+        const buf = await file.arrayBuffer();
+        base64Data = arrayBufferToBase64(buf);
+      }
+
+      const envelope = JSON.stringify({
+        __safemess__: "media",
+        kind: isImage ? "image" : "file",
+        name: file.name,
+        mime,
+        size: file.size,
+        data: base64Data,
+      });
+
+      const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, envelope);
+      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv };
+      state.ws.send(JSON.stringify(wirePayload));
+      appendDebugLog(`WS Sent Encrypted ${isImage ? "Photo" : "Document"}`, {
+        name: file.name,
+        iv,
+        ciphertextBytes: ciphertext.length,
+      });
+
+      appendMessageBubble({
+        id: `local_${Date.now()}`,
+        sender: state.username,
+        text: envelope,
+        timestamp: new Date().toISOString().slice(0, 19),
+      });
+    } catch (err) {
+      showBanner(`Failed to send attachment: ${err.message}`, "error");
+    } finally {
+      attachmentInput.value = "";
+    }
+  }
+
   messageForm.addEventListener("submit", handleSendMessage);
+  attachBtn.addEventListener("click", () => attachmentInput.click());
+  attachmentInput.addEventListener("change", (e) => handleAttachmentSelected(e.target.files[0]));
   cancelEditBtn.addEventListener("click", cancelEditing);
 
   openDrawerBtn.addEventListener("click", openDrawer);

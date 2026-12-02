@@ -247,6 +247,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             state = state,
                             onBack = vm::backToPeople,
                             onSend = vm::sendMessage,
+                            onSendAttachment = vm::sendAttachment,
+                            onSaveAttachment = vm::saveAttachmentToDownloads,
                             onStartEdit = vm::startEditing,
                             onCancelEdit = vm::cancelEditing,
                             onDeleteMessage = vm::deleteMessage
@@ -748,6 +750,8 @@ private fun ChatScreen(
     state: SafeMessUiState,
     onBack: () -> Unit,
     onSend: (String) -> Unit,
+    onSendAttachment: (android.net.Uri) -> Unit,
+    onSaveAttachment: (ChatBubble) -> Unit,
     onStartEdit: (Long) -> Unit,
     onCancelEdit: () -> Unit,
     onDeleteMessage: (Long) -> Unit
@@ -755,6 +759,11 @@ private fun ChatScreen(
     val palette = LocalClayPalette.current
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val docPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onSendAttachment(uri)
+    }
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.size - 1)
@@ -845,19 +854,21 @@ private fun ChatScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (isMine && msg.id > 0L && !msg.isDecryptionError) {
-                                IconButton(
-                                    onClick = {
-                                        draft = msg.text
-                                        onStartEdit(msg.id)
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = SafeMessIcons.Edit,
-                                        contentDescription = "Edit",
-                                        tint = palette.textMuted,
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                                if (msg.mediaKind == null) {
+                                    IconButton(
+                                        onClick = {
+                                            draft = msg.text
+                                            onStartEdit(msg.id)
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = SafeMessIcons.Edit,
+                                            contentDescription = "Edit",
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = { onDeleteMessage(msg.id) },
@@ -880,16 +891,79 @@ private fun ChatScreen(
                                 },
                                 modifier = Modifier.widthIn(max = 260.dp)
                             ) {
-                                Text(
-                                    text = msg.text,
-                                    color = when {
-                                        msg.isDecryptionError -> palette.offlinePillText
-                                        isMine -> Color.White
-                                        else -> palette.textPrimary
-                                    },
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                )
+                                if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
+                                    val imgBmp = remember(msg.mediaBase64) {
+                                        runCatching {
+                                            val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
+                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        }.getOrNull()
+                                    }
+                                    if (imgBmp != null) {
+                                        Column(modifier = Modifier.padding(6.dp)) {
+                                            Image(
+                                                bitmap = imgBmp,
+                                                contentDescription = msg.fileName ?: "Photo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(210.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable { onSaveAttachment(msg) }
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "[Invalid image]",
+                                            color = if (isMine) Color.White else palette.textPrimary,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                } else if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable { onSaveAttachment(msg) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = SafeMessIcons.Document,
+                                            contentDescription = "Document",
+                                            tint = if (isMine) Color.White else GoogleBlue,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                                            Text(
+                                                text = msg.fileName ?: "Document",
+                                                color = if (isMine) Color.White else palette.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = formatFileSize(msg.fileSize),
+                                                color = if (isMine) Color(0xFFDDE8FF) else palette.textMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = SafeMessIcons.Download,
+                                            contentDescription = "Save",
+                                            tint = if (isMine) Color.White else GoogleBlue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = msg.text,
+                                        color = when {
+                                            msg.isDecryptionError -> palette.offlinePillText
+                                            isMine -> Color.White
+                                            else -> palette.textPrimary
+                                        },
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -937,6 +1011,20 @@ private fun ChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = { docPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.itemBg)
+                ) {
+                    Icon(
+                        imageVector = SafeMessIcons.AttachFile,
+                        contentDescription = "Attach photo or document",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -973,6 +1061,12 @@ private fun ChatScreen(
             }
         }
     }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    if (bytes < 1024 * 1024) return "${"%.1f".format(bytes / 1024.0)} KB"
+    return "${"%.1f".format(bytes / (1024.0 * 1024.0))} MB"
 }
 
 @Composable
