@@ -22,7 +22,8 @@ data class AuthResult(
     val encryptedPrivateKey: String = "",
     val keySalt: String = "",
     val keyIv: String = "",
-    val avatar: String = ""
+    val avatar: String = "",
+    val uid: String = ""
 )
 
 data class UserSummary(
@@ -155,7 +156,8 @@ class SafeMessApi {
                 encryptedPrivateKey = parsed.optString("encrypted_private_key", ""),
                 keySalt = parsed.optString("key_salt", ""),
                 keyIv = parsed.optString("key_iv", ""),
-                avatar = parsed.optString("avatar", "")
+                avatar = parsed.optString("avatar", ""),
+                uid = parsed.optString("uid", "")
             )
         }
     }
@@ -330,7 +332,8 @@ class SafeMessApi {
                 username = obj.getString("username"),
                 token = token,
                 publicKey = obj.getString("public_key"),
-                avatar = obj.optString("avatar", "")
+                avatar = obj.optString("avatar", ""),
+                uid = obj.optString("uid", "")
             )
         }
     }
@@ -513,6 +516,33 @@ class SafeMessApi {
         }
     }
 
+    suspend fun addContactByUid(
+        baseUrl: String,
+        token: String,
+        uid: String
+    ): UserSummary = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply { put("uid", uid.trim().uppercase()) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/contacts/add")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            if (!res.isSuccessful) {
+                val detail = obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "UID not found (${res.code})"
+                throw IllegalStateException(detail)
+            }
+            val u = obj?.getJSONObject("user") ?: throw IllegalStateException("Invalid response")
+            UserSummary(
+                username = u.getString("username"),
+                online = u.optBoolean("online", false),
+                avatar = u.optString("avatar", "")
+            )
+        }
+    }
+
     suspend fun ackMediaDelivered(baseUrl: String, token: String, messageId: Long) = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -528,9 +558,10 @@ class SafeMessApi {
         baseUrl: String,
         token: String,
         user1: String,
-        user2: String
+        user2: String,
+        afterId: Long = 0L
     ): List<WireMessage> = withContext(Dispatchers.IO) {
-        val url = "${normalizeBaseUrl(baseUrl)}/api/messages/${encodePath(user1)}/${encodePath(user2)}"
+        val url = "${normalizeBaseUrl(baseUrl)}/api/messages/${encodePath(user1)}/${encodePath(user2)}?after_id=$afterId"
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $token")

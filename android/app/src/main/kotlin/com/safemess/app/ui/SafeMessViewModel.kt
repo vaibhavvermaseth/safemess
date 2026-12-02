@@ -89,6 +89,7 @@ data class SafeMessUiState(
     val notificationsEnabled: Boolean = true,
     val statusMessage: String? = null,
     val isError: Boolean = false,
+    val myUid: String = "",
     val myFingerprint: String = "",
     val peerUsername: String = "",
     val peerAvatar: String = "",
@@ -314,6 +315,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (savedToken.isBlank() || savedUser.isBlank()) return
 
+        val savedUid = prefs.getString("auth_uid", "") ?: ""
         // Optimistically restore immediately from local identity so app restart has zero wait
         val localId = runCatching { crypto.ensureUserKeyPair(savedUser) }.getOrNull()
         if (localId != null) {
@@ -324,6 +326,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     screen = AppScreen.PEOPLE,
                     username = savedUser,
+                    myUid = savedUid,
                     myFingerprint = localId.fingerprint
                 )
             }
@@ -335,7 +338,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             try {
                 val me = api.getSessionMe(serverUrl, savedToken)
                 if (me == null) {
-                    prefs.edit().remove("auth_token").remove("auth_username").apply()
+                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").apply()
                     webSocket?.close(1000, "Session expired")
                     webSocket = null
                     authToken = ""
@@ -351,11 +354,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 val id = crypto.ensureUserKeyPair(me.username)
                 identity = id
                 authToken = savedToken
+                if (me.uid.isNotBlank()) prefs.edit().putString("auth_uid", me.uid).apply()
 
                 _uiState.update {
                     it.copy(
                         screen = AppScreen.PEOPLE,
                         username = me.username,
+                        myUid = me.uid.ifBlank { it.myUid },
                         avatar = me.avatar,
                         myFingerprint = id.fingerprint
                     )
@@ -463,6 +468,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 prefs.edit()
                     .putString("auth_token", result.token)
                     .putString("auth_username", result.username)
+                    .putString("auth_uid", result.uid)
                     .apply()
 
                 _uiState.update {
@@ -470,6 +476,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         screen = AppScreen.PEOPLE,
                         serverUrl = serverUrl,
                         username = result.username,
+                        myUid = result.uid,
                         avatar = result.avatar,
                         myFingerprint = resolvedIdentity.fingerprint,
                         isBusy = false,
@@ -816,21 +823,75 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addContactByUid(uidInput: String) {
+        val cleaned = uidInput.trim().uppercase()
+        if (cleaned.isBlank() || authToken.isBlank()) return
+        val state = _uiState.value
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                val added = api.addContactByUid(state.serverUrl, authToken, cleaned)
+                refreshUsers()
+                openConversation(added.username)
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not add UID")
+            }
+        }
+    }
+
     fun openConversation(peerUsername: String) {
         val id = identity ?: return
         val state = _uiState.value
-        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        _uiState.update { it.copy(statusMessage = null, isError = false) }
 
         viewModelScope.launch {
             try {
+                // 1. Instant load from local chat_cache (< 10ms)
+                val cached = withContext(Dispatchers.Default) {
+                    loadChatCache(state.username, peerUsername)
+                }
+                if (cached != null && cached.peerPublicKey.isNotBlank()) {
+                    val cachedSecret = withContext(Dispatchers.Default) {
+                        crypto.deriveSharedAesKey(id.keyPair.private, cached.peerPublicKey)
+                    }
+                    val cachedFp = crypto.computeFingerprint(cached.peerPublicKey)
+                    sharedSecret = cachedSecret
+                    val cachedMerged = withContext(Dispatchers.Default) {
+                        mergeServerAndCachedMessages(
+                            cached.messages,
+                            loadCachedMediaForPair(state.username, peerUsername)
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            screen = AppScreen.CHAT,
+                            peerUsername = peerUsername,
+                            peerAvatar = cached.peerAvatar,
+                            peerFingerprint = cachedFp,
+                            hasSharedSecret = true,
+                            messages = cachedMerged,
+                            editingMessageId = null,
+                            replyingToBubble = null,
+                            peerTyping = false,
+                            threadSearchQuery = "",
+                            isBusy = false
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isBusy = true) }
+                }
+
+                // 2. Background incremental sync (after_id = maxCachedId)
                 val peer = api.getPeerProfile(state.serverUrl, peerUsername)
                 val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
                 val peerFp = crypto.computeFingerprint(peer.publicKey)
                 sharedSecret = derived
 
-                val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername)
+                val maxCachedId = cached?.messages?.maxOfOrNull { it.id } ?: 0L
+                val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername, afterId = maxCachedId)
+
                 val merged = withContext(Dispatchers.Default) {
-                    val bubbles = history.map { item ->
+                    val newBubbles = history.map { item ->
                         try {
                             val plain = crypto.decrypt(derived, item.ciphertext, item.iv)
                             val bubble = buildBubbleFromPlaintext(
@@ -865,8 +926,16 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             )
                         }
                     }
+
+                    val byId = linkedMapOf<Long, ChatBubble>()
+                    cached?.messages?.forEach { if (it.id > 0L) byId[it.id] = it }
+                    newBubbles.forEach { if (it.id > 0L) byId[it.id] = it }
+                    val combined = byId.values.toList() + newBubbles.filter { it.id <= 0L }
+
+                    saveChatCache(state.username, peerUsername, peer.publicKey, peer.avatar, combined)
+
                     mergeServerAndCachedMessages(
-                        bubbles,
+                        combined,
                         loadCachedMediaForPair(state.username, peerUsername)
                     )
                 }
@@ -888,7 +957,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 sendSeenAck(state.serverUrl, peerUsername)
             } catch (e: Exception) {
-                setError(e.message ?: "Could not open chat")
+                if (_uiState.value.screen != AppScreen.CHAT) {
+                    setError(e.message ?: "Could not open chat")
+                } else {
+                    _uiState.update { it.copy(isBusy = false) }
+                }
             }
         }
     }
@@ -1364,6 +1437,111 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             combined.add(cached)
         }
         return combined.sortedWith(compareBy<ChatBubble> { it.timestamp }.thenBy { it.id })
+    }
+
+    private data class CachedChatData(
+        val peerPublicKey: String,
+        val peerAvatar: String,
+        val messages: List<ChatBubble>
+    )
+
+    private fun chatCacheFileFor(user1: String, user2: String): File {
+        val pair = listOf(user1, user2).sorted().joinToString("__") {
+            Base64.encodeToString(it.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }
+        val dir = File(getApplication<Application>().filesDir, "chat_cache").apply { mkdirs() }
+        return File(dir, "$pair.json")
+    }
+
+    private fun saveChatCache(
+        user1: String,
+        user2: String,
+        peerPublicKey: String,
+        peerAvatar: String,
+        messages: List<ChatBubble>
+    ) {
+        runCatching {
+            val arr = org.json.JSONArray()
+            messages.filter { it.mediaKind == null && !it.isDecryptionError && it.id > 0L }.takeLast(300).forEach { b ->
+                arr.put(JSONObject().apply {
+                    put("id", b.id)
+                    put("localKey", b.localKey)
+                    put("sender", b.sender)
+                    put("text", b.text)
+                    put("timestamp", b.timestamp)
+                    put("edited", b.edited)
+                    put("iv", b.iv)
+                    put("deliveredAt", b.deliveredAt ?: "")
+                    put("seenAt", b.seenAt ?: "")
+                    put("pinned", b.pinned)
+                    if (b.replyToId != null) put("replyToId", b.replyToId)
+                    val rObj = JSONObject()
+                    b.reactions.forEach { (k, v) ->
+                        val uArr = org.json.JSONArray()
+                        v.forEach { uArr.put(it) }
+                        rObj.put(k, uArr)
+                    }
+                    put("reactions", rObj)
+                })
+            }
+            val root = JSONObject().apply {
+                put("peerPublicKey", peerPublicKey)
+                put("peerAvatar", peerAvatar)
+                put("messages", arr)
+            }
+            chatCacheFileFor(user1, user2).writeText(root.toString())
+        }
+    }
+
+    private fun loadChatCache(user1: String, user2: String): CachedChatData? {
+        val file = chatCacheFileFor(user1, user2)
+        if (!file.exists()) return null
+        return runCatching {
+            val root = JSONObject(file.readText())
+            val arr = root.optJSONArray("messages") ?: org.json.JSONArray()
+            val msgs = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val rObj = obj.optJSONObject("reactions")
+                    val reactions = linkedMapOf<String, List<String>>()
+                    if (rObj != null) {
+                        val keys = rObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val uArr = rObj.optJSONArray(k) ?: continue
+                            val users = buildList {
+                                for (j in 0 until uArr.length()) {
+                                    val u = uArr.optString(j, "")
+                                    if (u.isNotBlank()) add(u)
+                                }
+                            }
+                            if (users.isNotEmpty()) reactions[k] = users
+                        }
+                    }
+                    add(
+                        ChatBubble(
+                            id = obj.optLong("id", 0L),
+                            localKey = obj.optString("localKey", "srv_${obj.optLong("id", 0L)}"),
+                            sender = obj.optString("sender", ""),
+                            text = obj.optString("text", ""),
+                            timestamp = obj.optString("timestamp", ""),
+                            edited = obj.optBoolean("edited", false),
+                            iv = obj.optString("iv", ""),
+                            deliveredAt = obj.optString("deliveredAt", "").ifBlank { null },
+                            seenAt = obj.optString("seenAt", "").ifBlank { null },
+                            reactions = reactions,
+                            pinned = obj.optBoolean("pinned", false),
+                            replyToId = if (obj.isNull("replyToId")) null else obj.optLong("replyToId", 0L).takeIf { it > 0L }
+                        )
+                    )
+                }
+            }
+            CachedChatData(
+                peerPublicKey = root.optString("peerPublicKey", ""),
+                peerAvatar = root.optString("peerAvatar", ""),
+                messages = msgs
+            )
+        }.getOrNull()
     }
 
     private fun ackMediaViaWsOrHttp(serverUrl: String, messageId: Long) {

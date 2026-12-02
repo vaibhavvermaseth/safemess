@@ -78,6 +78,17 @@ def require_auth_user(authorization: Optional[str]) -> str:
     return username
 
 
+def _generate_unique_uid(conn: sqlite3.Connection) -> str:
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    for _ in range(20):
+        code = "".join(secrets.choice(alphabet) for _ in range(8))
+        uid = f"SM-{code}"
+        exists = conn.execute("SELECT 1 FROM users WHERE uid = ?", (uid,)).fetchone()
+        if exists is None:
+            return uid
+    return f"SM-{secrets.token_hex(4).upper()}"
+
+
 def init_db() -> None:
     conn = get_db_connection()
     try:
@@ -93,6 +104,7 @@ def init_db() -> None:
                     key_salt TEXT NOT NULL DEFAULT '',
                     key_iv TEXT NOT NULL DEFAULT '',
                     avatar TEXT NOT NULL DEFAULT '',
+                    uid TEXT NOT NULL DEFAULT '',
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -108,6 +120,25 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE users ADD COLUMN key_iv TEXT NOT NULL DEFAULT ''")
             if "avatar" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+            if "uid" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users (uid) WHERE uid != ''"
+            )
+            for missing in conn.execute("SELECT id FROM users WHERE uid = '' OR uid IS NULL").fetchall():
+                conn.execute("UPDATE users SET uid = ? WHERE id = ?", (_generate_unique_uid(conn), missing["id"]))
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS contacts (
+                    owner TEXT NOT NULL,
+                    peer TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (owner, peer)
+                )
+                """
+            )
 
             conn.execute(
                 """
@@ -514,11 +545,12 @@ def register_user(payload: RegisterRequest) -> dict:
             )
 
         pw_hash = hash_password(payload.password)
+        user_uid = _generate_unique_uid(conn)
         with conn:
             conn.execute(
                 """
-                INSERT INTO users (username, password_hash, public_key, encrypted_private_key, key_salt, key_iv)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO users (username, password_hash, public_key, encrypted_private_key, key_salt, key_iv, uid)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.username,
@@ -527,12 +559,13 @@ def register_user(payload: RegisterRequest) -> dict:
                     payload.encrypted_private_key.strip(),
                     payload.key_salt.strip(),
                     payload.key_iv.strip(),
+                    user_uid,
                 ),
             )
         token = create_session(conn, payload.username)
         row = conn.execute(
             """
-            SELECT id, username, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
+            SELECT id, username, uid, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
             FROM users WHERE username = ?
             """,
             (payload.username,),
@@ -545,6 +578,7 @@ def register_user(payload: RegisterRequest) -> dict:
         "token": token,
         "id": row["id"],
         "username": row["username"],
+        "uid": row["uid"],
         "public_key": row["public_key"],
         "encrypted_private_key": row["encrypted_private_key"],
         "key_salt": row["key_salt"],
@@ -580,7 +614,7 @@ def login_user(payload: LoginRequest) -> dict:
         token = create_session(conn, actual_username)
         updated = conn.execute(
             """
-            SELECT id, username, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
+            SELECT id, username, uid, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
             FROM users WHERE username = ?
             """,
             (actual_username,),
@@ -593,6 +627,7 @@ def login_user(payload: LoginRequest) -> dict:
         "token": token,
         "id": updated["id"],
         "username": updated["username"],
+        "uid": updated["uid"],
         "public_key": updated["public_key"],
         "encrypted_private_key": updated["encrypted_private_key"],
         "key_salt": updated["key_salt"],
@@ -608,7 +643,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT id, username, public_key, avatar, created_at FROM users WHERE username = ?",
+            "SELECT id, username, uid, public_key, avatar, created_at FROM users WHERE username = ?",
             (current_user,),
         ).fetchone()
         if row is None:
@@ -619,6 +654,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         "status": "ok",
         "id": row["id"],
         "username": row["username"],
+        "uid": row["uid"],
         "public_key": row["public_key"],
         "avatar": row["avatar"],
         "created_at": row["created_at"],
@@ -726,6 +762,56 @@ def change_password(
     return {"status": "ok"}
 
 
+class AddContactRequest(BaseModel):
+    uid: str
+
+    @field_validator("uid")
+    @classmethod
+    def validate_uid(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if not cleaned:
+            raise ValueError("UID must not be empty")
+        return cleaned
+
+
+@app.post("/api/contacts/add")
+def add_contact_by_uid(
+    payload: AddContactRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        peer_row = conn.execute(
+            "SELECT username, uid, public_key, avatar, created_at FROM users WHERE UPPER(uid) = UPPER(?)",
+            (payload.uid,),
+        ).fetchone()
+        if peer_row is None:
+            raise HTTPException(status_code=404, detail=f"No user found with UID '{payload.uid}'")
+        peer_name = peer_row["username"]
+        if peer_name == current_user:
+            raise HTTPException(status_code=400, detail="You cannot add yourself")
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                (current_user, peer_name),
+            )
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok",
+        "user": {
+            "username": peer_name,
+            "uid": peer_row["uid"],
+            "public_key": peer_row["public_key"],
+            "avatar": peer_row["avatar"],
+            "created_at": peer_row["created_at"],
+            "online": peer_name in manager.active_connections,
+        },
+    }
+
+
 @app.get("/api/users/search")
 def search_users(
     q: str = Query(default="", max_length=64),
@@ -736,27 +822,25 @@ def search_users(
 
     conn = get_db_connection()
     try:
+        base_sql = """
+            SELECT DISTINCT u.username, u.avatar, u.created_at
+            FROM users u
+            WHERE u.username != ?
+              AND (
+                u.username IN (SELECT peer FROM contacts WHERE owner = ?)
+                OR u.username IN (SELECT recipient FROM messages WHERE sender = ?)
+                OR u.username IN (SELECT sender FROM messages WHERE recipient = ?)
+              )
+        """
         if query:
             rows = conn.execute(
-                """
-                SELECT username, avatar, created_at
-                FROM users
-                WHERE username LIKE ? AND username != ?
-                ORDER BY username ASC
-                LIMIT 25
-                """,
-                (f"%{query}%", current_user),
+                base_sql + " AND u.username LIKE ? ORDER BY u.username ASC LIMIT 50",
+                (current_user, current_user, current_user, current_user, f"%{query}%"),
             ).fetchall()
         else:
             rows = conn.execute(
-                """
-                SELECT username, avatar, created_at
-                FROM users
-                WHERE username != ?
-                ORDER BY created_at DESC
-                LIMIT 25
-                """,
-                (current_user,),
+                base_sql + " ORDER BY u.created_at DESC LIMIT 50",
+                (current_user, current_user, current_user, current_user),
             ).fetchall()
     finally:
         conn.close()
@@ -839,6 +923,7 @@ def get_message_info(
 def get_message_history(
     user1: str,
     user2: str,
+    after_id: int = Query(default=0, ge=0),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
@@ -856,11 +941,12 @@ def get_message_history(
             SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
                    delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
             FROM messages
-            WHERE (sender = ? AND recipient = ?)
-               OR (sender = ? AND recipient = ?)
+            WHERE ((sender = ? AND recipient = ?)
+               OR (sender = ? AND recipient = ?))
+              AND id > ?
             ORDER BY timestamp ASC, id ASC
             """,
-            (u1, u2, u2, u1),
+            (u1, u2, u2, u1, after_id),
         ).fetchall()
         now_str = conn.execute("SELECT CURRENT_TIMESTAMP AS ts").fetchone()["ts"]
         with conn:
@@ -1253,12 +1339,34 @@ async def websocket_endpoint(
 
             conn = get_db_connection()
             try:
+                allowed = conn.execute(
+                    """
+                    SELECT 1 FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)
+                    UNION
+                    SELECT 1 FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
+                    LIMIT 1
+                    """,
+                    (cleaned_user, recipient, recipient, cleaned_user, cleaned_user, recipient, recipient, cleaned_user),
+                ).fetchone()
+                if allowed is None and recipient != cleaned_user:
+                    await websocket.send_json(
+                        {"type": "error", "detail": "Add this user by their UID before messaging"}
+                    )
+                    continue
                 if not enforce_storage_limits(conn):
                     await websocket.send_json(
                         {"type": "error", "detail": "Server storage limit (10 GB) reached"}
                     )
                     continue
                 with conn:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                        (cleaned_user, recipient),
+                    )
+                    conn.execute(
+                        "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                        (recipient, cleaned_user),
+                    )
                     cursor = conn.execute(
                         """
                         INSERT INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id)

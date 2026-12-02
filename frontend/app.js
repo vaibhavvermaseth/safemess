@@ -2,9 +2,10 @@
   "use strict";
 
   const DB_NAME = "safeMessKeysDB";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   const STORE_NAME = "keypairs";
   const MEDIA_STORE = "media_cache";
+  const CHAT_STORE = "chat_cache";
   const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
 
   function detectBackendUrl() {
@@ -16,6 +17,7 @@
 
   const state = {
     username: "",
+    uid: "",
     avatar: "",
     token: "",
     recipient: "",
@@ -56,6 +58,9 @@
   const themeToggleBtn = document.getElementById("themeToggleBtn");
 
   const sidebarPane = document.getElementById("sidebarPane");
+  const myUidChip = document.getElementById("myUidChip");
+  const addUidInput = document.getElementById("addUidInput");
+  const addUidBtn = document.getElementById("addUidBtn");
   const userSearchInput = document.getElementById("userSearchInput");
   const refreshUsersBtn = document.getElementById("refreshUsersBtn");
   const userResultsList = document.getElementById("userResultsList");
@@ -263,9 +268,32 @@
           const mediaStore = db.createObjectStore(MEDIA_STORE, { keyPath: "cacheKey" });
           mediaStore.createIndex("pair", "pair", { unique: false });
         }
+        if (!db.objectStoreNames.contains(CHAT_STORE)) {
+          db.createObjectStore(CHAT_STORE, { keyPath: "pair" });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function saveChatCache(pair, payload) {
+    const db = await openKeyDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(CHAT_STORE, "readwrite");
+      tx.objectStore(CHAT_STORE).put({ pair, ...payload, updatedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
+
+  async function loadChatCache(pair) {
+    const db = await openKeyDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(CHAT_STORE, "readonly");
+      const req = tx.objectStore(CHAT_STORE).get(pair);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
     });
   }
 
@@ -458,6 +486,7 @@
       authView.classList.add("hidden");
       workspaceView.classList.remove("hidden");
       settingsUsername.textContent = state.username;
+      myUidChip.textContent = state.uid ? `UID: ${state.uid}` : "UID: —";
       setSqAvatar(railAvatarText, state.username, state.avatar);
       wsStatusBadge.textContent = state.username;
       wsDot.style.background = "var(--accent)";
@@ -465,6 +494,7 @@
       authView.classList.remove("hidden");
       workspaceView.classList.add("hidden");
       settingsBackdrop.classList.add("hidden");
+      myUidChip.textContent = "UID: —";
       wsStatusBadge.textContent = "Offline";
       wsDot.style.background = "var(--danger)";
     }
@@ -1111,6 +1141,7 @@
       }
 
       state.username = data.username;
+      state.uid = data.uid || "";
       state.avatar = data.avatar || "";
       state.token = data.token;
       state.keyPair = resolvedKeys.keyPair;
@@ -1325,10 +1356,10 @@
           if (msg.is_typing) {
             peerSubStatus.textContent = "typing...";
             state.peerTypingTimer = setTimeout(() => {
-              peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
+              peerSubStatus.textContent = "End-to-end encrypted";
             }, 3000);
           } else {
-            peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
+            peerSubStatus.textContent = "End-to-end encrypted";
           }
         }
         return;
@@ -1417,6 +1448,33 @@
     cancelEditing();
     cancelReply();
     try {
+      const pair = [state.username, recipient].sort().join("::");
+      const cached = await loadChatCache(pair);
+
+      // 1. Render instantly from local IndexedDB cache if available
+      if (cached && cached.peerPublicKey) {
+        state.recipient = recipient;
+        state.recipientAvatar = cached.peerAvatar || "";
+        state.recipientFingerprint = await computeFingerprint(cached.peerPublicKey);
+        state.sharedSecretKey = await deriveSharedAesKey(state.keyPair.privateKey, cached.peerPublicKey);
+        state.messages = Array.isArray(cached.messages) ? cached.messages : [];
+        activePeerLabel.textContent = state.recipient;
+        peerSubStatus.textContent = "End-to-end encrypted";
+        peerStatusDot.className = "status-dot online";
+        drawerPeerName.textContent = state.recipient;
+        drawerPeerFp.textContent = state.recipientFingerprint;
+        setSqAvatar(drawerPeerAvatar, state.recipient, state.recipientAvatar);
+        toggleThreadSearchBtn.classList.remove("hidden");
+        attachBtn.disabled = false;
+        messageInput.disabled = false;
+        messageInput.placeholder = `Message ${state.recipient}...`;
+        sendBtn.disabled = false;
+        sidebarPane.classList.add("mobile-hidden");
+        updateDebugCryptoPanel();
+        renderMessages();
+      }
+
+      // 2. Sync peer profile + only NEW messages (after_id) from server
       const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`);
       if (!keyRes.ok) throw new Error(`Could not find user '${recipient}'`);
       const keyData = await keyRes.json();
@@ -1427,7 +1485,7 @@
       state.sharedSecretKey = await deriveSharedAesKey(state.keyPair.privateKey, keyData.public_key);
 
       activePeerLabel.textContent = state.recipient;
-      peerSubStatus.textContent = `Key: ${state.recipientFingerprint.slice(0, 19)}...`;
+      peerSubStatus.textContent = "End-to-end encrypted";
       peerStatusDot.className = "status-dot online";
       drawerPeerName.textContent = state.recipient;
       drawerPeerFp.textContent = state.recipientFingerprint;
@@ -1439,18 +1497,24 @@
       sendBtn.disabled = false;
       sidebarPane.classList.add("mobile-hidden");
       updateDebugCryptoPanel();
-      await searchUsers();
+      searchUsers();
 
+      const maxCachedId = (cached?.messages || []).reduce(
+        (mx, m) => (Number(m.id) > mx ? Number(m.id) : mx),
+        0
+      );
       const histRes = await fetch(
-        `${state.backendUrl}/api/messages/${encodeURIComponent(state.username)}/${encodeURIComponent(state.recipient)}`,
+        `${state.backendUrl}/api/messages/${encodeURIComponent(state.username)}/${encodeURIComponent(state.recipient)}?after_id=${maxCachedId}`,
         { headers: { Authorization: `Bearer ${state.token}` } }
       );
       const histData = await histRes.json();
       const serverMessages = histData.messages || [];
-      const pair = [state.username, state.recipient].sort().join("::");
       const cachedMedia = await loadCachedMediaForPair(pair);
-      const seenIds = new Set(serverMessages.map((m) => String(m.id)));
-      const mergedItems = [];
+
+      const byId = new Map();
+      for (const m of (cached?.messages || [])) {
+        if (m.id) byId.set(String(m.id), m);
+      }
 
       for (const item of serverMessages) {
         try {
@@ -1459,7 +1523,7 @@
             await saveCachedMedia(pair, item.id, item.sender, plaintext, item.timestamp);
             ackMediaDelivered(item.id);
           }
-          mergedItems.push({
+          byId.set(String(item.id), {
             id: item.id,
             sender: item.sender,
             text: plaintext,
@@ -1473,7 +1537,7 @@
             iv: item.iv,
           });
         } catch {
-          mergedItems.push({
+          byId.set(String(item.id), {
             id: item.id,
             sender: item.sender,
             text: "[Unable to decrypt — key mismatch]",
@@ -1483,15 +1547,21 @@
         }
       }
 
-      for (const cached of cachedMedia) {
-        if (!seenIds.has(String(cached.id))) {
-          mergedItems.push({ id: cached.id, sender: cached.sender, text: cached.text, timestamp: cached.timestamp });
+      for (const cm of cachedMedia) {
+        if (!byId.has(String(cm.id))) {
+          byId.set(String(cm.id), { id: cm.id, sender: cm.sender, text: cm.text, timestamp: cm.timestamp });
         }
       }
 
-      mergedItems.sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
+      const mergedItems = Array.from(byId.values()).sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
       state.messages = mergedItems;
       renderMessages();
+
+      await saveChatCache(pair, {
+        peerPublicKey: keyData.public_key,
+        peerAvatar: keyData.avatar || "",
+        messages: mergedItems.slice(-250),
+      });
 
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
         state.ws.send(JSON.stringify({ type: "seen_ack", peer: state.recipient }));
@@ -1669,6 +1739,34 @@
   authForm.addEventListener("submit", (e) => { e.preventDefault(); authenticate("login"); });
   registerBtn.addEventListener("click", () => authenticate("register"));
   logoutBtn.addEventListener("click", logout);
+
+  myUidChip.addEventListener("click", async () => {
+    if (!state.uid) return;
+    await navigator.clipboard.writeText(state.uid).catch(() => {});
+    showToast(`Copied your UID: ${state.uid}`);
+  });
+
+  async function handleAddByUid() {
+    const uid = addUidInput.value.trim().toUpperCase();
+    if (!uid || !state.token) return;
+    try {
+      const res = await fetch(`${state.backendUrl}/api/contacts/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ uid }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not add UID");
+      addUidInput.value = "";
+      await searchUsers();
+      await selectRecipientAndLoadChat(data.user.username);
+      showToast(`Added ${data.user.username}`);
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  }
+  addUidBtn.addEventListener("click", handleAddByUid);
+  addUidInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); handleAddByUid(); } });
 
   userSearchInput.addEventListener("input", () => {
     clearTimeout(state.searchTimer);
@@ -1850,6 +1948,7 @@
       }
       const me = await res.json();
       state.username = me.username;
+      state.uid = me.uid || "";
       state.avatar = me.avatar || "";
       state.token = saved.token;
       state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };

@@ -62,13 +62,17 @@
     <section id="sidebarPane" class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">safeMess</span>
-        <span class="kbd-chip">v2.0</span>
+        <button id="myUidChip" type="button" class="kbd-chip" style="border:none;cursor:pointer;" title="Click to copy your UID">UID: —</button>
       </div>
 
       <div class="sidebar-controls">
+        <div class="search-wrap" style="margin-bottom:6px;">
+          <input id="addUidInput" type="text" placeholder="Add contact by UID (SM-...)" autocomplete="off" />
+          <button id="addUidBtn" type="button" class="btn-primary" style="padding:3px 8px;font-size:11px;">Add</button>
+        </div>
         <div class="search-wrap">
           <span class="search-icon">🔍</span>
-          <input id="userSearchInput" type="text" placeholder="Filter people..." autocomplete="off" />
+          <input id="userSearchInput" type="text" placeholder="Filter chats..." autocomplete="off" />
           <kbd class="kbd-chip">/</kbd>
         </div>
 

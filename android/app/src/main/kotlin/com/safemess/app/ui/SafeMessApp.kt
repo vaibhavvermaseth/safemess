@@ -12,6 +12,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -82,6 +91,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -291,37 +301,52 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                         }
                     }
 
-                    when (state.screen) {
-                        AppScreen.AUTH -> AuthScreen(
-                            isBusy = state.isBusy,
-                            onLogin = { u, p -> vm.authenticate(u, p, isRegister = false) },
-                            onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) }
-                        )
+                    AnimatedContent(
+                        targetState = state.screen,
+                        transitionSpec = {
+                            if (targetState == AppScreen.CHAT) {
+                                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { -it / 5 } + fadeOut())
+                            } else {
+                                (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { it / 5 } + fadeOut())
+                            }
+                        },
+                        label = "screenTransition"
+                    ) { targetScreen ->
+                        when (targetScreen) {
+                            AppScreen.AUTH -> AuthScreen(
+                                isBusy = state.isBusy,
+                                onLogin = { u, p -> vm.authenticate(u, p, isRegister = false) },
+                                onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) }
+                            )
 
-                        AppScreen.PEOPLE -> PeopleScreen(
-                            state = state,
-                            onSearchChange = vm::updateSearchQuery,
-                            onRefresh = vm::refreshUsers,
-                            onSelectUser = vm::openConversation
-                        )
+                            AppScreen.PEOPLE -> PeopleScreen(
+                                state = state,
+                                onSearchChange = vm::updateSearchQuery,
+                                onRefresh = vm::refreshUsers,
+                                onAddByUid = vm::addContactByUid,
+                                onSelectUser = vm::openConversation
+                            )
 
-                        AppScreen.CHAT -> ChatScreen(
-                            state = state,
-                            onBack = vm::backToPeople,
-                            onSend = vm::sendMessage,
-                            onSendAttachment = vm::sendAttachment,
-                            onSaveAttachment = vm::saveAttachmentToDownloads,
-                            onStartEdit = vm::startEditing,
-                            onCancelEdit = vm::cancelEditing,
-                            onDeleteMessage = vm::deleteMessage,
-                            onToggleReaction = vm::toggleReaction,
-                            onTogglePin = vm::togglePin,
-                            onStartReply = vm::startReply,
-                            onCancelReply = vm::cancelReply,
-                            onInspectInfo = vm::inspectMessageInfo,
-                            onThreadSearchChange = vm::updateThreadSearch,
-                            onTypingChange = vm::notifyTyping
-                        )
+                            AppScreen.CHAT -> ChatScreen(
+                                state = state,
+                                onBack = vm::backToPeople,
+                                onSend = vm::sendMessage,
+                                onSendAttachment = vm::sendAttachment,
+                                onSaveAttachment = vm::saveAttachmentToDownloads,
+                                onStartEdit = vm::startEditing,
+                                onCancelEdit = vm::cancelEditing,
+                                onDeleteMessage = vm::deleteMessage,
+                                onToggleReaction = vm::toggleReaction,
+                                onTogglePin = vm::togglePin,
+                                onStartReply = vm::startReply,
+                                onCancelReply = vm::cancelReply,
+                                onInspectInfo = vm::inspectMessageInfo,
+                                onThreadSearchChange = vm::updateThreadSearch,
+                                onTypingChange = vm::notifyTyping
+                            )
+                        }
                     }
                 }
             }
@@ -439,6 +464,7 @@ private fun DrawerMenuContent(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val drawerClipboard = LocalClipboardManager.current
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -452,12 +478,23 @@ private fun DrawerMenuContent(
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary
                     )
-                    Text(
-                        text = "Key: ${state.myFingerprint.take(14)}...",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = palette.textMuted
-                    )
+                    if (state.myUid.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.onlinePillBg,
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .clickable { drawerClipboard.setText(AnnotatedString(state.myUid)) }
+                        ) {
+                            Text(
+                                text = "UID: ${state.myUid} · Copy",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = palette.onlinePillText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -800,9 +837,14 @@ private fun PeopleScreen(
     state: SafeMessUiState,
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onAddByUid: (String) -> Unit,
     onSelectUser: (String) -> Unit
 ) {
     val palette = LocalClayPalette.current
+    val clipboard = LocalClipboardManager.current
+    var uidDraft by remember { mutableStateOf("") }
+    var showAddUid by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = palette.card,
@@ -813,29 +855,87 @@ private fun PeopleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("People", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = SafeMessIcons.Refresh,
-                        contentDescription = "Refresh",
-                        tint = GoogleBlue,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Column {
+                    Text("Chats", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    if (state.myUid.isNotBlank()) {
+                        Text(
+                            text = "My UID: ${state.myUid} (tap to copy)",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = palette.onlinePillText,
+                            modifier = Modifier.clickable { clipboard.setText(AnnotatedString(state.myUid)) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = GoogleBlue,
+                        modifier = Modifier.clickable { showAddUid = !showAddUid }
+                    ) {
+                        Text(
+                            text = if (showAddUid) "Close" else "+ Add UID",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = SafeMessIcons.Refresh,
+                            contentDescription = "Refresh",
+                            tint = GoogleBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            ClayTextField(value = state.searchQuery, onValueChange = onSearchChange, label = "Search username...")
+            if (showAddUid) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = uidDraft,
+                        onValueChange = { uidDraft = it },
+                        placeholder = { Text("Enter friend's UID (SM-...)", fontSize = 13.sp, color = palette.textMuted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (uidDraft.isNotBlank()) {
+                                onAddByUid(uidDraft)
+                                uidDraft = ""
+                                showAddUid = false
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = GoogleBlue)
+                    ) { Text("Add", color = Color.White) }
+                }
+            }
+
+            ClayTextField(value = state.searchQuery, onValueChange = onSearchChange, label = "Filter chats...")
 
             if (state.users.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No other users found.", color = palette.textMuted)
+                    Text(
+                        "No chats yet. Share your UID or tap + Add UID to message someone.",
+                        color = palette.textMuted,
+                        fontSize = 13.sp
+                    )
                 }
             } else {
                 LazyColumn(
@@ -930,6 +1030,7 @@ private fun ChatScreen(
     val clipboard = LocalClipboardManager.current
     var draft by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var showKeyVerifyDialog by remember { mutableStateOf(false) }
     var sheetMessage by remember { mutableStateOf<ChatBubble?>(null) }
     val listState = rememberLazyListState()
     val docPicker = rememberLauncherForActivityResult(
@@ -992,9 +1093,8 @@ private fun ChatScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = if (state.peerTyping) "typing..." else "Key: ${state.peerFingerprint.take(14)}...",
-                            fontSize = 10.sp,
-                            fontFamily = if (state.peerTyping) FontFamily.SansSerif else FontFamily.Monospace,
+                            text = if (state.peerTyping) "typing..." else "End-to-end encrypted",
+                            fontSize = 10.5.sp,
                             color = if (state.peerTyping) GoogleBlue else palette.textMuted,
                             maxLines = 1
                         )
@@ -1019,7 +1119,9 @@ private fun ChatScreen(
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = palette.onlinePillBg,
-                        modifier = Modifier.padding(end = 6.dp)
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clickable { showKeyVerifyDialog = true }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1107,6 +1209,7 @@ private fun ChatScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
                         .clip(RoundedCornerShape(6.dp))
                         .combinedClickable(
                             onClick = {
@@ -1329,11 +1432,18 @@ private fun ChatScreen(
                                 msg.reactions.forEach { (emoji, users) ->
                                     if (users.isNotEmpty()) {
                                         val active = state.username in users
+                                        val scale by animateFloatAsState(
+                                            targetValue = if (active) 1.06f else 1f,
+                                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                            label = "reactionScale"
+                                        )
                                         Surface(
                                             shape = RoundedCornerShape(5.dp),
                                             color = if (active) palette.onlinePillBg else palette.card,
                                             border = BorderStroke(1.dp, if (active) GoogleBlue else palette.border),
-                                            modifier = Modifier.clickable { onToggleReaction(msg.id, emoji) }
+                                            modifier = Modifier
+                                                .graphicsLayer(scaleX = scale, scaleY = scale)
+                                                .clickable { onToggleReaction(msg.id, emoji) }
                                         ) {
                                             Text(
                                                 text = "$emoji ${users.size}",
@@ -1480,6 +1590,28 @@ private fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (showKeyVerifyDialog) {
+        AlertDialog(
+            onDismissRequest = { showKeyVerifyDialog = false },
+            containerColor = palette.card,
+            title = { Text("Security Verification", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Compare these public key fingerprints with ${state.peerUsername} to verify end-to-end encryption. Private keys never leave your devices.",
+                        color = palette.textMuted,
+                        fontSize = 12.sp
+                    )
+                    InfoRowItem("Your Key", state.myFingerprint.take(19), palette)
+                    InfoRowItem("${state.peerUsername}'s Key", state.peerFingerprint.take(19), palette)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showKeyVerifyDialog = false }) { Text("Done") }
+            }
+        )
     }
 
     sheetMessage?.let { msg ->
