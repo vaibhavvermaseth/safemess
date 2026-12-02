@@ -31,6 +31,7 @@ import com.safemess.app.network.AppVersionInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WsEvent
+import com.safemess.app.service.SafeMessNotificationService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -182,11 +183,24 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun setAppForeground(foreground: Boolean) {
         isAppForeground = foreground
-        if (foreground && authToken.isNotBlank()) {
-            if (!_uiState.value.wsConnected) {
+        val app = getApplication<Application>()
+        if (foreground) {
+            app.stopService(Intent(app, SafeMessNotificationService::class.java))
+            if (authToken.isNotBlank()) {
                 connectWs(_uiState.value.serverUrl, _uiState.value.username, authToken)
+                syncActiveConversationQuietly()
             }
-            syncActiveConversationQuietly()
+        } else if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
+            reconnectJob?.cancel()
+            webSocket?.close(1000, "Moved to background")
+            webSocket = null
+            _uiState.update { it.copy(wsConnected = false) }
+            runCatching {
+                ContextCompat.startForegroundService(
+                    app,
+                    Intent(app, SafeMessNotificationService::class.java)
+                )
+            }
         }
     }
 
@@ -930,6 +944,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun logout() {
+        val app = getApplication<Application>()
+        app.stopService(Intent(app, SafeMessNotificationService::class.java))
         val oldToken = authToken
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         prefs.edit().remove("auth_token").remove("auth_username").apply()
@@ -954,7 +970,17 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        reconnectJob?.cancel()
         webSocket?.close(1000, "Cleared")
+        if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
+            val app = getApplication<Application>()
+            runCatching {
+                ContextCompat.startForegroundService(
+                    app,
+                    Intent(app, SafeMessNotificationService::class.java)
+                )
+            }
+        }
         super.onCleared()
     }
 }
