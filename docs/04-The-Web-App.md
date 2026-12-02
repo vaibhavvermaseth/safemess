@@ -1,0 +1,60 @@
+# Chapter 4: The Web App (Pure HTML, CSS & JS)
+
+The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.css](../frontend/style.css), [frontend/app.js](../frontend/app.js)) deliberately uses **zero build steps and zero frameworks** (no React/Webpack/node_modules). FastAPI serves those 3 files directly from disk, making every change instant on refresh.
+
+---
+
+## 4.1 Claymorphism Design & Responsive Layout (`index.html` + `style.css`)
+
+Instead of flat boxes, the Web UI uses soft **Claymorphism**:
+- Layered outer shadows + subtle inner white highlights (`--clay-shadow`, `--clay-inset`) defined via CSS custom properties (`:root` and `body.dark`).
+- Supports automatic dark-mode detection via `window.matchMedia("(prefers-color-scheme: dark)")`, persisted in `localStorage("safemess_theme")`.
+- On mobile screens, responsive CSS media queries switch cleanly between the **People Directory** sidebar and the **Active Chat** panel.
+
+---
+
+## 4.2 Browser Cryptography with `window.crypto.subtle` (`app.js`)
+
+The Web Cryptography API runs natively inside C++ in your browser (fast and hardware-accelerated):
+- `generateAndStoreKeyPair(username)`:
+  Calls `window.crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"])` and exports the public key in `spki` format.
+- `deriveWrappingKey` / `wrapPrivateKey` / `unwrapKeyPairFromBackup`:
+  Exports PKCS#8 private bytes, derives a 256-bit `AES-GCM` wrapping key using `PBKDF2` (100,000 SHA-256 iterations), and encrypts/decrypts the key backup.
+- `deriveSharedAesKey(myPrivateKey, recipientSpkiBase64)`:
+  Imports the peer's SPKI Base64 public key and runs ECDH to derive a 256-bit `AES-GCM` conversation key.
+- `encryptPlaintext` / `decryptCiphertext`:
+  Encrypts/decrypts UTF-8 strings with a fresh 12-byte random IV per message.
+
+---
+
+## 4.3 Dual-Store `IndexedDB` (`safeMessKeysDB`, `DB_VERSION = 2`)
+
+Why `IndexedDB` instead of `localStorage`?
+1. `CryptoKey` objects can be stored cleanly alongside binary-heavy media data.
+2. `localStorage` is capped around 5 MB and blocks the UI thread synchronously; `IndexedDB` is asynchronous and holds hundreds of megabytes of cached photos/files smoothly.
+
+Two object stores live inside `safeMessKeysDB`:
+- **`keypairs`** (keyPath: `username`): persists your ECDH `privateKey`, `publicKey`, and `publicKeyBase64`.
+- **`media_cache`** (keyPath: `cacheKey`, indexed by `pair`): stores decrypted images and documents keyed by conversation pair (`[userA, userB].sort().join("::")`) and `iv` / message `id`.
+
+Because the server deletes `is_media = 1` rows as soon as your peer downloads them (`ackMediaDelivered`), loading a chat merges server history (`GET /api/messages/{me}/{peer}`) with `loadCachedMediaForPair(me, peer)`, deduplicating by `id` / `iv` so your shared photos and files stay visible in your browser forever!
+
+---
+
+## 4.4 Client-Side Image Compression & Media Envelopes
+
+When a user selects an attachment in the paperclip picker (`handleAttachmentSelected`):
+- **Images**: Loaded into an off-screen HTML5 `<canvas>`, scaled down so the longest edge is at most `1280px`, and compressed as JPEG (`0.82` quality). This turns a 6 MB phone photo into ~150 KB before encryption!
+- **Documents (PDF, ZIP, TXT, etc.)**: Checked against size limits (raw bytes <= 5.2 MB so Base64 + JSON + AES-GCM stays comfortably under the server's 8 MB `MAX_CIPHERTEXT_CHARS` cap) and encoded as Base64.
+- Wrapped in the `__safemess__` media JSON envelope, encrypted with `encryptPlaintext`, and sent over WebSocket with `is_media: true`.
+
+---
+
+## 4.5 Built-In Diagnostics & Remote Log Sync
+
+The drawer's **Diagnostics** panel displays:
+- Your own SHA-256 public key fingerprint (`myFingerprintEl`).
+- Active peer's fingerprint (`peerFingerprintEl`) and ECDH secret derivation status.
+- Live JSON payloads of recent WebSocket/crypto events (`appendDebugLog`) synced to `POST /api/logs` so bugs on mobile browsers can be diagnosed directly inside `dev safeMess`.
+
+Next up: **[Chapter 5: The Native Android App](./05-The-Android-App.md)**.
