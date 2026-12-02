@@ -1,8 +1,14 @@
 package com.safemess.app.ui
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -11,7 +17,11 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
+import com.safemess.app.MainActivity
+import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.StoredIdentity
@@ -92,9 +102,68 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var identity: StoredIdentity? = null
     private var sharedSecret: SecretKeySpec? = null
     private var webSocket: WebSocket? = null
+    private var isAppForeground: Boolean = true
+
+    companion object {
+        private const val NOTIF_CHANNEL_ID = "safemess_messages"
+    }
 
     init {
+        createNotificationChannel()
         restoreSavedSession()
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        isAppForeground = foreground
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Encrypted Messages",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming safeMess notifications"
+                enableVibration(true)
+            }
+            val nm = getApplication<Application>().getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun showMessageNotification(sender: String, body: String) {
+        if (!_uiState.value.notificationsEnabled) return
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val intent = Intent(app, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            app,
+            sender.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(app, NOTIF_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(sender)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(sender.hashCode(), notification)
     }
 
     private fun restoreSavedSession() {
@@ -368,6 +437,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         _uiState.update {
                             it.copy(statusMessage = "New message from ${wireMsg.sender}", isError = false)
                         }
+                        showMessageNotification(wireMsg.sender, "Sent you an encrypted message")
                     }
                     return
                 }
@@ -392,6 +462,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         timestamp = wireMsg.timestamp,
                         isDecryptionError = true
                     )
+                }
+                if (!isAppForeground && !bubble.isDecryptionError) {
+                    val preview = when (bubble.mediaKind) {
+                        "image" -> "Sent a photo"
+                        "file" -> "Sent a document: ${bubble.fileName ?: "file"}"
+                        else -> bubble.text
+                    }
+                    showMessageNotification(wireMsg.sender, preview)
                 }
                 _uiState.update { state -> state.copy(messages = state.messages + bubble) }
             }
