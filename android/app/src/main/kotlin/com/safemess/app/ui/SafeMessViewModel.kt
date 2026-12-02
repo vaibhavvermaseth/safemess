@@ -497,8 +497,17 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-                viewModelScope.launch {
-                    api.sendDiagnosticLog(serverUrl, username, "warn", "Android WS Disconnected", reason)
+                val expectedReasons = setOf(
+                    "Replaced by new connection",
+                    "Reconnect",
+                    "Logout",
+                    "Cleared",
+                    "Backgrounded"
+                )
+                if (reason !in expectedReasons) {
+                    viewModelScope.launch {
+                        api.sendDiagnosticLog(serverUrl, username, "warn", "Android WS Disconnected", reason)
+                    }
                 }
             }
         )
