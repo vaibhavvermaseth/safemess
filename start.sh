@@ -97,7 +97,7 @@ if [[ "${1:-}" == "--tunnel" ]]; then
     exit 1
   fi
 
-  "$VENV_DIR/bin/uvicorn" main:app --host 127.0.0.1 --port "$PORT" --log-level warning &
+  "$VENV_DIR/bin/uvicorn" main:app --host 127.0.0.1 --port "$PORT" --ws-max-size 16777216 --log-level warning &
   UVICORN_PID=$!
   trap 'kill "$UVICORN_PID" 2>/dev/null || true' EXIT
   sleep 1
@@ -127,5 +127,5 @@ if [[ "${1:-}" == "--tunnel" ]]; then
 else
   echo "[safeMess] Starting locally on http://localhost:$PORT"
   echo "[safeMess] Tip: run 'safemess --tunnel' for a public HTTPS link."
-  exec "$VENV_DIR/bin/uvicorn" main:app --host "$HOST" --port "$PORT"
+  exec "$VENV_DIR/bin/uvicorn" main:app --host "$HOST" --port "$PORT" --ws-max-size 16777216
 fi

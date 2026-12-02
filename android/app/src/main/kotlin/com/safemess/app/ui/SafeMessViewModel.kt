@@ -29,6 +29,8 @@ import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WsEvent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,6 +105,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var sharedSecret: SecretKeySpec? = null
     private var webSocket: WebSocket? = null
     private var isAppForeground: Boolean = true
+    private var reconnectJob: Job? = null
+    private var reconnectDelayMs: Long = 2000L
 
     companion object {
         private const val NOTIF_CHANNEL_ID = "safemess_messages"
@@ -115,6 +119,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun setAppForeground(foreground: Boolean) {
         isAppForeground = foreground
+        if (foreground && authToken.isNotBlank()) {
+            if (!_uiState.value.wsConnected) {
+                connectWs(_uiState.value.serverUrl, _uiState.value.username, authToken)
+            }
+            syncActiveConversationQuietly()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -385,20 +395,76 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun connectWs(serverUrl: String, username: String, token: String) {
+        reconnectJob?.cancel()
         webSocket?.close(1000, "Reconnect")
         webSocket = api.connectWebSocket(
             baseUrl = serverUrl,
             username = username,
             token = token,
-            onConnected = { _uiState.update { it.copy(wsConnected = true) } },
+            onConnected = {
+                reconnectDelayMs = 2000L
+                _uiState.update { it.copy(wsConnected = true) }
+                syncActiveConversationQuietly()
+            },
             onEvent = { event -> handleWsEvent(event) },
             onDisconnected = { reason ->
                 _uiState.update { it.copy(wsConnected = false) }
+                if (authToken.isNotBlank()) {
+                    val waitMs = reconnectDelayMs
+                    reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(10_000L)
+                    reconnectJob?.cancel()
+                    reconnectJob = viewModelScope.launch {
+                        delay(waitMs)
+                        if (authToken.isNotBlank() && !_uiState.value.wsConnected) {
+                            connectWs(serverUrl, username, authToken)
+                        }
+                    }
+                }
                 viewModelScope.launch {
                     api.sendDiagnosticLog(serverUrl, username, "warn", "Android WS Disconnected", reason)
                 }
             }
         )
+    }
+
+    private fun syncActiveConversationQuietly() {
+        val state = _uiState.value
+        val secret = sharedSecret ?: return
+        if (state.screen != AppScreen.CHAT || state.peerUsername.isBlank() || authToken.isBlank()) return
+
+        viewModelScope.launch {
+            runCatching {
+                val history = api.getMessages(state.serverUrl, authToken, state.username, state.peerUsername)
+                val bubbles = history.map { item ->
+                    try {
+                        val plain = crypto.decrypt(secret, item.ciphertext, item.iv)
+                        buildBubbleFromPlaintext(
+                            id = item.id,
+                            localKey = "srv_${item.id}",
+                            sender = item.sender,
+                            plaintext = plain,
+                            timestamp = item.timestamp,
+                            edited = item.edited,
+                            iv = item.iv
+                        )
+                    } catch (_: Exception) {
+                        ChatBubble(
+                            id = item.id,
+                            localKey = "err_${item.id}_${item.iv}",
+                            sender = item.sender,
+                            text = "[Unable to decrypt — key mismatch]",
+                            timestamp = item.timestamp,
+                            isDecryptionError = true
+                        )
+                    }
+                }
+                _uiState.update { current ->
+                    if (current.screen == AppScreen.CHAT && current.peerUsername == state.peerUsername) {
+                        current.copy(messages = bubbles)
+                    } else current
+                }
+            }
+        }
     }
 
     private fun handleWsEvent(event: WsEvent) {
@@ -604,7 +670,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 put("ciphertext", encrypted.ciphertext)
                 put("iv", encrypted.iv)
             }
-            ws.send(payload.toString())
+            val sent = ws.send(payload.toString())
+            if (!sent) {
+                connectWs(state.serverUrl, state.username, authToken)
+                setError("Connection lost — reconnecting. Please tap Send again.")
+                return
+            }
 
             val localBubble = ChatBubble(
                 id = 0L,

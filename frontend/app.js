@@ -792,7 +792,13 @@
     }
   }
 
+  let wsPingTimer = null;
+  let wsReconnectTimer = null;
+  let wsReconnectDelay = 2000;
+
   function connectWebSocket(backendUrl, username, token) {
+    clearInterval(wsPingTimer);
+    clearTimeout(wsReconnectTimer);
     if (state.ws) {
       state.ws.onclose = null;
       state.ws.close();
@@ -801,13 +807,20 @@
     state.ws = ws;
 
     ws.onopen = () => {
+      wsReconnectDelay = 2000;
       wsStatusBadge.textContent = `Online: ${state.username}`;
       wsStatusBadge.className = "clay-pill pill-online";
+      wsPingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 25000);
     };
 
     ws.onmessage = async (event) => {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg.type === "pong") return;
 
       if (msg.type === "ack") {
         // Update local temporary message id with real SQLite id
@@ -877,9 +890,17 @@
     };
 
     ws.onclose = () => {
+      clearInterval(wsPingTimer);
       if (state.ws === ws && state.token) {
         wsStatusBadge.textContent = "Reconnecting...";
         wsStatusBadge.className = "clay-pill pill-offline";
+        const delay = wsReconnectDelay;
+        wsReconnectDelay = Math.min(wsReconnectDelay * 2, 10000);
+        wsReconnectTimer = setTimeout(() => {
+          if (state.token && state.username) {
+            connectWebSocket(state.backendUrl, state.username, state.token);
+          }
+        }, delay);
       }
     };
   }

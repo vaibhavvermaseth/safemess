@@ -810,6 +810,10 @@ async def websocket_endpoint(
                 await websocket.send_json({"type": "error", "detail": "Invalid JSON payload"})
                 continue
 
+            if data.get("type") == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
+
             recipient = str(data.get("recipient", "")).strip()
             ciphertext = str(data.get("ciphertext", "")).strip()
             iv = str(data.get("iv", "")).strip()
