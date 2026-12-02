@@ -13,6 +13,7 @@
       --muted: #5f6368;
       --blue: #4285f4;
       --red: #ea4335;
+      --amber: #f59e0b;
       --green: #34a853;
       --shadow: 10px 10px 24px rgba(154, 171, 196, 0.35), -6px -6px 18px rgba(255, 255, 255, 0.85), inset 0 2px 4px rgba(255, 255, 255, 0.9);
       --shadow-inset: inset 3px 3px 7px rgba(163, 177, 198, 0.35), inset -3px -3px 7px rgba(255, 255, 255, 0.85);
@@ -34,10 +35,10 @@
       color: var(--text);
       font-family: var(--sans);
       min-height: 100vh;
-      padding: 20px 16px;
+      padding: 20px 16px 40px;
     }
     .shell {
-      max-width: 980px;
+      max-width: 1100px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -45,7 +46,7 @@
     }
     .clay-card {
       background: var(--card);
-      border-radius: 24px;
+      border-radius: 22px;
       box-shadow: var(--shadow);
       padding: 18px 22px;
     }
@@ -56,34 +57,49 @@
       flex-wrap: wrap;
       gap: 12px;
     }
-    .topbar h1 { font-size: 1.25rem; }
-    .subtitle { font-size: 0.82rem; color: var(--muted); }
+    .topbar h1 { font-size: 1.3rem; }
+    .subtitle { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .btn {
       border: none;
       border-radius: 12px;
       padding: 8px 14px;
-      font-size: 0.84rem;
+      font-size: 0.82rem;
       font-weight: 600;
       font-family: var(--sans);
       cursor: pointer;
+      transition: opacity 0.15s ease;
     }
+    .btn:hover { opacity: 0.9; }
     .btn-neutral { background: var(--inset); color: var(--text); }
     .btn-blue { background: var(--blue); color: #fff; }
     .btn-danger { background: var(--red); color: #fff; }
+    .btn-warn { background: var(--amber); color: #111827; }
     .stats {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
       gap: 12px;
     }
     .stat-box {
       background: var(--inset);
       border-radius: 16px;
-      padding: 12px 16px;
+      padding: 12px 15px;
       box-shadow: var(--shadow-inset);
     }
-    .stat-label { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; }
-    .stat-value { font-size: 1.35rem; font-weight: 700; margin-top: 2px; }
+    .stat-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-value { font-size: 1.32rem; font-weight: 700; margin-top: 4px; }
+    .stat-sub { font-size: 0.74rem; color: var(--muted); margin-top: 3px; font-family: var(--mono); }
+    .stat-value.danger { color: var(--red); }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .section-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
     .toolbar {
       display: flex;
       justify-content: space-between;
@@ -92,18 +108,58 @@
       margin-bottom: 12px;
       flex-wrap: wrap;
     }
-    input[type="text"] {
+    input[type="text"], select {
       background: var(--inset);
       color: var(--text);
       border: none;
-      border-radius: 14px;
-      padding: 10px 14px;
-      font-size: 0.9rem;
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 0.86rem;
+      font-family: var(--sans);
       box-shadow: var(--shadow-inset);
       outline: none;
-      min-width: 240px;
     }
-    .user-list {
+    input[type="text"] { min-width: 210px; }
+    .progress-wrap {
+      margin-bottom: 14px;
+    }
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      margin-bottom: 6px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .progress-track {
+      height: 12px;
+      background: var(--inset);
+      border-radius: 999px;
+      overflow: hidden;
+      box-shadow: var(--shadow-inset);
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--blue);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .progress-fill.warn { background: var(--amber); }
+    .progress-fill.danger { background: var(--red); }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .kv-item {
+      background: var(--inset);
+      border-radius: 12px;
+      padding: 9px 12px;
+    }
+    .kv-k { font-size: 0.72rem; color: var(--muted); }
+    .kv-v { font-size: 0.86rem; font-weight: 600; font-family: var(--mono); margin-top: 2px; word-break: break-all; }
+    .user-list, .log-list {
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -119,32 +175,60 @@
       flex-wrap: wrap;
     }
     .user-meta {
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       color: var(--muted);
       font-family: var(--mono);
-      margin-top: 3px;
+      margin-top: 4px;
+      line-height: 1.5;
     }
     .pill {
       display: inline-block;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-weight: 600;
-      padding: 3px 9px;
+      padding: 2px 8px;
       border-radius: 999px;
-      margin-left: 8px;
+      margin-left: 6px;
     }
     .pill-ok { background: rgba(52, 168, 83, 0.18); color: var(--green); }
-    .pill-warn { background: rgba(234, 67, 53, 0.15); color: var(--red); }
-    pre {
+    .pill-warn { background: rgba(245, 158, 11, 0.2); color: var(--amber); }
+    .pill-err { background: rgba(234, 67, 53, 0.16); color: var(--red); }
+    .pill-info { background: rgba(66, 133, 244, 0.16); color: var(--blue); }
+    .log-list {
+      max-height: 420px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .log-row {
       background: var(--inset);
-      border-radius: 16px;
-      padding: 12px 14px;
+      border-radius: 14px;
+      padding: 10px 14px;
+      border-left: 4px solid var(--blue);
+      font-size: 0.8rem;
+    }
+    .log-row.level-error { border-left-color: var(--red); }
+    .log-row.level-warn { border-left-color: var(--amber); }
+    .log-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+    .log-details {
       font-family: var(--mono);
-      font-size: 0.76rem;
-      max-height: 260px;
-      overflow: auto;
+      font-size: 0.75rem;
+      color: var(--text);
       white-space: pre-wrap;
       word-break: break-word;
-      box-shadow: var(--shadow-inset);
+      margin-top: 4px;
+    }
+    .log-ua {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--muted);
+      margin-top: 4px;
+      word-break: break-all;
     }
     .banner {
       padding: 10px 16px;
@@ -164,6 +248,10 @@
         <p class="subtitle">Local-Only Admin Dashboard (127.0.0.1:8001 — Never Exposed to Tunnel)</p>
       </div>
       <div class="actions">
+        <label style="font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px;">
+          <input id="autoRefreshCheckbox" type="checkbox" checked />
+          Auto-refresh (10s)
+        </label>
         <button id="themeBtn" class="btn btn-neutral" type="button">🌙 Dark</button>
         <button id="refreshBtn" class="btn btn-blue" type="button">Refresh</button>
       </div>
@@ -175,25 +263,121 @@
       <div class="stat-box">
         <div class="stat-label">Registered Users</div>
         <div id="userCountEl" class="stat-value">0</div>
+        <div id="sessionCountEl" class="stat-sub">0 active sessions</div>
       </div>
       <div class="stat-box">
-        <div class="stat-label">Encrypted Messages</div>
-        <div id="msgCountEl" class="stat-value">0</div>
+        <div class="stat-label">Database Size</div>
+        <div id="dbSizeEl" class="stat-value">0 B</div>
+        <div id="dbCapSubEl" class="stat-sub">0% of 5 GB soft cap</div>
       </div>
       <div class="stat-box">
-        <div class="stat-label">Diagnostic Logs</div>
-        <div id="logCountEl" class="stat-value">0</div>
+        <div class="stat-label">Text Messages</div>
+        <div id="textMsgCountEl" class="stat-value">0</div>
+        <div id="textMsgBytesEl" class="stat-sub">0 B encrypted</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Pending Media Queue</div>
+        <div id="mediaCountEl" class="stat-value">0</div>
+        <div id="mediaBytesEl" class="stat-sub">0 B awaiting delivery</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Client Errors</div>
+        <div id="errorCountEl" class="stat-value">0</div>
+        <div id="logWarnSubEl" class="stat-sub">0 warnings · 0 logs</div>
       </div>
     </section>
 
+    <div class="grid-2">
+      <section class="clay-card">
+        <div class="toolbar">
+          <h2 class="section-title" style="margin-bottom:0;">Storage &amp; Server Caps</h2>
+          <div class="actions">
+            <button id="vacuumBtn" class="btn btn-neutral" type="button">Vacuum DB</button>
+            <button id="purgeMediaBtn" class="btn btn-warn" type="button">Purge Media Queue</button>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <span><strong>chat.db vs 5 GB Soft Cap</strong> (10 GB Hard Burst Cap)</span>
+            <span id="dbCapText" style="font-family:var(--mono);">0 B / 5.00 GB</span>
+          </div>
+          <div class="progress-track">
+            <div id="dbCapBar" class="progress-fill" style="width:0%;"></div>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <span><strong>Laptop Disk Usage</strong></span>
+            <span id="diskCapText" style="font-family:var(--mono);">0 B free</span>
+          </div>
+          <div class="progress-track">
+            <div id="diskCapBar" class="progress-fill" style="width:0%;"></div>
+          </div>
+        </div>
+
+        <div class="kv-grid">
+          <div class="kv-item">
+            <div class="kv-k">Reclaimable Free Pages</div>
+            <div id="reclaimableEl" class="kv-v">0 B</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">SQLite Auto-Vacuum</div>
+            <div id="autoVacuumEl" class="kv-v">-</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">Database Path</div>
+            <div id="dbPathEl" class="kv-v">-</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="clay-card">
+        <h2 class="section-title">Build &amp; Runtime Environment</h2>
+        <div class="kv-grid">
+          <div class="kv-item">
+            <div class="kv-k">Android App Version</div>
+            <div id="androidVerEl" class="kv-v">-</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">Release APK</div>
+            <div id="apkStatusEl" class="kv-v">-</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">APK Built At</div>
+            <div id="apkTimeEl" class="kv-v">-</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">Python / SQLite</div>
+            <div id="runtimeEl" class="kv-v">-</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">Total Messages Stored</div>
+            <div id="totalMsgEl" class="kv-v">0</div>
+          </div>
+          <div class="kv-item">
+            <div class="kv-k">Hard Limit Policy</div>
+            <div class="kv-v">5 GB Soft / 10 GB Hard</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <section class="clay-card">
       <div class="toolbar">
-        <h2>Users</h2>
+        <h2 class="section-title" style="margin-bottom:0;">Users &amp; Storage Consumption</h2>
         <div class="actions">
-          <label style="font-size: 0.84rem; color: var(--muted);">
+          <label style="font-size: 0.82rem; color: var(--muted);">
             <input id="deleteMsgsCheckbox" type="checkbox" checked />
             Also delete user's messages
           </label>
+          <select id="sortUsersSelect">
+            <option value="storage">Sort: Most Storage</option>
+            <option value="messages">Sort: Most Messages</option>
+            <option value="newest">Sort: Newest</option>
+            <option value="username">Sort: Username</option>
+          </select>
           <input id="filterInput" type="text" placeholder="Filter users..." />
         </div>
       </div>
@@ -202,27 +386,88 @@
 
     <section class="clay-card">
       <div class="toolbar">
-        <h2>Server Client Logs (For Gemini Debugging)</h2>
-        <button id="clearLogsBtn" class="btn btn-neutral" type="button">Clear Logs</button>
+        <h2 class="section-title" style="margin-bottom:0;">Error Messages &amp; Client Logs</h2>
+        <div class="actions">
+          <select id="logLevelSelect">
+            <option value="all">All Levels</option>
+            <option value="error">Errors Only</option>
+            <option value="warn">Warnings Only</option>
+            <option value="info">Info Only</option>
+          </select>
+          <input id="logSearchInput" type="text" placeholder="Search logs or errors..." />
+          <button id="clearLogsBtn" class="btn btn-neutral" type="button">Clear Logs</button>
+        </div>
       </div>
-      <pre id="logsPre">Loading logs...</pre>
+      <div id="logsContainer" class="log-list">
+        <div style="color: var(--muted); font-size: 0.86rem;">Loading logs...</div>
+      </div>
     </section>
   </div>
 
   <script>
     const banner = document.getElementById("banner");
     const userCountEl = document.getElementById("userCountEl");
-    const msgCountEl = document.getElementById("msgCountEl");
-    const logCountEl = document.getElementById("logCountEl");
+    const sessionCountEl = document.getElementById("sessionCountEl");
+    const dbSizeEl = document.getElementById("dbSizeEl");
+    const dbCapSubEl = document.getElementById("dbCapSubEl");
+    const textMsgCountEl = document.getElementById("textMsgCountEl");
+    const textMsgBytesEl = document.getElementById("textMsgBytesEl");
+    const mediaCountEl = document.getElementById("mediaCountEl");
+    const mediaBytesEl = document.getElementById("mediaBytesEl");
+    const errorCountEl = document.getElementById("errorCountEl");
+    const logWarnSubEl = document.getElementById("logWarnSubEl");
+
+    const dbCapText = document.getElementById("dbCapText");
+    const dbCapBar = document.getElementById("dbCapBar");
+    const diskCapText = document.getElementById("diskCapText");
+    const diskCapBar = document.getElementById("diskCapBar");
+    const reclaimableEl = document.getElementById("reclaimableEl");
+    const autoVacuumEl = document.getElementById("autoVacuumEl");
+    const dbPathEl = document.getElementById("dbPathEl");
+
+    const androidVerEl = document.getElementById("androidVerEl");
+    const apkStatusEl = document.getElementById("apkStatusEl");
+    const apkTimeEl = document.getElementById("apkTimeEl");
+    const runtimeEl = document.getElementById("runtimeEl");
+    const totalMsgEl = document.getElementById("totalMsgEl");
+
     const userList = document.getElementById("userList");
     const filterInput = document.getElementById("filterInput");
+    const sortUsersSelect = document.getElementById("sortUsersSelect");
     const deleteMsgsCheckbox = document.getElementById("deleteMsgsCheckbox");
-    const logsPre = document.getElementById("logsPre");
+
+    const logsContainer = document.getElementById("logsContainer");
+    const logLevelSelect = document.getElementById("logLevelSelect");
+    const logSearchInput = document.getElementById("logSearchInput");
+
     const refreshBtn = document.getElementById("refreshBtn");
+    const vacuumBtn = document.getElementById("vacuumBtn");
+    const purgeMediaBtn = document.getElementById("purgeMediaBtn");
     const clearLogsBtn = document.getElementById("clearLogsBtn");
     const themeBtn = document.getElementById("themeBtn");
+    const autoRefreshCheckbox = document.getElementById("autoRefreshCheckbox");
 
     let cachedUsers = [];
+    let cachedLogs = [];
+
+    function formatBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (n < 1024) return `${n} B`;
+      const units = ["KB", "MB", "GB", "TB"];
+      let val = n / 1024;
+      let idx = 0;
+      while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx++;
+      }
+      return `${val.toFixed(2)} ${units[idx]}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+      ));
+    }
 
     function showBanner(text) {
       banner.textContent = text;
@@ -235,15 +480,22 @@
       localStorage.setItem("dev_safemess_theme", dark ? "dark" : "light");
     }
 
-    const savedTheme = localStorage.getItem("dev_safemess_theme");
-    applyTheme(savedTheme === "dark");
+    applyTheme(localStorage.getItem("dev_safemess_theme") === "dark");
     themeBtn.addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
 
     function renderUsers() {
       const q = filterInput.value.trim().toLowerCase();
-      const filtered = cachedUsers.filter((u) => u.username.toLowerCase().includes(q));
-      userList.innerHTML = "";
+      const sortBy = sortUsersSelect.value;
+      const filtered = cachedUsers
+        .filter((u) => u.username.toLowerCase().includes(q))
+        .sort((a, b) => {
+          if (sortBy === "storage") return (b.storage_bytes || 0) - (a.storage_bytes || 0);
+          if (sortBy === "messages") return (b.message_count || 0) - (a.message_count || 0);
+          if (sortBy === "username") return a.username.localeCompare(b.username);
+          return (b.id || 0) - (a.id || 0);
+        });
 
+      userList.innerHTML = "";
       if (!filtered.length) {
         userList.innerHTML = '<div style="color: var(--muted); font-size: 0.9rem;">No users found.</div>';
         return;
@@ -256,14 +508,33 @@
         const info = document.createElement("div");
         const title = document.createElement("div");
         title.innerHTML = `<strong>${escapeHtml(user.username)}</strong>`;
-        const pill = document.createElement("span");
-        pill.className = `pill ${user.has_key_backup ? "pill-ok" : "pill-warn"}`;
-        pill.textContent = user.has_key_backup ? "Key Synced" : "Legacy Key";
-        title.appendChild(pill);
+
+        const keyPill = document.createElement("span");
+        keyPill.className = `pill ${user.has_key_backup ? "pill-ok" : "pill-warn"}`;
+        keyPill.textContent = user.has_key_backup ? "Key Synced" : "Legacy Key";
+        title.appendChild(keyPill);
+
+        if (user.active_sessions > 0) {
+          const sessPill = document.createElement("span");
+          sessPill.className = "pill pill-info";
+          sessPill.textContent = `${user.active_sessions} session${user.active_sessions > 1 ? "s" : ""}`;
+          title.appendChild(sessPill);
+        }
+
+        if (user.pending_media_count > 0) {
+          const mediaPill = document.createElement("span");
+          mediaPill.className = "pill pill-warn";
+          mediaPill.textContent = `${user.pending_media_count} queued media (${formatBytes(user.pending_media_bytes)})`;
+          title.appendChild(mediaPill);
+        }
 
         const meta = document.createElement("div");
         meta.className = "user-meta";
-        meta.textContent = `id=${user.id} · msgs=${user.message_count} · key=${user.fingerprint} · created=${user.created_at}`;
+        meta.textContent =
+          `storage=${formatBytes(user.storage_bytes)} (sent=${formatBytes(user.sent_bytes)}, profile=${formatBytes(user.profile_bytes)})` +
+          ` · sent=${user.sent_count} · recv=${user.received_count}` +
+          `\nid=${user.id} · avatar=${user.has_avatar ? "yes" : "no"} · key=${user.fingerprint} · created=${user.created_at}`;
+        meta.style.whiteSpace = "pre-line";
 
         info.appendChild(title);
         info.appendChild(meta);
@@ -280,27 +551,107 @@
       }
     }
 
-    function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    function renderLogs() {
+      const q = logSearchInput.value.trim().toLowerCase();
+      const filtered = cachedLogs.filter((l) => {
+        if (!q) return true;
+        return (
+          (l.event || "").toLowerCase().includes(q) ||
+          (l.details || "").toLowerCase().includes(q) ||
+          (l.username || "").toLowerCase().includes(q) ||
+          (l.level || "").toLowerCase().includes(q)
+        );
+      });
+
+      logsContainer.innerHTML = "";
+      if (!filtered.length) {
+        logsContainer.innerHTML = '<div style="color: var(--muted); font-size: 0.86rem;">No matching logs recorded.</div>';
+        return;
+      }
+
+      for (const l of filtered) {
+        const lvl = (l.level || "info").toLowerCase();
+        const isErr = lvl === "error" || lvl === "err" || lvl === "fatal";
+        const isWarn = lvl === "warn" || lvl === "warning";
+
+        const row = document.createElement("div");
+        row.className = `log-row ${isErr ? "level-error" : isWarn ? "level-warn" : ""}`;
+
+        const pillClass = isErr ? "pill-err" : isWarn ? "pill-warn" : "pill-info";
+        row.innerHTML = `
+          <div class="log-head">
+            <div>
+              <strong>${escapeHtml(l.event)}</strong>
+              <span class="pill ${pillClass}">${escapeHtml(lvl.toUpperCase())}</span>
+              ${l.username ? `<span class="pill pill-info">@${escapeHtml(l.username)}</span>` : ""}
+            </div>
+            <span style="font-family: var(--mono); font-size: 0.72rem; color: var(--muted);">#${l.id} · ${escapeHtml(l.created_at)}</span>
+          </div>
+          ${l.details ? `<div class="log-details">${escapeHtml(l.details)}</div>` : ""}
+          ${l.user_agent ? `<div class="log-ua">${escapeHtml(l.user_agent)}</div>` : ""}
+        `;
+        logsContainer.appendChild(row);
+      }
     }
 
     async function loadAll() {
+      const lvl = encodeURIComponent(logLevelSelect.value);
       const [ovRes, logsRes] = await Promise.all([
         fetch("/api/dev/overview"),
-        fetch("/api/dev/logs?limit=50"),
+        fetch(`/api/dev/logs?limit=200&level=${lvl}`),
       ]);
       const ov = await ovRes.json();
-      const logs = await logsRes.json();
+      const logsData = await logsRes.json();
 
       cachedUsers = ov.users || [];
-      userCountEl.textContent = cachedUsers.length;
-      msgCountEl.textContent = ov.message_count || 0;
-      logCountEl.textContent = ov.log_count || 0;
-      renderUsers();
+      cachedLogs = logsData.logs || [];
 
-      logsPre.textContent = (logs.logs || []).length
-        ? JSON.stringify(logs.logs, null, 2)
-        : "No client logs recorded yet.";
+      const st = ov.storage || {};
+      const andr = ov.android || {};
+      const rt = ov.runtime || {};
+
+      userCountEl.textContent = cachedUsers.length;
+      sessionCountEl.textContent = `${ov.session_count || 0} active sessions`;
+
+      dbSizeEl.textContent = formatBytes(st.db_size_bytes || 0);
+      dbCapSubEl.textContent = `${Number(st.soft_usage_pct || 0).toFixed(2)}% of 5 GB soft cap`;
+
+      textMsgCountEl.textContent = st.text_message_count || 0;
+      textMsgBytesEl.textContent = `${formatBytes(st.text_payload_bytes || 0)} encrypted`;
+
+      mediaCountEl.textContent = st.pending_media_count || 0;
+      mediaBytesEl.textContent = `${formatBytes(st.pending_media_bytes || 0)} awaiting delivery`;
+
+      const errCount = ov.error_count || 0;
+      errorCountEl.textContent = errCount;
+      errorCountEl.classList.toggle("danger", errCount > 0);
+      logWarnSubEl.textContent = `${ov.warn_count || 0} warnings · ${ov.log_count || 0} total logs`;
+
+      const softPct = Math.min(100, Number(st.soft_usage_pct || 0));
+      dbCapText.textContent = `${formatBytes(st.db_size_bytes || 0)} / ${formatBytes(st.soft_cap_bytes || 0)}`;
+      dbCapBar.style.width = `${Math.max(softPct, (st.db_size_bytes || 0) > 0 ? 1 : 0)}%`;
+      dbCapBar.className = `progress-fill ${softPct >= 95 ? "danger" : softPct >= 75 ? "warn" : ""}`;
+
+      const diskTotal = st.disk_total_bytes || 0;
+      const diskUsed = st.disk_used_bytes || 0;
+      const diskPct = diskTotal > 0 ? (diskUsed / diskTotal) * 100 : 0;
+      diskCapText.textContent = `${formatBytes(diskUsed)} / ${formatBytes(diskTotal)} (${formatBytes(st.disk_free_bytes || 0)} free)`;
+      diskCapBar.style.width = `${diskPct.toFixed(1)}%`;
+      diskCapBar.className = `progress-fill ${diskPct >= 90 ? "danger" : diskPct >= 75 ? "warn" : ""}`;
+
+      reclaimableEl.textContent = formatBytes(st.reclaimable_bytes || 0);
+      const avMap = { 0: "NONE (0)", 1: "FULL (1)", 2: "INCREMENTAL (2)" };
+      autoVacuumEl.textContent = avMap[st.auto_vacuum_mode] ?? String(st.auto_vacuum_mode ?? "-");
+      dbPathEl.textContent = st.db_path || "-";
+
+      androidVerEl.textContent = andr.version_name ? `v${andr.version_name} (code ${andr.version_code})` : "-";
+      apkStatusEl.textContent = andr.apk_exists ? `Ready (${formatBytes(andr.apk_size_bytes)})` : "Not built";
+      apkTimeEl.textContent = andr.apk_updated_at || "-";
+      runtimeEl.textContent = `Py ${rt.python_version || "-"} · SQLite ${rt.sqlite_version || "-"}`;
+      totalMsgEl.textContent = ov.message_count || 0;
+
+      renderUsers();
+      renderLogs();
     }
 
     async function deleteUser(username) {
@@ -321,6 +672,29 @@
       }
     }
 
+    vacuumBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/dev/vacuum", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showBanner(`Database vacuumed: reclaimed ${formatBytes(data.reclaimed_bytes || 0)} (now ${formatBytes(data.after_bytes || 0)}).`);
+        await loadAll();
+      } else {
+        showBanner(data.detail || "Vacuum failed.");
+      }
+    });
+
+    purgeMediaBtn.addEventListener("click", async () => {
+      if (!confirm("Delete all undelivered media items currently queued in chat.db?")) return;
+      const res = await fetch("/api/dev/media-queue", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showBanner(`Purged ${data.deleted_count || 0} pending media item(s) from server queue.`);
+        await loadAll();
+      } else {
+        showBanner(data.detail || "Purge failed.");
+      }
+    });
+
     clearLogsBtn.addEventListener("click", async () => {
       await fetch("/api/dev/logs", { method: "DELETE" });
       showBanner("Cleared diagnostic logs.");
@@ -328,7 +702,17 @@
     });
 
     filterInput.addEventListener("input", renderUsers);
+    sortUsersSelect.addEventListener("change", renderUsers);
+    logLevelSelect.addEventListener("change", loadAll);
+    logSearchInput.addEventListener("input", renderLogs);
     refreshBtn.addEventListener("click", loadAll);
+
+    setInterval(() => {
+      if (autoRefreshCheckbox.checked) {
+        loadAll().catch(() => {});
+      }
+    }, 10000);
+
     loadAll();
   </script>
 </body>
