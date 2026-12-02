@@ -77,10 +77,25 @@ enum class AppScreen {
     CHAT
 }
 
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+data class ChatPreview(
+    val lastText: String,
+    val lastTime: String,
+    val lastSender: String,
+    val deliveredAt: String?,
+    val seenAt: String?
+)
+
 private const val DEFAULT_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"
 
 data class SafeMessUiState(
     val screen: AppScreen = AppScreen.AUTH,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val serverUrl: String = DEFAULT_SERVER_URL,
     val username: String = "",
     val avatar: String = "",
@@ -97,6 +112,7 @@ data class SafeMessUiState(
     val hasSharedSecret: Boolean = false,
     val searchQuery: String = "",
     val users: List<UserSummary> = emptyList(),
+    val chatPreviews: Map<String, ChatPreview> = emptyMap(),
     val messages: List<ChatBubble> = emptyList(),
     val editingMessageId: Long? = null,
     val replyingToBubble: ChatBubble? = null,
@@ -116,6 +132,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(
         SafeMessUiState(
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+            }.getOrDefault(ThemeMode.SYSTEM),
             serverUrl = run {
                 val saved = prefs.getString("server_url", null)?.trim()
                 if (saved.isNullOrBlank() || saved.contains("trycloudflare.com") || saved == "http://10.0.2.2:8000") {
@@ -377,7 +396,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateServerUrl(url: String) {
-        _uiState.update { it.copy(serverUrl = url) }
+        val cleaned = url.trim().trimEnd('/')
+        prefs.edit().putString("server_url", cleaned.ifBlank { DEFAULT_SERVER_URL }).apply()
+        _uiState.update { it.copy(serverUrl = cleaned.ifBlank { DEFAULT_SERVER_URL }) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -818,11 +844,36 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val list = api.searchUsers(state.serverUrl, authToken, state.searchQuery)
-                _uiState.update { it.copy(users = list) }
+                val previews = withContext(Dispatchers.Default) {
+                    buildChatPreviews(state.username, list)
+                }
+                _uiState.update { it.copy(users = list, chatPreviews = previews) }
             } catch (e: Exception) {
                 setError(e.message ?: "Failed to load users")
             }
         }
+    }
+
+    private fun buildChatPreviews(currentUser: String, peers: List<UserSummary>): Map<String, ChatPreview> {
+        if (currentUser.isBlank()) return emptyMap()
+        return peers.mapNotNull { peer ->
+            val cached = loadChatCache(currentUser, peer.username)
+            val media = loadCachedMediaForPair(currentUser, peer.username)
+            val combined = mergeServerAndCachedMessages(cached?.messages.orEmpty(), media)
+            val last = combined.lastOrNull() ?: return@mapNotNull null
+            val previewText = when (last.mediaKind) {
+                "image" -> "Photo"
+                "file" -> last.fileName ?: "Document"
+                else -> last.text
+            }
+            peer.username to ChatPreview(
+                lastText = previewText,
+                lastTime = last.timestamp,
+                lastSender = last.sender,
+                deliveredAt = last.deliveredAt,
+                seenAt = last.seenAt
+            )
+        }.toMap()
     }
 
     fun addContactByUid(uidInput: String) {
@@ -1349,15 +1400,35 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun backToPeople() {
         sharedSecret = null
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val updatedPreviews = if (state.peerUsername.isNotBlank() && state.messages.isNotEmpty()) {
+                val last = state.messages.last()
+                val text = when (last.mediaKind) {
+                    "image" -> "Photo"
+                    "file" -> last.fileName ?: "Document"
+                    else -> last.text
+                }
+                state.chatPreviews + (state.peerUsername to ChatPreview(
+                    lastText = text,
+                    lastTime = last.timestamp,
+                    lastSender = last.sender,
+                    deliveredAt = last.deliveredAt,
+                    seenAt = last.seenAt
+                ))
+            } else {
+                state.chatPreviews
+            }
+            state.copy(
                 screen = AppScreen.PEOPLE,
                 peerUsername = "",
                 peerAvatar = "",
                 peerFingerprint = "",
                 hasSharedSecret = false,
                 editingMessageId = null,
-                messages = emptyList()
+                replyingToBubble = null,
+                threadSearchQuery = "",
+                messages = emptyList(),
+                chatPreviews = updatedPreviews
             )
         }
         refreshUsers()

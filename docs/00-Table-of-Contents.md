@@ -18,7 +18,7 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 2](./02-Cryptography-and-Security.md)** | **How Messages Are Secured (E2EE Deep Dive)** | ECDH `P-256` key exchange (paint-mixing analogy), `AES-256-GCM` encryption, fresh 12-byte IVs, key fingerprints, PBKDF2 password hashing, encrypted private-key cloud backup, and cross-platform compatibility. |
 | **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `client_logs`), authentication, real-time WebSockets, store-and-forward media deletion (`is_media`), 5 GB / 10 GB storage caps, and OTA update APIs. |
 | **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism UI, browser `Web Crypto API`, `IndexedDB` v2 (`keypairs` + `media_cache`), client-side photo compression, and live diagnostic logging. |
-| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, edge-to-edge keyboard resizing, local media caching, and self-updating OTA APKs. |
+| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You + Telegram-style UI (`ChatsScreen`, `ChatScreen`, `DrawerAndDialogs`), `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, edge-to-edge/IME insets, local `chat_cache` + `media_cache`, and self-updating OTA APKs. |
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin & Auto-Start** | Why `trycloudflare.com` and `playit.gg` weren't enough, permanent HTTPS via Tailscale Funnel, the local-only `dev-admin` dashboard (`127.0.0.1:8001`), and `systemd --user` auto-boot on Fedora. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
 
@@ -46,9 +46,12 @@ safeMess/
 │           ├── network/SafeMessApi.kt               # OkHttp REST + WebSocket + OTA APK downloader
 │           ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications
 │           └── ui/
-│               ├── SafeMessViewModel.kt             # App state, media cache, delivery acks, OTA flow
-│               ├── SafeMessApp.kt                   # Jetpack Compose UI screens & dialogs
-│               └── SafeMessIcons.kt                 # Custom vector icons
+│               ├── theme/                           # Material You Dynamic Color, MessengerColors & Type
+│               ├── components/MessengerComponents.kt # AvatarCircle, DeliveryTickIcon, security/image sheets
+│               ├── screens/                         # AuthScreen, ChatsScreen, ChatScreen, DrawerAndDialogs
+│               ├── SafeMessViewModel.kt             # App state, chat/media cache, previews, delivery acks, OTA
+│               ├── SafeMessApp.kt                   # Root Compose coordinator, Scaffold, Drawer, SnackbarHost
+│               └── SafeMessIcons.kt                 # Crisp Material vector icons
 ├── dev-admin/
 │   ├── main.py              # Local-only admin server (127.0.0.1:8001)
 │   └── index.html           # Storage bars, per-user consumption, DB vacuum, error log viewer

@@ -1,0 +1,463 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T21:08:12Z",
+  "title": "Design System: safeMess",
+  "extensions": {
+    "colorMeta": {
+      "sapphire-primary": {
+        "role": "primary",
+        "displayName": "Sapphire Primary",
+        "canonical": "#0b57d0",
+        "tonalRamp": ["#041b44", "#062b6d", "#093f9c", "#0b57d0", "#2f74e6", "#669df6", "#a8c7fa", "#e8f0fe"]
+      },
+      "on-sapphire": {
+        "role": "primary",
+        "displayName": "On Sapphire",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#202124", "#3c4043", "#5f6368", "#80868b", "#bdc1c6", "#e8eaed", "#f8f9fa", "#ffffff"]
+      },
+      "sapphire-container": {
+        "role": "primary",
+        "displayName": "Sapphire Container",
+        "canonical": "#d3e3fd",
+        "tonalRamp": ["#0a1e3d", "#133262", "#1f4e82", "#3469a6", "#6493cb", "#9fc0eb", "#d3e3fd", "#edf4ff"]
+      },
+      "on-sapphire-container": {
+        "role": "primary",
+        "displayName": "On Sapphire Container",
+        "canonical": "#041e49",
+        "tonalRamp": ["#041e49", "#0c2e66", "#184285", "#2d5ea6", "#5382c4", "#86ace0", "#bfd6f5", "#ebf2fc"]
+      },
+      "cerulean-secondary-container": {
+        "role": "secondary",
+        "displayName": "Cerulean Secondary Container",
+        "canonical": "#cfe5ff",
+        "tonalRamp": ["#081e36", "#123456", "#1d4d7c", "#2d6aa3", "#568ec2", "#8cb8e2", "#cfe5ff", "#ecf5ff"]
+      },
+      "on-cerulean-secondary-container": {
+        "role": "secondary",
+        "displayName": "On Cerulean Secondary Container",
+        "canonical": "#001d33",
+        "tonalRamp": ["#001d33", "#042e4f", "#0a436e", "#195d91", "#3e80b3", "#74aad4", "#b1d4ee", "#e6f2fb"]
+      },
+      "emerald-tertiary": {
+        "role": "tertiary",
+        "displayName": "Emerald Tertiary",
+        "canonical": "#146c2e",
+        "tonalRamp": ["#072711", "#0c401c", "#105625", "#146c2e", "#2b8a47", "#59b071", "#96d4a6", "#dff5e5"]
+      },
+      "crimson-error": {
+        "role": "tertiary",
+        "displayName": "Crimson Error",
+        "canonical": "#b3261e",
+        "tonalRamp": ["#410e0b", "#661712", "#8c1d18", "#b3261e", "#d24c44", "#e57b74", "#f2b8b5", "#fceeee"]
+      },
+      "crimson-error-container": {
+        "role": "tertiary",
+        "displayName": "Crimson Error Container",
+        "canonical": "#f9dedc",
+        "tonalRamp": ["#410e0b", "#661712", "#8c1d18", "#b3261e", "#d24c44", "#e6857f", "#f9dedc", "#fdf2f1"]
+      },
+      "on-crimson-error-container": {
+        "role": "tertiary",
+        "displayName": "On Crimson Error Container",
+        "canonical": "#410e0b",
+        "tonalRamp": ["#410e0b", "#5c1713", "#7d231d", "#9e332c", "#be554e", "#d8837e", "#edb9b6", "#fae9e8"]
+      },
+      "light-surface": {
+        "role": "neutral",
+        "displayName": "Light Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#1f1f1f", "#3a3a3a", "#5c5c5c", "#828282", "#ababab", "#d1d1d1", "#efefef", "#ffffff"]
+      },
+      "light-on-surface": {
+        "role": "neutral",
+        "displayName": "Light On Surface",
+        "canonical": "#1f1f1f",
+        "tonalRamp": ["#1f1f1f", "#363636", "#505050", "#6e6e6e", "#8f8f8f", "#b5b5b5", "#dadada", "#f5f5f5"]
+      },
+      "light-on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Light On Surface Variant",
+        "canonical": "#444746",
+        "tonalRamp": ["#1f2120", "#313332", "#444746", "#5e6260", "#7c807e", "#a1a5a3", "#c9ccca", "#eceeed"]
+      },
+      "light-surface-low": {
+        "role": "neutral",
+        "displayName": "Light Surface Container Low",
+        "canonical": "#f8fafd",
+        "tonalRamp": ["#18202b", "#2d3a4b", "#47576e", "#677992", "#8fa0b8", "#bac6d8", "#dfe7f2", "#f8fafd"]
+      },
+      "light-surface-container": {
+        "role": "neutral",
+        "displayName": "Light Surface Container",
+        "canonical": "#f0f4f9",
+        "tonalRamp": ["#161e29", "#2a3749", "#42536b", "#60738f", "#889ab4", "#b3c1d4", "#d9e1ed", "#f0f4f9"]
+      },
+      "light-surface-high": {
+        "role": "neutral",
+        "displayName": "Light Surface Container High",
+        "canonical": "#e9eef6",
+        "tonalRamp": ["#151d28", "#283548", "#3e5069", "#5c708c", "#8295b0", "#adbbd0", "#d4ddeb", "#e9eef6"]
+      },
+      "light-surface-highest": {
+        "role": "neutral",
+        "displayName": "Light Surface Container Highest",
+        "canonical": "#e1e7f0",
+        "tonalRamp": ["#141c26", "#253245", "#3a4c65", "#566a86", "#7b8eaa", "#a5b5cb", "#ccd6e5", "#e1e7f0"]
+      },
+      "light-outline-variant": {
+        "role": "neutral",
+        "displayName": "Light Outline Variant",
+        "canonical": "#c4c7c5",
+        "tonalRamp": ["#1f2120", "#373938", "#515452", "#6e7270", "#8f9390", "#aeb2b0", "#c4c7c5", "#eceeed"]
+      },
+      "light-chat-canvas": {
+        "role": "neutral",
+        "displayName": "Light Chat Canvas",
+        "canonical": "#ebf0f6",
+        "tonalRamp": ["#151d27", "#273547", "#3d5068", "#5b6f8a", "#8194ae", "#abbad0", "#d3ddea", "#ebf0f6"]
+      },
+      "light-outgoing-meta": {
+        "role": "primary",
+        "displayName": "Light Outgoing Metadata",
+        "canonical": "#163d6b",
+        "tonalRamp": ["#081b33", "#0f2c4e", "#163d6b", "#26558c", "#4776ab", "#789fc9", "#b3cbe6", "#e4edf8"]
+      },
+      "online-signal-light": {
+        "role": "tertiary",
+        "displayName": "Online Signal Light",
+        "canonical": "#16a34a",
+        "tonalRamp": ["#09381a", "#0d5728", "#127d39", "#16a34a", "#32be64", "#66d38d", "#a5e7bd", "#e2f9ea"]
+      },
+      "online-text-light": {
+        "role": "tertiary",
+        "displayName": "Online Text Light",
+        "canonical": "#147236",
+        "tonalRamp": ["#082c15", "#0e4d25", "#147236", "#23914b", "#45b16c", "#78cc96", "#b1e3c3", "#e5f7ec"]
+      },
+      "dark-sapphire-primary": {
+        "role": "primary",
+        "displayName": "Dark Sapphire Primary",
+        "canonical": "#a8c7fa",
+        "tonalRamp": ["#0b2247", "#143770", "#22539c", "#3a73c4", "#6498e0", "#89b2f0", "#a8c7fa", "#e4eefe"]
+      },
+      "dark-on-primary": {
+        "role": "primary",
+        "displayName": "Dark On Primary",
+        "canonical": "#062e6f",
+        "tonalRamp": ["#062e6f", "#0d4091", "#1856b5", "#3170cf", "#5a93e2", "#8cb6ef", "#c0d9f8", "#ebf3fd"]
+      },
+      "dark-sapphire-container": {
+        "role": "primary",
+        "displayName": "Dark Sapphire Container",
+        "canonical": "#1f4e82",
+        "tonalRamp": ["#0d2239", "#16375c", "#1f4e82", "#3168a3", "#5086bf", "#7da8d6", "#b5d0eb", "#e6f0fa"]
+      },
+      "dark-on-sapphire-container": {
+        "role": "primary",
+        "displayName": "Dark On Sapphire Container",
+        "canonical": "#e3eeff",
+        "tonalRamp": ["#0b2042", "#173970", "#29569e", "#4677c4", "#709add", "#9fc0ee", "#cbe0fa", "#e3eeff"]
+      },
+      "dark-error": {
+        "role": "tertiary",
+        "displayName": "Dark Error",
+        "canonical": "#f2b8b5",
+        "tonalRamp": ["#4a1210", "#701d19", "#992b25", "#c2433c", "#db6a63", "#ea938e", "#f2b8b5", "#fdedec"]
+      },
+      "dark-error-container": {
+        "role": "tertiary",
+        "displayName": "Dark Error Container",
+        "canonical": "#8c1d18",
+        "tonalRamp": ["#3b0b09", "#631310", "#8c1d18", "#b5332d", "#d25852", "#e48782", "#f2bdbb", "#fbe8e7"]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Obsidian Surface",
+        "canonical": "#0e1621",
+        "tonalRamp": ["#0e1621", "#1b293b", "#2c3f58", "#435977", "#627997", "#889db8", "#b6c5d8", "#e5ecf4"]
+      },
+      "dark-on-surface": {
+        "role": "neutral",
+        "displayName": "Dark On Surface",
+        "canonical": "#f1f4f8",
+        "tonalRamp": ["#131c26", "#263445", "#3c4e63", "#586d86", "#7c91aa", "#a5b6ca", "#cfd9e5", "#f1f4f8"]
+      },
+      "dark-on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Dark On Surface Variant",
+        "canonical": "#9aa8b8",
+        "tonalRamp": ["#151d26", "#273342", "#3d4d61", "#576a82", "#778ba3", "#9aa8b8", "#c2ccd7", "#eaeef3"]
+      },
+      "dark-surface-lowest": {
+        "role": "neutral",
+        "displayName": "Dark Surface Container Lowest",
+        "canonical": "#090f17",
+        "tonalRamp": ["#090f17", "#152131", "#25364d", "#3a506d", "#576f8e", "#7e94b0", "#aebdcf", "#e2e9f1"]
+      },
+      "dark-surface-low": {
+        "role": "neutral",
+        "displayName": "Dark Surface Container Low",
+        "canonical": "#131d29",
+        "tonalRamp": ["#131d29", "#202f42", "#31445c", "#475e7b", "#667e9d", "#8ba1bc", "#b8c7d9", "#e6edf4"]
+      },
+      "dark-surface-container": {
+        "role": "neutral",
+        "displayName": "Dark Surface Container",
+        "canonical": "#17212b",
+        "tonalRamp": ["#17212b", "#243342", "#35485c", "#4c637a", "#6b829a", "#90a4b9", "#bcc8d6", "#e8edf3"]
+      },
+      "dark-surface-high": {
+        "role": "neutral",
+        "displayName": "Dark Surface Container High",
+        "canonical": "#1e2b39",
+        "tonalRamp": ["#1e2b39", "#2c3d50", "#3d536b", "#546d89", "#748ca8", "#97acc4", "#c1cedd", "#eaf0f6"]
+      },
+      "dark-surface-highest": {
+        "role": "neutral",
+        "displayName": "Dark Surface Container Highest",
+        "canonical": "#253546",
+        "tonalRamp": ["#253546", "#33475c", "#455d77", "#5c7794", "#7b95b1", "#9eb3c9", "#c5d3e2", "#ecf1f7"]
+      },
+      "dark-outline-variant": {
+        "role": "neutral",
+        "displayName": "Dark Outline Variant",
+        "canonical": "#1e2b3a",
+        "tonalRamp": ["#131d28", "#1e2b3a", "#2e4054", "#445a72", "#627a94", "#879cb3", "#b4c3d3", "#e5ebf1"]
+      },
+      "online-signal-dark": {
+        "role": "tertiary",
+        "displayName": "Online Signal Dark",
+        "canonical": "#4ade80",
+        "tonalRamp": ["#0b381b", "#135c2d", "#1d8542", "#2bb35b", "#4ade80", "#76e8a0", "#aaeec4", "#e3faec"]
+      },
+      "online-text-dark": {
+        "role": "tertiary",
+        "displayName": "Online Text Dark",
+        "canonical": "#6ee7a0",
+        "tonalRamp": ["#0d381e", "#175e33", "#23874b", "#35b066", "#53cf84", "#6ee7a0", "#a6f2c4", "#e3fbf0"]
+      },
+      "avatar-sapphire": {
+        "role": "primary",
+        "displayName": "Avatar Sapphire",
+        "canonical": "#1e64d8",
+        "tonalRamp": ["#092047", "#113878", "#194ea6", "#1e64d8", "#4784e8", "#7aa7f0", "#b2ccf7", "#e7f0fd"]
+      },
+      "avatar-teal": {
+        "role": "tertiary",
+        "displayName": "Avatar Deep Teal",
+        "canonical": "#0f766e",
+        "tonalRamp": ["#052926", "#094742", "#0c615a", "#0f766e", "#289990", "#5bbfb6", "#9bdcd6", "#e0f6f4"]
+      },
+      "avatar-amber": {
+        "role": "tertiary",
+        "displayName": "Avatar Amber-Ochre",
+        "canonical": "#b45309",
+        "tonalRamp": ["#3d1c03", "#693005", "#8f4207", "#b45309", "#d67222", "#e89858", "#f4c39b", "#fcede0"]
+      },
+      "avatar-indigo": {
+        "role": "secondary",
+        "displayName": "Avatar Royal Indigo",
+        "canonical": "#6d28d9",
+        "tonalRamp": ["#250d4a", "#401780", "#5720ad", "#6d28d9", "#8a50e6", "#aa80ed", "#ceb4f5", "#efe6fc"]
+      },
+      "avatar-rose": {
+        "role": "tertiary",
+        "displayName": "Avatar Deep Rose",
+        "canonical": "#be185d",
+        "tonalRamp": ["#420820", "#700e37", "#99134b", "#be185d", "#db4080", "#ea75a5", "#f4afc9", "#fce6ef"]
+      },
+      "avatar-forest": {
+        "role": "tertiary",
+        "displayName": "Avatar Forest Green",
+        "canonical": "#2e7d32",
+        "tonalRamp": ["#0f2b10", "#1b4a1d", "#246328", "#2e7d32", "#4c9e50", "#78bd7b", "#add9af", "#e5f5e6"]
+      },
+      "avatar-cerulean": {
+        "role": "secondary",
+        "displayName": "Avatar Cerulean",
+        "canonical": "#0369a1",
+        "tonalRamp": ["#012336", "#023d5e", "#025380", "#0369a1", "#1c89c7", "#52addf", "#96d0f0", "#e0f2fc"]
+      },
+      "avatar-violet": {
+        "role": "secondary",
+        "displayName": "Avatar Violet",
+        "canonical": "#9333ea",
+        "tonalRamp": ["#321052", "#561c8c", "#7426bd", "#9333ea", "#ab5cf0", "#c38cf5", "#dcc0fa", "#f4ebfe"]
+      },
+      "media-scrim": {
+        "role": "neutral",
+        "displayName": "Media Pill Scrim",
+        "canonical": "rgba(0, 0, 0, 0.56)",
+        "tonalRamp": ["#0a0a0a", "#1f1f1f", "#383838", "#575757", "#7a7a7a", "#a3a3a3", "#cfcfcf", "#f5f5f5"]
+      },
+      "media-seen-tick": {
+        "role": "tertiary",
+        "displayName": "Media Seen Tick",
+        "canonical": "#8ce99a",
+        "tonalRamp": ["#113b18", "#1e6329", "#2d8f3c", "#42ba54", "#66d176", "#8ce99a", "#baf3c3", "#e9fced"]
+      }
+    },
+    "typographyMeta": {
+      "headline-medium": { "displayName": "Headline Medium", "purpose": "Brand wordmark on AuthScreen." },
+      "title-large": { "displayName": "Title Large", "purpose": "Sheet headers, peer security header, drawer username." },
+      "title-medium": { "displayName": "Title Medium", "purpose": "Contact titles, active peer name, search pill placeholder." },
+      "title-small": { "displayName": "Title Small", "purpose": "Attachment file names and shareable UID readout." },
+      "body-large": { "displayName": "Body Large", "purpose": "Message bubble copy, composer input, search field, sheet actions." },
+      "body-medium": { "displayName": "Body Medium", "purpose": "Conversation preview snippets, descriptions, sheet key-value rows." },
+      "body-small": { "displayName": "Body Small", "purpose": "Chat top bar subtitle, pinned/reply snippets, E2EE notices." },
+      "label-large": { "displayName": "Label Large", "purpose": "Primary action buttons and drawer switch labels." },
+      "label-medium": { "displayName": "Label Medium", "purpose": "Date separator pills, reaction counts, reply/pin labels, connection strip (tnum)." },
+      "label-small": { "displayName": "Label Small", "purpose": "Corner-tucked bubble timestamps, edited markers, list timestamps, drawer version badge (tnum)." },
+      "mono": { "displayName": "Monospace", "purpose": "Shareable UIDs, ECDH key fingerprints, Message Info timestamps, inline code spans." }
+    },
+    "shadows": [
+      { "name": "bubble-micro-lift", "value": "0 0.5px 1.5px rgba(15, 23, 42, 0.08)", "purpose": "0.5dp shadowElevation on incoming/outgoing message bubbles." },
+      { "name": "top-bar-tonal", "value": "0 1px 0 rgba(196, 199, 197, 0.5)", "purpose": "1dp tonalElevation + 0.5dp hairline divider anchoring the Chat top app bar." },
+      { "name": "fab-elevation", "value": "0 4px 12px rgba(11, 87, 208, 0.16)", "purpose": "Material 3 ExtendedFloatingActionButton resting shadow above scrolling chat list." },
+      { "name": "media-pill-scrim", "value": "0 0 0 0 rgba(0, 0, 0, 0.56)", "purpose": "Translucent dark pill overlay inside photo bubbles ensuring white timestamp contrast." }
+    ],
+    "motion": [
+      { "name": "screen-slide", "value": "240ms linear-out-slow-in + 180ms/160ms fade", "purpose": "AnimatedContent horizontal slide+fade between PEOPLE and CHAT screens (SafeMessApp.kt)." },
+      { "name": "strip-expand", "value": "expandVertically + fadeIn / shrinkVertically + fadeOut", "purpose": "Collapsible offline strip, thread search pill, pinned bar, and reply/edit strip." },
+      { "name": "scroll-fab-scale", "value": "scaleIn + fadeIn / scaleOut + fadeOut", "purpose": "Scroll-to-bottom SmallFloatingActionButton entrance and exit." },
+      { "name": "micro-spring-bouncy", "value": "spring(dampingRatio = MediumBouncy)", "purpose": "Active reaction chip scale (1.0 -> 1.05) and composer send button scale (0.92 -> 1.0)." },
+      { "name": "list-item-animate", "value": "Modifier.animateItem()", "purpose": "Smooth LazyColumn bubble insertion and reordering in ChatScreen." }
+    ],
+    "breakpoints": [
+      { "name": "auth-form-max", "value": "420px", "purpose": "Max width constraint for centered AuthScreen form across phones and landscape." },
+      { "name": "drawer-width", "value": "310px", "purpose": "Fixed width of ModalDrawerSheet on People screen." },
+      { "name": "bubble-max-width", "value": "312px", "purpose": "Max width constraint on incoming and outgoing chat bubbles." },
+      { "name": "media-max-size", "value": "260px x 320px", "purpose": "Photo attachment bounds (160dp min width, 0.65-1.75 aspect clamp)." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Top Search Pill Bar",
+      "kind": "nav",
+      "refersTo": "top-search-pill",
+      "description": "50dp pill top bar on ChatsScreen housing menu trigger, clickable search bar, and 32dp user avatar.",
+      "html": "<div class=\"ds-search-pill\"><button class=\"ds-icon-btn\" aria-label=\"Open navigation menu\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z\"/></svg></button><button class=\"ds-search-trigger\"><span class=\"ds-search-title\">safeMess</span><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z\"/></svg></button><button class=\"ds-avatar-btn\" aria-label=\"Account menu\"><span class=\"ds-avatar-sm\">V</span></button></div>",
+      "css": ".ds-search-pill { display: flex; align-items: center; min-height: 50px; padding: 0 4px; border-radius: 9999px; background: #e9eef6; color: #444746; font-family: Roboto, system-ui, sans-serif; width: 100%; max-width: 380px; } .ds-icon-btn { width: 48px; height: 48px; border: none; border-radius: 9999px; background: transparent; color: #444746; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.16s; } .ds-icon-btn:hover, .ds-icon-btn:focus-visible { background: rgba(31,31,31,0.06); outline: none; } .ds-search-trigger { flex: 1; min-height: 48px; border: none; border-radius: 9999px; background: transparent; color: #444746; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: 16px; font-weight: 600; cursor: pointer; } .ds-search-trigger:hover { background: rgba(31,31,31,0.04); } .ds-avatar-btn { width: 48px; height: 48px; border: none; border-radius: 9999px; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-avatar-sm { width: 32px; height: 32px; border-radius: 9999px; background: #1e64d8; color: #ffffff; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }"
+    },
+    {
+      "name": "Conversation List Row",
+      "kind": "card",
+      "refersTo": "conversation-row",
+      "description": "Edge-to-edge 74dp contact row with 50dp avatar, online dot, tabular timestamp, read ticks, and 80dp inset divider.",
+      "html": "<div class=\"ds-chat-row-wrap\"><div class=\"ds-chat-row\" tabindex=\"0\"><div class=\"ds-avatar-lg\">A<span class=\"ds-online-dot\"></span></div><div class=\"ds-row-body\"><div class=\"ds-row-top\"><span class=\"ds-peer-name\">ananya</span><span class=\"ds-row-meta\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"#0b57d0\"><path d=\"M18 7l-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41L6 19l1.41-1.41L1.83 12 .41 13.41z\"/></svg><span>14:22</span></span></div><div class=\"ds-row-preview\">You: Keys verified on both phones</div></div></div><div class=\"ds-row-divider\"></div></div>",
+      "css": ".ds-chat-row-wrap { background: #ffffff; font-family: Roboto, system-ui, sans-serif; width: 100%; max-width: 380px; } .ds-chat-row { display: flex; align-items: center; min-height: 74px; padding: 10px 16px; gap: 14px; cursor: pointer; transition: background 0.15s; } .ds-chat-row:hover, .ds-chat-row:focus-visible { background: #f8fafd; outline: none; } .ds-avatar-lg { position: relative; width: 50px; height: 50px; border-radius: 9999px; background: #0f766e; color: #ffffff; font-size: 20px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; } .ds-online-dot { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border-radius: 9999px; background: #16a34a; border: 2px solid #ffffff; } .ds-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .ds-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-peer-name { font-size: 16px; font-weight: 600; color: #1f1f1f; } .ds-row-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #444746; font-variant-numeric: tabular-nums; } .ds-row-preview { font-size: 14px; color: #444746; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-row-divider { height: 0.5px; margin-left: 80px; background: rgba(196, 199, 197, 0.5); }"
+    },
+    {
+      "name": "Extended Start-Chat FAB",
+      "kind": "button",
+      "refersTo": "fab-start-chat",
+      "description": "Primary 16dp-rounded Material 3 ExtendedFloatingActionButton anchored bottom-end on ChatsScreen.",
+      "html": "<button class=\"ds-fab\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z\"/></svg><span>Start chat</span></button>",
+      "css": ".ds-fab { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 18px; border: none; border-radius: 16px; background: #d3e3fd; color: #041e49; font-family: Roboto, system-ui, sans-serif; font-size: 14px; font-weight: 500; box-shadow: 0 4px 12px rgba(11, 87, 208, 0.16); cursor: pointer; transition: transform 0.16s, filter 0.16s; } .ds-fab:hover { filter: brightness(0.97); transform: translateY(-1px); } .ds-fab:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; } .ds-fab:active { transform: scale(0.97); }"
+    },
+    {
+      "name": "Outgoing Grouped Bubble",
+      "kind": "custom",
+      "refersTo": "bubble-outgoing",
+      "description": "Asymmetric outgoing bubble (18dp outer, 4dp bottom-right tail) with corner-tucked timestamp and seen ticks.",
+      "html": "<div class=\"ds-bubble-out\"><div class=\"ds-bubble-text\">End-to-end encrypted with <code class=\"ds-code\">AES-256-GCM</code></div><div class=\"ds-bubble-meta\"><span>14:22</span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"#0b57d0\"><path d=\"M18 7l-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41L6 19l1.41-1.41L1.83 12 .41 13.41z\"/></svg></div></div>",
+      "css": ".ds-bubble-out { max-width: 312px; background: #d3e3fd; color: #041e49; padding: 8px 12px; border-radius: 18px 18px 4px 18px; box-shadow: 0 0.5px 1.5px rgba(15, 23, 42, 0.08); font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; gap: 4px; } .ds-bubble-text { font-size: 15.5px; line-height: 21px; } .ds-code { font-family: ui-monospace, monospace; background: rgba(0,0,0,0.07); padding: 1px 4px; border-radius: 4px; font-size: 13.5px; } .ds-bubble-meta { display: flex; justify-content: flex-end; align-items: center; gap: 3px; font-size: 11px; color: #163d6b; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Incoming Grouped Bubble",
+      "kind": "custom",
+      "refersTo": "bubble-incoming",
+      "description": "Asymmetric incoming bubble (18dp outer, 4dp bottom-left tail) with nested quoted reply block.",
+      "html": "<div class=\"ds-bubble-in\"><div class=\"ds-quote-block\"><span class=\"ds-quote-bar\"></span><div class=\"ds-quote-text\"><span class=\"ds-quote-who\">You</span><span class=\"ds-quote-snippet\">Meet at 6 near the gate?</span></div></div><div class=\"ds-bubble-text\">On my way now</div><div class=\"ds-bubble-meta-in\">14:21</div></div>",
+      "css": ".ds-bubble-in { max-width: 312px; background: #ffffff; color: #1f1f1f; padding: 8px 12px; border-radius: 18px 18px 18px 4px; box-shadow: 0 0.5px 1.5px rgba(15, 23, 42, 0.08); font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; gap: 4px; } .ds-quote-block { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(11, 87, 208, 0.08); } .ds-quote-bar { width: 3px; height: 28px; border-radius: 2px; background: #0b57d0; flex-shrink: 0; } .ds-quote-text { display: flex; flex-direction: column; min-width: 0; } .ds-quote-who { font-size: 12px; font-weight: 500; color: #0b57d0; } .ds-quote-snippet { font-size: 12.5px; color: #444746; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-bubble-meta-in { text-align: right; font-size: 11px; color: #444746; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Docked Pill Composer",
+      "kind": "input",
+      "refersTo": "composer-pill",
+      "description": "Docked message input bar with attach icon, 24dp-rounded input pill, and circular primary send button.",
+      "html": "<div class=\"ds-composer\"><button class=\"ds-composer-icon\" aria-label=\"Attach photo or file\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5a2.5 2.5 0 0 0 5 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z\"/></svg></button><input class=\"ds-composer-input\" type=\"text\" placeholder=\"Message\" value=\"Encrypted ping\" /><button class=\"ds-send-btn\" aria-label=\"Send message\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M2.01 21L23 12 2.01 3 2 10l15 2-15 2z\"/></svg></button></div>",
+      "css": ".ds-composer { display: flex; align-items: flex-end; gap: 6px; padding: 6px; background: #f0f4f9; font-family: Roboto, system-ui, sans-serif; width: 100%; max-width: 380px; } .ds-composer-icon { width: 48px; height: 48px; border: none; border-radius: 9999px; background: transparent; color: #444746; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-composer-icon:hover { background: rgba(31,31,31,0.06); } .ds-composer-input { flex: 1; min-height: 46px; border: none; border-radius: 24px; background: #e9eef6; color: #1f1f1f; padding: 11px 16px; font-size: 15.5px; outline: none; } .ds-composer-input:focus-visible { box-shadow: inset 0 0 0 1.5px #0b57d0; } .ds-send-btn { width: 42px; height: 42px; margin: 3px; border: none; border-radius: 9999px; background: #0b57d0; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); } .ds-send-btn:hover { transform: scale(1.05); } .ds-send-btn:active { transform: scale(0.92); }"
+    },
+    {
+      "name": "Reaction Chip (Active & Default)",
+      "kind": "chip",
+      "refersTo": "reaction-chip",
+      "description": "Spring-scaled emoji reaction pills tucked beneath message bubbles.",
+      "html": "<div class=\"ds-chip-row\"><button class=\"ds-chip ds-chip-active\"><span>👍</span><span>2</span></button><button class=\"ds-chip\"><span>🔥</span><span>1</span></button></div>",
+      "css": ".ds-chip-row { display: inline-flex; gap: 5px; font-family: Roboto, system-ui, sans-serif; } .ds-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: none; border-radius: 9999px; background: #e9eef6; color: #444746; font-size: 12px; font-weight: 500; cursor: pointer; transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.15s; } .ds-chip:hover { filter: brightness(0.96); } .ds-chip-active { background: #d3e3fd; color: #041e49; transform: scale(1.05); }"
+    },
+    {
+      "name": "Primary Auth CTA Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "52dp-tall pill CTA used on the authentication screen.",
+      "html": "<button class=\"ds-btn-primary\">Sign in</button>",
+      "css": ".ds-btn-primary { width: 100%; max-width: 340px; height: 52px; padding: 0 24px; border: none; border-radius: 26px; background: #0b57d0; color: #ffffff; font-family: Roboto, system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0.1px; cursor: pointer; transition: filter 0.15s, transform 0.12s; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; } .ds-btn-primary:active { transform: scale(0.98); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Quiet Encrypted Craft",
+    "overview": "safeMess is a native Android end-to-end encrypted messenger built in Jetpack Compose and Material 3, marrying Google Messages' Material You surface clarity with Telegram's high-velocity conversation ergonomics. Rather than wrapping messaging behind security theater or boxed cards, the visual language treats encryption as silent infrastructure: everyday conversations open directly to full-bleed, scannable contact rows and calm tinted speech bubbles, while key fingerprints, shareable UIDs, server endpoints, and APK updates live one tap away inside modal sheets and the navigation drawer.\n\nEvery surface rejects decorative 1dp box borders, emoji chrome icons, and Slack-style left gutters in favor of tonal surface stepping, hairline inset dividers, asymmetric grouped message tails, and crisp 24dp vector iconography (`SafeMessIcons`). Light mode anchors on crisp white and cool sapphire-tinted containers; dark mode shifts to a low-glare obsidian-slate hierarchy inspired by Telegram Night, with full Android 12+ (`API 31+`) Dynamic Color support adapting the same tonal relationships to the user's wallpaper.",
+    "keyCharacteristics": [
+      "Material You dynamic color (`dynamicLightColorScheme` / `dynamicDarkColorScheme`) on Android 12+, with a calm Android Sapphire light palette and Obsidian Slate dark fallback.",
+      "Full-bleed edge-to-edge layout respecting status bar, navigation bar, display cutout, and IME keyboard insets.",
+      "Zero 1dp card borders; depth relies on five stepped Material 3 surface containers and `0.5dp` hairline dividers inset `80dp` under contact rows.",
+      "Asymmetric grouped speech bubbles (`18dp` outer corners, `5dp` stacked inner corners, `4dp` sharp tail corner) with corner-tucked tabular timestamps and ✓/✓✓ delivery states.",
+      "Native Android controls throughout: top search pill bar, `310dp` modal navigation drawer, collapsing extended FAB, docked pill composer, and modal bottom sheets."
+    ],
+    "rules": [
+      {
+        "name": "The Silent Accent Rule",
+        "body": "Saturated primary blue appears only on interactive commitments—send button, primary CTAs, active chips, seen ticks, and reply bars—never as decorative chrome or multi-color card strips.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tonal Separation Rule",
+        "body": "Adjacent regions separate through stepped `surfaceContainer*` values or `0.5dp` 50%-alpha hairlines rather than heavy borders.",
+        "section": "colors"
+      },
+      {
+        "name": "The Dynamic Parity Rule",
+        "body": "On Android 12+, `LocalMessengerColors` derives `chatCanvas`, `outgoingBubble`, `outgoingMeta`, `datePillBg`, and `hairlineDivider` dynamically from `MaterialTheme.colorScheme` so wallpaper theming preserves bubble contrast and legibility.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Time Rule",
+        "body": "`labelMedium` and `labelSmall` enforce `fontFeatureSettings = \"tnum\"` so timestamps, message counters, and receipt rows align without horizontal jitter during live updates.",
+        "section": "typography"
+      },
+      {
+        "name": "The Inset Hairline Rule",
+        "body": "Conversation list dividers (`0.5dp`) start at `80dp` (`16dp` row padding + `50dp` avatar + `14dp` gap) so lines begin directly under contact text and never slice beneath circular avatars.",
+        "section": "layout"
+      },
+      {
+        "name": "The No-Border Layering Rule",
+        "body": "Never wrap chat rows, auth forms, or setting groups in `1dp` stroked cards; establish containment solely through `surfaceContainer*` tonal steps and `0.5dp` inset hairlines.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Asymmetric Tail Rule",
+        "body": "Only the final bubble in an uninterrupted same-sender sequence drops its bottom-inner corner to `4dp`, visually chaining multi-message bursts into a single conversational turn.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do use `MaterialTheme.colorScheme` and `LocalMessengerColors.current` so every screen honors both Android 12+ Dynamic Color and the Light / Obsidian-Slate Dark theme switch.",
+      "Do keep `48dp` minimum touch targets on every icon button, copyable detail row, reaction pill, and drawer action.",
+      "Do express conversational grouping through asymmetric bubble corners (`18dp` outer, `5dp` stacked inner, `4dp` final tail) and `2dp` vs `7dp` vertical gaps.",
+      "Do apply `fontFeatureSettings = \"tnum\"` on timestamps and counters, and `FontFamily.Monospace` on UIDs, key fingerprints, and inline `` `code` `` spans.",
+      "Do use `SafeMessIcons` (`ImageVector`) for all UI chrome icons and reserve emoji strictly for user message content and message reactions."
+    ],
+    "donts": [
+      "Don't add `1dp` box borders or card outlines around chat rows, auth forms, or message groups; rely on `surfaceContainer*` tonal stepping and `0.5dp` inset hairlines.",
+      "Don't stretch `HorizontalDivider` under contact avatars in the chat list; always inset `80dp` (`padding(start = 80.dp)`) to align with the contact title.",
+      "Don't surface cryptographic details (fingerprints, AES-GCM specs, server URLs) on the main conversation list; keep them inside `PeerSecuritySheet`, `MessageInfoBottomSheet`, and the drawer.",
+      "Don't hardcode screen-level top/bottom spacing in place of `statusBarsPadding()`, `navigationBarsPadding()`, `imePadding()`, and `displayCutout` insets.",
+      "Don't exceed `312dp` max width on chat bubbles or `420dp` max width on the auth form so line lengths stay comfortable across phones and landscape orientations."
+    ]
+  }
+}

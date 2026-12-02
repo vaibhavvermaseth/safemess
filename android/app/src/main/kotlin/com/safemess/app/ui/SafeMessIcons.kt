@@ -3,12 +3,13 @@ package com.safemess.app.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object SafeMessIcons {
 
-    private fun icon(name: String, pathData: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector {
+    private fun icon(name: String, pathData: PathBuilder.() -> Unit): ImageVector {
         return ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black), pathBuilder = pathData)
         }.build()
@@ -65,6 +66,16 @@ object SafeMessIcons {
             moveTo(15.1f, 8f); horizontalLineTo(8.9f); verticalLineTo(6f)
             curveTo(8.9f, 4.29f, 10.29f, 2.9f, 12f, 2.9f)
             reflectiveCurveTo(15.1f, 4.29f, 15.1f, 6f); verticalLineTo(8f); close()
+        }
+    }
+
+    val VerifiedUser: ImageVector by lazy {
+        icon("VerifiedUser") {
+            moveTo(12f, 1f); lineTo(3f, 5f); verticalLineTo(11f)
+            curveTo(3f, 16.55f, 6.84f, 21.74f, 12f, 23f)
+            curveTo(17.16f, 21.74f, 21f, 16.55f, 21f, 11f); verticalLineTo(5f); close()
+            moveTo(10f, 17f); lineTo(6f, 13f); lineTo(7.41f, 11.59f)
+            lineTo(10f, 14.17f); lineTo(16.59f, 7.58f); lineTo(18f, 9f); close()
         }
     }
 
@@ -211,6 +222,165 @@ object SafeMessIcons {
             moveTo(5f, 20f); horizontalLineTo(19f); verticalLineTo(18f); horizontalLineTo(5f); close()
             moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(3f); horizontalLineTo(9f)
             verticalLineTo(9f); horizontalLineTo(5f); lineTo(12f, 16f); close()
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        icon("Add") {
+            moveTo(19f, 13f); horizontalLineTo(13f); verticalLineTo(19f); horizontalLineTo(11f)
+            verticalLineTo(13f); horizontalLineTo(5f); verticalLineTo(11f); horizontalLineTo(11f)
+            verticalLineTo(5f); horizontalLineTo(13f); verticalLineTo(11f); horizontalLineTo(19f); close()
+        }
+    }
+
+    val PersonAdd: ImageVector by lazy {
+        icon("PersonAdd") {
+            moveTo(15f, 12f); curveTo(17.21f, 12f, 19f, 10.21f, 19f, 8f)
+            reflectiveCurveTo(17.21f, 4f, 15f, 4f); reflectiveCurveTo(11f, 5.79f, 11f, 8f)
+            reflectiveCurveTo(12.79f, 12f, 15f, 12f); close()
+            moveTo(6f, 10f); verticalLineTo(7f); horizontalLineTo(4f); verticalLineTo(10f)
+            horizontalLineTo(1f); verticalLineTo(12f); horizontalLineTo(4f); verticalLineTo(15f)
+            horizontalLineTo(6f); verticalLineTo(12f); horizontalLineTo(9f); verticalLineTo(10f); close()
+            moveTo(15f, 14f); curveTo(12.33f, 14f, 7f, 15.34f, 7f, 18f)
+            verticalLineTo(20f); horizontalLineTo(23f); verticalLineTo(18f)
+            curveTo(23f, 15.34f, 17.67f, 14f, 15f, 14f); close()
+        }
+    }
+
+    val Reply: ImageVector by lazy {
+        icon("Reply") {
+            moveTo(10f, 9f); verticalLineTo(5f); lineTo(3f, 12f); lineTo(10f, 19f); verticalLineTo(14.9f)
+            curveTo(15f, 14.9f, 18.5f, 16.5f, 21f, 20f)
+            curveTo(20f, 15f, 17f, 10f, 10f, 9f); close()
+        }
+    }
+
+    val ContentCopy: ImageVector by lazy {
+        icon("ContentCopy") {
+            moveTo(16f, 1f); horizontalLineTo(4f); curveTo(2.9f, 1f, 2f, 1.9f, 2f, 3f)
+            verticalLineTo(17f); horizontalLineTo(4f); verticalLineTo(3f); horizontalLineTo(16f); close()
+            moveTo(19f, 5f); horizontalLineTo(8f); curveTo(6.9f, 5f, 6f, 5.9f, 6f, 7f)
+            verticalLineTo(21f); curveTo(6f, 22.1f, 6.9f, 23f, 8f, 23f); horizontalLineTo(19f)
+            curveTo(20.1f, 23f, 21f, 22.1f, 21f, 21f); verticalLineTo(7f)
+            curveTo(21f, 5.9f, 20.1f, 5f, 19f, 5f); close()
+            moveTo(19f, 21f); horizontalLineTo(8f); verticalLineTo(7f); horizontalLineTo(19f); close()
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        icon("Info") {
+            moveTo(12f, 2f); curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f); reflectiveCurveTo(6.48f, 22f, 12f, 22f)
+            reflectiveCurveTo(22f, 17.52f, 22f, 12f); reflectiveCurveTo(17.52f, 2f, 12f, 2f); close()
+            moveTo(13f, 17f); horizontalLineTo(11f); verticalLineTo(11f); horizontalLineTo(13f); close()
+            moveTo(13f, 9f); horizontalLineTo(11f); verticalLineTo(7f); horizontalLineTo(13f); close()
+        }
+    }
+
+    val PushPin: ImageVector by lazy {
+        icon("PushPin") {
+            moveTo(16f, 12f); verticalLineTo(4f); horizontalLineTo(17f); verticalLineTo(2f)
+            horizontalLineTo(7f); verticalLineTo(4f); horizontalLineTo(8f); verticalLineTo(12f)
+            lineTo(6f, 14f); verticalLineTo(16f); horizontalLineTo(11.2f); verticalLineTo(22f)
+            horizontalLineTo(12.8f); verticalLineTo(16f); horizontalLineTo(18f); verticalLineTo(14f); close()
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        icon("Check") {
+            moveTo(9f, 16.17f); lineTo(4.83f, 12f); lineTo(3.41f, 13.41f)
+            lineTo(9f, 19f); lineTo(21f, 7f); lineTo(19.59f, 5.59f); close()
+        }
+    }
+
+    val DoneAll: ImageVector by lazy {
+        icon("DoneAll") {
+            moveTo(18f, 7f); lineTo(16.59f, 5.59f); lineTo(10.25f, 11.93f); lineTo(11.66f, 13.34f); close()
+            moveTo(22.24f, 5.59f); lineTo(11.66f, 16.17f); lineTo(7.48f, 12f); lineTo(6.07f, 13.41f)
+            lineTo(11.66f, 19f); lineTo(23.66f, 7f); close()
+            moveTo(0.41f, 13.41f); lineTo(6f, 19f); lineTo(7.41f, 17.59f); lineTo(1.83f, 12f); close()
+        }
+    }
+
+    val KeyboardArrowDown: ImageVector by lazy {
+        icon("KeyboardArrowDown") {
+            moveTo(7.41f, 8.59f); lineTo(12f, 13.17f); lineTo(16.59f, 8.59f)
+            lineTo(18f, 10f); lineTo(12f, 16f); lineTo(6f, 10f); close()
+        }
+    }
+
+    val Visibility: ImageVector by lazy {
+        icon("Visibility") {
+            moveTo(12f, 4.5f); curveTo(7f, 4.5f, 2.73f, 7.61f, 1f, 12f)
+            curveTo(2.73f, 16.39f, 7f, 19.5f, 12f, 19.5f); reflectiveCurveTo(21.27f, 16.39f, 23f, 12f)
+            curveTo(21.27f, 7.61f, 17f, 4.5f, 12f, 4.5f); close()
+            moveTo(12f, 17f); curveTo(9.24f, 17f, 7f, 14.76f, 7f, 12f)
+            reflectiveCurveTo(9.24f, 7f, 12f, 7f); reflectiveCurveTo(17f, 9.24f, 17f, 12f)
+            reflectiveCurveTo(14.76f, 17f, 12f, 17f); close()
+            moveTo(12f, 9f); curveTo(10.34f, 9f, 9f, 10.34f, 9f, 12f)
+            reflectiveCurveTo(10.34f, 15f, 12f, 15f); reflectiveCurveTo(15f, 13.66f, 15f, 12f)
+            reflectiveCurveTo(13.66f, 9f, 12f, 9f); close()
+        }
+    }
+
+    val VisibilityOff: ImageVector by lazy {
+        icon("VisibilityOff") {
+            moveTo(12f, 7f); curveTo(14.76f, 7f, 17f, 9.24f, 17f, 12f)
+            curveTo(17f, 12.65f, 16.87f, 13.26f, 16.64f, 13.83f); lineTo(19.56f, 16.75f)
+            curveTo(21.07f, 15.49f, 22.26f, 13.86f, 23f, 12f)
+            curveTo(21.27f, 7.61f, 17f, 4.5f, 12f, 4.5f)
+            curveTo(10.6f, 4.5f, 9.26f, 4.75f, 8.01f, 5.2f); lineTo(10.17f, 7.36f)
+            curveTo(10.74f, 7.13f, 11.35f, 7f, 12f, 7f); close()
+            moveTo(2f, 4.27f); lineTo(4.28f, 6.55f); lineTo(4.74f, 7.01f)
+            curveTo(3.08f, 8.3f, 1.78f, 10.02f, 1f, 12f)
+            curveTo(2.73f, 16.39f, 7f, 19.5f, 12f, 19.5f)
+            curveTo(13.55f, 19.5f, 15.03f, 19.2f, 16.38f, 18.66f); lineTo(16.8f, 19.08f)
+            lineTo(19.73f, 22f); lineTo(21f, 20.73f); lineTo(3.27f, 3f); close()
+            moveTo(7.53f, 9.8f); lineTo(9.08f, 11.35f)
+            curveTo(9.03f, 11.56f, 9f, 11.78f, 9f, 12f)
+            curveTo(9f, 13.66f, 10.34f, 15f, 12f, 15f)
+            curveTo(12.22f, 15f, 12.44f, 14.97f, 12.65f, 14.92f); lineTo(14.2f, 16.47f)
+            curveTo(13.53f, 16.8f, 12.79f, 17f, 12f, 17f)
+            curveTo(9.24f, 17f, 7f, 14.76f, 7f, 12f)
+            curveTo(7f, 11.21f, 7.2f, 10.47f, 7.53f, 9.8f); close()
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        icon("Settings") {
+            moveTo(19.14f, 12.94f); curveTo(19.18f, 12.64f, 19.2f, 12.33f, 19.2f, 12f)
+            reflectiveCurveTo(19.18f, 11.36f, 19.14f, 11.06f); lineTo(21.16f, 9.48f)
+            curveTo(21.34f, 9.34f, 21.39f, 9.07f, 21.28f, 8.87f); lineTo(19.36f, 5.55f)
+            curveTo(19.24f, 5.33f, 18.99f, 5.26f, 18.77f, 5.33f); lineTo(16.38f, 6.29f)
+            curveTo(15.88f, 5.91f, 15.35f, 5.59f, 14.76f, 5.35f); lineTo(14.4f, 2.81f)
+            curveTo(14.36f, 2.57f, 14.16f, 2.4f, 13.92f, 2.4f); horizontalLineTo(10.08f)
+            curveTo(9.84f, 2.4f, 9.64f, 2.57f, 9.6f, 2.81f); lineTo(9.24f, 5.35f)
+            curveTo(8.65f, 5.59f, 8.12f, 5.92f, 7.62f, 6.29f); lineTo(5.23f, 5.33f)
+            curveTo(5.01f, 5.25f, 4.76f, 5.33f, 4.64f, 5.55f); lineTo(2.72f, 8.87f)
+            curveTo(2.6f, 9.08f, 2.66f, 9.34f, 2.84f, 9.48f); lineTo(4.86f, 11.06f)
+            curveTo(4.82f, 11.36f, 4.8f, 11.69f, 4.8f, 12f); reflectiveCurveTo(4.82f, 12.64f, 4.86f, 12.94f)
+            lineTo(2.84f, 14.52f); curveTo(2.66f, 14.66f, 2.61f, 14.93f, 2.72f, 15.13f)
+            lineTo(4.64f, 18.45f); curveTo(4.76f, 18.67f, 5.01f, 18.74f, 5.23f, 18.67f)
+            lineTo(7.62f, 17.71f); curveTo(8.12f, 18.09f, 8.65f, 18.41f, 9.24f, 18.65f)
+            lineTo(9.6f, 21.19f); curveTo(9.64f, 21.43f, 9.84f, 21.6f, 10.08f, 21.6f)
+            horizontalLineTo(13.92f); curveTo(14.16f, 21.6f, 14.36f, 21.43f, 14.4f, 21.19f)
+            lineTo(14.76f, 18.65f); curveTo(15.35f, 18.41f, 15.88f, 18.09f, 16.38f, 17.71f)
+            lineTo(18.77f, 18.67f); curveTo(18.99f, 18.75f, 19.24f, 18.67f, 19.36f, 18.45f)
+            lineTo(21.28f, 15.13f); curveTo(21.4f, 14.92f, 21.34f, 14.66f, 21.16f, 14.52f); close()
+            moveTo(12f, 15.6f); curveTo(10.02f, 15.6f, 8.4f, 13.98f, 8.4f, 12f)
+            reflectiveCurveTo(10.02f, 8.4f, 12f, 8.4f); reflectiveCurveTo(15.6f, 10.02f, 15.6f, 12f)
+            reflectiveCurveTo(13.98f, 15.6f, 12f, 15.6f); close()
+        }
+    }
+
+    val ChatBubbleOutline: ImageVector by lazy {
+        icon("ChatBubbleOutline") {
+            moveTo(20f, 2f); horizontalLineTo(4f)
+            curveTo(2.9f, 2f, 2f, 2.9f, 2f, 4f); verticalLineTo(22f)
+            lineTo(6f, 18f); horizontalLineTo(20f)
+            curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f); verticalLineTo(4f)
+            curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f); close()
+            moveTo(20f, 16f); horizontalLineTo(6f); lineTo(4f, 18f)
+            verticalLineTo(4f); horizontalLineTo(20f); close()
         }
     }
 }

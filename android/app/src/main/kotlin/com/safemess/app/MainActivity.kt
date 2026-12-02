@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.safemess.app.ui.SafeMessApp
-import com.safemess.app.ui.theme.SafeMessTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,9 +23,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SafeMessTheme(darkTheme = false, dynamicColor = false) {
-                SafeMessApp()
-            }
+            SafeMessApp()
         }
     }
 }

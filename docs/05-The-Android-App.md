@@ -17,9 +17,15 @@ flowchart TD
     BG["SafeMessNotificationService.kt<br/>(Foreground Sticky Service)"] -->|"Background WS + Notifications"| API
 ```
 
-- **[MainActivity.kt](../android/app/src/main/kotlin/com/safemess/app/MainActivity.kt)**: Calls `enableEdgeToEdge()` so status and navigation bars blend cleanly into the app theme, and attaches `SafeMessApp()`.
-- **[SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt)**: Holds `authToken`, `identity`, `sharedSecret`, `webSocket`, reconnect timers, local media caching (`filesDir/media_cache/`), and emits `SafeMessUiState` updates.
-- **[SafeMessApp.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessApp.kt)**: Pure declarative Compose UI (`AuthScreen`, `PeopleScreen`, `ChatScreen`, `ModalNavigationDrawer`, and `availableUpdate` dialog).
+- **[MainActivity.kt](../android/app/src/main/kotlin/com/safemess/app/MainActivity.kt)**: Calls `enableEdgeToEdge()`, installs an uncaught crash-log buffer (`pending_crash_log` uploaded on next launch), and attaches `SafeMessApp()`.
+- **[SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt)**: Holds `authToken`, `identity`, `sharedSecret`, `webSocket`, reconnect timers, persisted `ThemeMode` (`SYSTEM`/`LIGHT`/`DARK`), local `chat_cache` + `media_cache`, `buildChatPreviews()` for instant list previews, and emits `SafeMessUiState` updates.
+- **[SafeMessApp.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessApp.kt) & Modular UI (`ui/screens/`, `ui/components/`, `ui/theme/`)**:
+  - `ui/theme/` ([Color.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Color.kt), [Type.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Type.kt), [Theme.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Theme.kt)): Material You (`dynamicLightColorScheme` / `dynamicDarkColorScheme` on Android 12+) with Sapphire/Obsidian-Slate fallback, `MessengerColors` semantic bubble/canvas/tick tokens, `SafeMessTypography` in `sp` with `tnum` timestamps, and `AvatarPalette`.
+  - [AuthScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/AuthScreen.kt): Edge-to-edge Sign In / Create Account segmented flow, password visibility toggle, IME keyboard actions, and optional Server URL dialog.
+  - [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt): Top Material You search pill bar, `PullToRefreshBox`, borderless `74dp+` Telegram-density rows with `80.dp` inset hairlines, `ExtendedFloatingActionButton`, and `AddByUidBottomSheet`.
+  - [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt): `TopAppBar` with clickable peer security sheet, pinned message bar, date group pills, asymmetric grouped speech bubbles (`18.dp` outer / `5.dp` stacked / `4.dp` tail), corner-tucked timestamps & `DeliveryTickIcon`, spring reaction chips, multi-line pill composer, and `ModalBottomSheet` reaction/action menu.
+  - [DrawerAndDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/DrawerAndDialogs.kt) & [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt): `ModalNavigationDrawer` (`310.dp`), `AccountSecuritySheet`, `PeerSecuritySheet`, `MessageInfoBottomSheet`, `FullScreenImageDialog`, `ChangePasswordDialog`, and `UpdateAvailableDialog`.
+  - Design system tokens and guidelines are documented in [DESIGN.md](../DESIGN.md) and [PRODUCT.md](../PRODUCT.md).
 
 ---
 
@@ -58,9 +64,9 @@ Android aggressively kills background sockets whenever you swipe an app out of R
 
 ## 5.5 Key Design & Bug Fixes Solved in Compose
 
-1. **Full-Bleed Edge-to-Edge Chat & Keyboard Resize**:
-   - `<activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize">` in [AndroidManifest.xml](../android/app/src/main/AndroidManifest.xml#L18-L20) (moving it off `<application>`, where Android ignored it!).
-   - `Scaffold` uses `contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.ime)` so the **Chat Top Bar (peer name & back arrow) stays pinned** under the status bar, the message `LazyColumn` shrinks smoothly, and only the bottom composer + attachment pin rises above the soft keyboard.
+1. **Full-Bleed Edge-to-Edge Chat, Cutouts & Predictive Back**:
+   - `<activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize">` and `android:enableOnBackInvokedCallback="true"` in [AndroidManifest.xml](../android/app/src/main/AndroidManifest.xml).
+   - Screens apply `statusBarsPadding()`, `navigationBarsPadding()`, `imePadding()`, and `displayCutout` horizontal insets so headers stay pinned, the composer rises cleanly above the keyboard, and landscape camera cutouts never clip content. `BackHandler` collapses active search bars before navigating back.
 2. **Self-Updating OTA APK Installer (`v1.2.8`)**:
    - `checkForUpdates()` hits `GET /api/app/version` and compares `info.versionCode > BuildConfig.VERSION_CODE`.
    - `downloadAndInstallUpdate()` checks `canRequestPackageInstalls()` first (opening `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` on Android 8–16 if disabled), downloads `app-release.apk` with live `%` progress (`readTimeout = 180s`) into `cacheDir`, and launches `Intent.ACTION_VIEW` via `FileProvider` ([res/xml/file_paths.xml](../android/app/src/main/res/xml/file_paths.xml)).
