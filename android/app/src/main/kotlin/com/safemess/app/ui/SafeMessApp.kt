@@ -280,9 +280,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
 
                     when (state.screen) {
                         AppScreen.AUTH -> AuthScreen(
-                            serverUrl = state.serverUrl,
                             isBusy = state.isBusy,
-                            onServerUrlChange = vm::updateServerUrl,
                             onLogin = { u, p -> vm.authenticate(u, p, isRegister = false) },
                             onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) }
                         )
@@ -692,9 +690,7 @@ private fun TopHeader(
 
 @Composable
 private fun AuthScreen(
-    serverUrl: String,
     isBusy: Boolean,
-    onServerUrlChange: (String) -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String) -> Unit
 ) {
@@ -720,11 +716,6 @@ private fun AuthScreen(
                 color = palette.textPrimary
             )
 
-            ClayTextField(
-                value = serverUrl,
-                onValueChange = onServerUrlChange,
-                label = "Server URL (e.g. https://....trycloudflare.com)"
-            )
             ClayTextField(value = username, onValueChange = { username = it }, label = "Username")
             ClayTextField(
                 value = password,
