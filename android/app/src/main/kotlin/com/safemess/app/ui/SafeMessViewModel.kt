@@ -1146,13 +1146,20 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun deleteMessage(messageId: Long) {
         if (messageId <= 0L) return
         val state = _uiState.value
+        val removed = state.messages.firstOrNull { it.id == messageId }
+        _uiState.update { s ->
+            s.copy(messages = s.messages.filterNot { it.id == messageId })
+        }
         viewModelScope.launch {
             try {
                 api.deleteMessage(state.serverUrl, authToken, messageId)
-                _uiState.update { s ->
-                    s.copy(messages = s.messages.filterNot { it.id == messageId })
-                }
             } catch (e: Exception) {
+                if (removed != null) {
+                    _uiState.update { s ->
+                        if (s.messages.any { it.id == messageId }) s
+                        else s.copy(messages = (s.messages + removed).sortedBy { it.id })
+                    }
+                }
                 setError(e.message ?: "Failed to delete message")
             }
         }

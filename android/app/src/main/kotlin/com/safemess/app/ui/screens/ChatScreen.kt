@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -417,7 +418,7 @@ fun ChatScreen(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(displayedMessages, key = { idx, msg -> "${idx}_${msg.localKey}" }) { idx, msg ->
+                itemsIndexed(displayedMessages, key = { _, msg -> msg.localKey }) { idx, msg ->
                     val isMine = msg.sender == state.username
                     val prevMsg = if (idx > 0) displayedMessages[idx - 1] else null
                     val nextMsg = if (idx < displayedMessages.lastIndex) displayedMessages[idx + 1] else null
@@ -947,15 +948,18 @@ private fun BubbleContent(
     val shortTs = remember(msg.timestamp) { formatShortTimestamp(msg.timestamp) }
 
     if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
-        val imgBmp = remember(msg.mediaBase64) {
-            runCatching {
-                val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
-                val opts = BitmapFactory.Options().apply {
-                    if (bytes.size > 1_500_000) inSampleSize = 2
-                }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-            }.getOrNull()
+        val imgBmpState = produceState<ImageBitmap?>(initialValue = null, key1 = msg.mediaBase64) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching {
+                    val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
+                    val opts = BitmapFactory.Options().apply {
+                        if (bytes.size > 1_500_000) inSampleSize = 2
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                }.getOrNull()
+            }
         }
+        val imgBmp = imgBmpState.value
         Column(modifier = Modifier.padding(4.dp)) {
             if (quotedTarget != null) {
                 QuotedReplyBlock(
