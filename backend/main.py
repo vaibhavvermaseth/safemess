@@ -327,6 +327,15 @@ class EditMessageRequest(BaseModel):
     iv: str
 
 
+class SendMessageRequest(BaseModel):
+    recipient: str
+    ciphertext: str
+    iv: str
+    is_media: bool = False
+    reply_to_id: Optional[int] = None
+    client_msg_id: Optional[str] = None
+
+
 class ClientLogRequest(BaseModel):
     username: Optional[str] = None
     level: str = "info"
@@ -336,51 +345,47 @@ class ClientLogRequest(BaseModel):
 
 
 class ConnectionManager:
+    """Manages active WebSockets per username, supporting multiple concurrent sessions."""
+
     def __init__(self) -> None:
-        self.active_connections: Dict[str, WebSocket] = {}
-        self.foreground_connections: Dict[str, WebSocket] = {}
+        self.connections: Dict[str, Dict[WebSocket, bool]] = {}
 
     async def connect(self, username: str, websocket: WebSocket, foreground: bool = True) -> None:
         await websocket.accept()
-        previous = self.active_connections.get(username)
-        if previous is not None and previous is not websocket:
-            try:
-                await previous.close(code=1000, reason="Replaced by new connection")
-            except Exception:
-                pass
-        self.active_connections[username] = websocket
-        if foreground:
-            self.foreground_connections[username] = websocket
-        else:
-            self.foreground_connections.pop(username, None)
+        user_sockets = self.connections.setdefault(username, {})
+        user_sockets[websocket] = foreground
 
     def disconnect(self, username: str, websocket: WebSocket) -> None:
-        current = self.active_connections.get(username)
-        if current is websocket:
-            del self.active_connections[username]
-        fg = self.foreground_connections.get(username)
-        if fg is websocket:
-            del self.foreground_connections[username]
+        user_sockets = self.connections.get(username)
+        if not user_sockets:
+            return
+        user_sockets.pop(websocket, None)
+        if not user_sockets:
+            self.connections.pop(username, None)
 
     def is_online(self, username: str) -> bool:
-        websocket = self.foreground_connections.get(username)
-        if websocket is None:
+        user_sockets = self.connections.get(username)
+        if not user_sockets:
             return False
-        return (
-            websocket.client_state == WebSocketState.CONNECTED
-            and websocket.application_state == WebSocketState.CONNECTED
+        return any(
+            fg
+            and ws.client_state == WebSocketState.CONNECTED
+            and ws.application_state == WebSocketState.CONNECTED
+            for ws, fg in list(user_sockets.items())
         )
 
     async def send_personal_json(self, username: str, payload: dict) -> bool:
-        websocket = self.active_connections.get(username)
-        if websocket is None:
+        user_sockets = self.connections.get(username)
+        if not user_sockets:
             return False
-        try:
-            await websocket.send_json(payload)
-            return True
-        except Exception:
-            self.disconnect(username, websocket)
-            return False
+        delivered = False
+        for websocket in list(user_sockets.keys()):
+            try:
+                await websocket.send_json(payload)
+                delivered = True
+            except Exception:
+                self.disconnect(username, websocket)
+        return delivered
 
 
 manager = ConnectionManager()
@@ -1083,6 +1088,129 @@ def get_message_history(
     return {"messages": [_serialize_message(row) for row in rows]}
 
 
+async def _store_and_dispatch_message(
+    sender: str,
+    recipient: str,
+    ciphertext: str,
+    iv: str,
+    is_media: bool = False,
+    reply_to_id: Optional[int] = None,
+    client_msg_id: Optional[str] = None,
+) -> dict:
+    """Validates, stores (deduplicated by client_msg_id), and fans out a message over WebSockets."""
+    cleaned_recipient = recipient.strip()
+    cleaned_cipher = ciphertext.strip()
+    cleaned_iv = iv.strip()
+    is_media_flag = bool(is_media) or len(cleaned_cipher) > 8192
+
+    if reply_to_id is not None:
+        try:
+            reply_to_id = int(reply_to_id)
+        except Exception:
+            reply_to_id = None
+
+    if not cleaned_recipient or not cleaned_cipher or not cleaned_iv:
+        raise HTTPException(status_code=400, detail="Missing recipient, ciphertext, or iv")
+
+    if len(cleaned_cipher) > MAX_CIPHERTEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Payload too large (max 8 MB encrypted)")
+
+    conn = get_db_connection()
+    try:
+        allowed = conn.execute(
+            """
+            SELECT 1 FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)
+            UNION
+            SELECT 1 FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
+            LIMIT 1
+            """,
+            (sender, cleaned_recipient, cleaned_recipient, sender, sender, cleaned_recipient, cleaned_recipient, sender),
+        ).fetchone()
+        if allowed is None and cleaned_recipient != sender:
+            raise HTTPException(status_code=403, detail="Add this user by their UID before messaging")
+        if not enforce_storage_limits(conn):
+            raise HTTPException(status_code=507, detail="Server storage limit (10 GB) reached")
+
+        resolved_client_msg_id = (client_msg_id or "").strip() or f"{sender}:{cleaned_iv}"
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                (sender, cleaned_recipient),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                (cleaned_recipient, sender),
+            )
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sender,
+                    cleaned_recipient,
+                    cleaned_cipher,
+                    cleaned_iv,
+                    1 if is_media_flag else 0,
+                    reply_to_id,
+                    resolved_client_msg_id,
+                ),
+            )
+            msg_id = cursor.lastrowid
+            if not msg_id:
+                existing_row = conn.execute(
+                    "SELECT id FROM messages WHERE client_msg_id = ?",
+                    (resolved_client_msg_id,),
+                ).fetchone()
+                msg_id = existing_row["id"] if existing_row else 0
+        row = conn.execute(
+            """
+            SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
+                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
+            FROM messages WHERE id = ?
+            """,
+            (msg_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    outbound = {
+        "type": "message",
+        **_serialize_message(row),
+    }
+
+    if cleaned_recipient != sender:
+        await manager.send_personal_json(cleaned_recipient, outbound)
+
+    await manager.send_personal_json(
+        sender,
+        {
+            **outbound,
+            "type": "ack",
+        },
+    )
+    return outbound
+
+
+@app.post("/api/messages/send")
+async def send_message_http(
+    payload: SendMessageRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """REST send endpoint so clients never drop messages while reconnecting a WebSocket."""
+    current_user = require_auth_user(authorization)
+    outbound = await _store_and_dispatch_message(
+        sender=current_user,
+        recipient=payload.recipient,
+        ciphertext=payload.ciphertext,
+        iv=payload.iv,
+        is_media=payload.is_media,
+        reply_to_id=payload.reply_to_id,
+        client_msg_id=payload.client_msg_id,
+    )
+    return {"status": "ok", "message": outbound}
+
+
 @app.post("/api/messages/{message_id}/ack-delivered")
 async def ack_media_delivered(
     message_id: int,
@@ -1406,100 +1534,19 @@ async def websocket_endpoint(
                     )
                 continue
 
-            recipient = str(data.get("recipient", "")).strip()
-            ciphertext = str(data.get("ciphertext", "")).strip()
-            iv = str(data.get("iv", "")).strip()
-            is_media = bool(data.get("is_media", False)) or len(ciphertext) > 8192
-            reply_to_id = data.get("reply_to_id")
-            if reply_to_id is not None:
-                try:
-                    reply_to_id = int(reply_to_id)
-                except Exception:
-                    reply_to_id = None
-
-            if not recipient or not ciphertext or not iv:
-                await websocket.send_json(
-                    {"type": "error", "detail": "Missing recipient, ciphertext, or iv"}
-                )
-                continue
-
-            if len(ciphertext) > MAX_CIPHERTEXT_CHARS:
-                await websocket.send_json(
-                    {"type": "error", "detail": "Payload too large (max 8 MB encrypted)"}
-                )
-                continue
-
-            conn = get_db_connection()
             try:
-                allowed = conn.execute(
-                    """
-                    SELECT 1 FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)
-                    UNION
-                    SELECT 1 FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
-                    LIMIT 1
-                    """,
-                    (cleaned_user, recipient, recipient, cleaned_user, cleaned_user, recipient, recipient, cleaned_user),
-                ).fetchone()
-                if allowed is None and recipient != cleaned_user:
-                    await websocket.send_json(
-                        {"type": "error", "detail": "Add this user by their UID before messaging"}
-                    )
-                    continue
-                if not enforce_storage_limits(conn):
-                    await websocket.send_json(
-                        {"type": "error", "detail": "Server storage limit (10 GB) reached"}
-                    )
-                    continue
-                with conn:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
-                        (cleaned_user, recipient),
-                    )
-                    conn.execute(
-                        "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
-                        (recipient, cleaned_user),
-                    )
-                    client_msg_id = str(data.get("client_msg_id") or "").strip() or f"{cleaned_user}:{iv}"
-                    cursor = conn.execute(
-                        """
-                        INSERT OR IGNORE INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0, reply_to_id, client_msg_id),
-                    )
-                    msg_id = cursor.lastrowid
-                    if not msg_id:
-                        existing_row = conn.execute(
-                            "SELECT id FROM messages WHERE client_msg_id = ?",
-                            (client_msg_id,),
-                        ).fetchone()
-                        msg_id = existing_row["id"] if existing_row else 0
-                row = conn.execute(
-                    """
-                    SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
-                           delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
-                    FROM messages WHERE id = ?
-                    """,
-                    (msg_id,),
-                ).fetchone()
-            finally:
-                conn.close()
-
-            outbound = {
-                "type": "message",
-                **_serialize_message(row),
-            }
-
-            if recipient != cleaned_user:
-                await manager.send_personal_json(recipient, outbound)
-
-            await manager.send_personal_json(
-                cleaned_user,
-                {
-                    **outbound,
-                    "type": "ack",
-                },
-            )
+                await _store_and_dispatch_message(
+                    sender=cleaned_user,
+                    recipient=str(data.get("recipient", "")),
+                    ciphertext=str(data.get("ciphertext", "")),
+                    iv=str(data.get("iv", "")),
+                    is_media=bool(data.get("is_media", False)),
+                    reply_to_id=data.get("reply_to_id"),
+                    client_msg_id=data.get("client_msg_id"),
+                )
+            except HTTPException as exc:
+                await websocket.send_json({"type": "error", "detail": str(exc.detail)})
+                continue
     except WebSocketDisconnect:
         manager.disconnect(cleaned_user, websocket)
     except Exception:

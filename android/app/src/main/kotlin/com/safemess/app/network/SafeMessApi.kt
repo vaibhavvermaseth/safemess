@@ -17,6 +17,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+class ApiHttpException(val statusCode: Int, message: String) : IllegalStateException(message)
+
 data class FallbackConfig(
     val enabled: Boolean,
     val supabaseUrl: String,
@@ -759,6 +761,42 @@ class SafeMessApi {
                 val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Password change failed")
             }
+        }
+    }
+
+    suspend fun sendMessageHttp(
+        baseUrl: String,
+        token: String,
+        recipient: String,
+        ciphertext: String,
+        iv: String,
+        isMedia: Boolean = false,
+        replyToId: Long? = null,
+        clientMsgId: String
+    ): WireMessage = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("recipient", recipient)
+            put("ciphertext", ciphertext)
+            put("iv", iv)
+            put("is_media", isMedia)
+            put("client_msg_id", clientMsgId)
+            if (replyToId != null && replyToId > 0L) put("reply_to_id", replyToId)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/send")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "Failed to send message (${res.code})"
+                throw ApiHttpException(res.code, detail)
+            }
+            val msgObj = JSONObject(raw).optJSONObject("message")
+                ?: throw IllegalStateException("Malformed server send response")
+            parseWireMessage(msgObj)
         }
     }
 

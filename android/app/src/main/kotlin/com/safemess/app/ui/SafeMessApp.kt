@@ -7,12 +7,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -28,20 +32,25 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import kotlin.math.abs
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -186,19 +195,74 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             .navigationBarsPadding()
                             .imePadding()
                     ) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = if (snackbarIsError) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.inverseSurface
-                            },
-                            contentColor = if (snackbarIsError) {
+                        key(data) {
+                            val offsetX = remember { Animatable(0f) }
+                            val fgColor = if (snackbarIsError) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
                                 MaterialTheme.colorScheme.inverseOnSurface
                             }
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        translationX = offsetX.value
+                                        alpha = (1f - (abs(offsetX.value) / 360f)).coerceIn(0f, 1f)
+                                    }
+                                    .pointerInput(data) {
+                                        detectHorizontalDragGestures(
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                scope.launch {
+                                                    offsetX.snapTo(offsetX.value + dragAmount)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                scope.launch {
+                                                    if (abs(offsetX.value) > 120f) {
+                                                        val target = if (offsetX.value >= 0f) 600f else -600f
+                                                        offsetX.animateTo(target, animationSpec = tween(140))
+                                                        data.dismiss()
+                                                    } else {
+                                                        offsetX.animateTo(0f, animationSpec = tween(160))
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                scope.launch {
+                                                    offsetX.animateTo(0f, animationSpec = tween(160))
+                                                }
+                                            }
+                                        )
+                                    }
+                            ) {
+                                Snackbar(
+                                    containerColor = if (snackbarIsError) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.inverseSurface
+                                    },
+                                    contentColor = fgColor,
+                                    dismissActionContentColor = fgColor,
+                                    action = data.visuals.actionLabel?.let { label ->
+                                        {
+                                            TextButton(onClick = { data.performAction() }) {
+                                                Text(label)
+                                            }
+                                        }
+                                    },
+                                    dismissAction = {
+                                        IconButton(onClick = { data.dismiss() }) {
+                                            Icon(
+                                                imageVector = SafeMessIcons.Close,
+                                                contentDescription = "Dismiss",
+                                                tint = fgColor
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Text(data.visuals.message)
+                                }
+                            }
+                        }
                     }
                 }
             ) { innerPadding ->

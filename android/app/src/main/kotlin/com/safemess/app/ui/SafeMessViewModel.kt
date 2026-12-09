@@ -31,6 +31,7 @@ import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.StoredIdentity
+import com.safemess.app.network.ApiHttpException
 import com.safemess.app.network.AppVersionInfo
 import com.safemess.app.network.AuthResult
 import com.safemess.app.network.FallbackConfig
@@ -1031,7 +1032,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     activeWsParams = null
                     _uiState.update { it.copy(wsConnected = false) }
 
-                    if (isAppForeground && authToken.isNotBlank() && reason != "Replaced by new connection") {
+                    val expectedReasons = setOf(
+                        "Replaced by new connection",
+                        "Reconnect",
+                        "Logout",
+                        "Cleared",
+                        "Backgrounded",
+                        "Moved to background"
+                    )
+                    if (isAppForeground && authToken.isNotBlank() && reason !in (expectedReasons - "Replaced by new connection")) {
                         if (!api.isServerHealthy(serverUrl) && startSupabaseFallback()) {
                             return@launch
                         }
@@ -1047,14 +1056,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
 
-                    val expectedReasons = setOf(
-                        "Replaced by new connection",
-                        "Reconnect",
-                        "Logout",
-                        "Cleared",
-                        "Backgrounded",
-                        "Moved to background"
-                    )
                     if (reason !in expectedReasons) {
                         api.sendDiagnosticLog(serverUrl, token, "warn", "Android WS Disconnected", reason)
                     }
@@ -1253,8 +1254,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             }
             is WsEvent.Message -> {
                 val wireMsg = event.msg
+                val myUsername = _uiState.value.username
                 val currentPeer = _uiState.value.peerUsername
-                if (wireMsg.sender != currentPeer) {
+                if (wireMsg.sender == myUsername) {
+                    if (wireMsg.recipient != currentPeer) return
+                } else if (wireMsg.sender != currentPeer) {
                     refreshUsers()
                     if (_uiState.value.notificationsEnabled) {
                         _uiState.update {
@@ -1779,20 +1783,64 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
-            if (!state.isFallbackActive && api.isServerHealthy(state.serverUrl)) {
-                connectWs(state.serverUrl, state.username, authToken)
-                setError("Reconnecting to server — please tap Send again.")
+            val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+            val encrypted = try {
+                crypto.encrypt(secret, trimmed)
+            } catch (e: Exception) {
+                setError("Encryption failed: ${e.message}")
                 return@launch
             }
+            val clientMsgId = "${state.username}:${encrypted.iv}"
+
+            if (!state.isFallbackActive) {
+                connectWs(state.serverUrl, state.username, authToken)
+                try {
+                    val sentMsg = api.sendMessageHttp(
+                        baseUrl = state.serverUrl,
+                        token = authToken,
+                        recipient = state.peerUsername,
+                        ciphertext = encrypted.ciphertext,
+                        iv = encrypted.iv,
+                        isMedia = false,
+                        replyToId = replyId,
+                        clientMsgId = clientMsgId
+                    )
+                    markServerContacted()
+                    val localBubble = ChatBubble(
+                        id = sentMsg.id,
+                        localKey = "srv_${sentMsg.id}_${encrypted.iv}",
+                        sender = state.username,
+                        text = trimmed,
+                        timestamp = sentMsg.timestamp.ifBlank { "Just now" },
+                        iv = encrypted.iv,
+                        replyToId = replyId
+                    )
+                    _uiState.update { cur ->
+                        val dup = cur.messages.any {
+                            (sentMsg.id > 0L && it.id == sentMsg.id) || (it.iv == encrypted.iv && it.sender == state.username)
+                        }
+                        cur.copy(
+                            replyingToBubble = null,
+                            messages = if (dup) cur.messages else cur.messages + localBubble
+                        )
+                    }
+                    return@launch
+                } catch (httpErr: ApiHttpException) {
+                    if (httpErr.statusCode in 400..499) {
+                        setError(httpErr.message ?: "Failed to send message")
+                        return@launch
+                    }
+                } catch (_: Exception) {
+                    // Fall through to Supabase backup relay if primary instabox is unreachable
+                }
+            }
+
             if (!state.isFallbackActive && !startSupabaseFallback()) {
                 setError("Server unreachable — reconnecting.")
                 return@launch
             }
             val cfg = loadStoredFallbackConfig() ?: return@launch setError("Backup relay unavailable.")
             try {
-                val encrypted = crypto.encrypt(secret, trimmed)
-                val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
-                val clientMsgId = "${state.username}:${encrypted.iv}"
                 val sentMsg = api.relaySendMessage(
                     cfg = cfg,
                     recipient = state.peerUsername,
@@ -1811,7 +1859,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     iv = encrypted.iv,
                     replyToId = replyId
                 )
-                _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
+                _uiState.update { cur ->
+                    val dup = cur.messages.any { it.iv == encrypted.iv && it.sender == state.username }
+                    cur.copy(
+                        replyingToBubble = null,
+                        messages = if (dup) cur.messages else cur.messages + localBubble
+                    )
+                }
             } catch (e: Exception) {
                 setError("Send failed: ${e.message}")
             }
@@ -1953,25 +2007,48 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 ) == true
 
                 if (!sentOverPrimary) {
-                    if (!state.isFallbackActive && api.isServerHealthy(state.serverUrl)) {
+                    if (!state.isFallbackActive) {
                         connectWs(state.serverUrl, state.username, authToken)
-                        throw IllegalStateException("Reconnecting to server — please try again.")
+                        var httpSent: WireMessage? = null
+                        try {
+                            httpSent = api.sendMessageHttp(
+                                baseUrl = state.serverUrl,
+                                token = authToken,
+                                recipient = state.peerUsername,
+                                ciphertext = encrypted.ciphertext,
+                                iv = encrypted.iv,
+                                isMedia = true,
+                                replyToId = null,
+                                clientMsgId = clientMsgId
+                            )
+                        } catch (httpErr: ApiHttpException) {
+                            if (httpErr.statusCode in 400..499) throw httpErr
+                        } catch (_: Exception) {
+                            // Fall through to Supabase backup relay if unreachable
+                        }
+                        if (httpSent != null) {
+                            markServerContacted()
+                            msgId = httpSent.id
+                            if (httpSent.timestamp.isNotBlank()) timestampStr = httpSent.timestamp
+                        }
                     }
-                    if (!state.isFallbackActive && !startSupabaseFallback()) {
-                        throw IllegalStateException("Server unreachable — reconnecting.")
+                    if (msgId == 0L) {
+                        if (!state.isFallbackActive && !startSupabaseFallback()) {
+                            throw IllegalStateException("Server unreachable — reconnecting.")
+                        }
+                        val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable.")
+                        val sentMsg = api.relaySendMessage(
+                            cfg = cfg,
+                            recipient = state.peerUsername,
+                            ciphertext = encrypted.ciphertext,
+                            iv = encrypted.iv,
+                            isMedia = true,
+                            replyToId = null,
+                            clientMsgId = clientMsgId
+                        )
+                        msgId = sentMsg.id
+                        if (sentMsg.timestamp.isNotBlank()) timestampStr = sentMsg.timestamp
                     }
-                    val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable.")
-                    val sentMsg = api.relaySendMessage(
-                        cfg = cfg,
-                        recipient = state.peerUsername,
-                        ciphertext = encrypted.ciphertext,
-                        iv = encrypted.iv,
-                        isMedia = true,
-                        replyToId = null,
-                        clientMsgId = clientMsgId
-                    )
-                    msgId = sentMsg.id
-                    if (sentMsg.timestamp.isNotBlank()) timestampStr = sentMsg.timestamp
                 }
 
                 val localBubble = buildBubbleFromPlaintext(

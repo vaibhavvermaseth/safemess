@@ -171,18 +171,83 @@
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2400);
   }
 
+  let bannerSwipeBound = new WeakSet();
+  function attachBannerGestures(banner) {
+    if (!banner || bannerSwipeBound.has(banner)) return;
+    bannerSwipeBound.add(banner);
+    let startX = null;
+    let deltaX = 0;
+    banner.addEventListener("pointerdown", (e) => {
+      if (e.target && e.target.closest(".inline-banner-close")) return;
+      startX = e.clientX;
+      deltaX = 0;
+      banner.style.transition = "none";
+      try { banner.setPointerCapture(e.pointerId); } catch {}
+    });
+    banner.addEventListener("pointermove", (e) => {
+      if (startX === null) return;
+      deltaX = e.clientX - startX;
+      banner.style.transform = `translateX(${deltaX}px)`;
+      banner.style.opacity = String(Math.max(0.15, 1 - Math.abs(deltaX) / 180));
+    });
+    const finishSwipe = () => {
+      if (startX === null) return;
+      startX = null;
+      banner.style.transition = "";
+      if (Math.abs(deltaX) > 70) {
+        const dir = deltaX >= 0 ? 1 : -1;
+        banner.style.transform = `translateX(${dir * 260}px)`;
+        banner.style.opacity = "0";
+        setTimeout(() => {
+          banner.className = "inline-banner hidden";
+          banner.style.transform = "";
+          banner.style.opacity = "";
+        }, 140);
+      } else {
+        banner.style.transform = "";
+        banner.style.opacity = "";
+      }
+      deltaX = 0;
+    };
+    banner.addEventListener("pointerup", finishSwipe);
+    banner.addEventListener("pointercancel", finishSwipe);
+  }
+
+  let bannerAutoTimer = null;
   function showBanner(message, type = "info") {
     const target = workspaceView.classList.contains("hidden") ? authBanner : statusBanner;
-    target.textContent = message;
+    attachBannerGestures(target);
+    clearTimeout(bannerAutoTimer);
+    target.innerHTML = "";
+    target.style.transform = "";
+    target.style.opacity = "";
+
+    const msgSpan = document.createElement("span");
+    msgSpan.className = "inline-banner-text";
+    msgSpan.textContent = message;
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "inline-banner-close";
+    closeBtn.setAttribute("aria-label", "Dismiss message");
+    closeBtn.title = "Dismiss";
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", () => hideBanner());
+
+    target.append(msgSpan, closeBtn);
     target.className = `inline-banner ${type}`;
     if (type === "success") {
-      setTimeout(() => target.classList.add("hidden"), 3000);
+      bannerAutoTimer = setTimeout(() => hideBanner(), 3000);
     }
   }
 
   function hideBanner() {
-    statusBanner.className = "inline-banner hidden";
-    authBanner.className = "inline-banner hidden";
+    clearTimeout(bannerAutoTimer);
+    for (const el of [statusBanner, authBanner]) {
+      el.className = "inline-banner hidden";
+      el.style.transform = "";
+      el.style.opacity = "";
+    }
   }
 
   function setSqAvatar(el, username, avatarDataUrl) {
@@ -2036,6 +2101,90 @@
     }
   }
 
+  async function sendEncryptedPayload({ recipient, ciphertext, iv, isMedia = false, replyToId = null, clientMsgId }) {
+    if (state.transportMode === "supabase") {
+      const res = await callSupabaseRelay("send", {
+        recipient,
+        ciphertext,
+        iv,
+        is_media: isMedia,
+        reply_to_id: replyToId,
+        client_msg_id: clientMsgId,
+      });
+      return {
+        id: res?.message?.id || `fb_${Date.now()}`,
+        timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
+      };
+    }
+
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      const wirePayload = {
+        sender: state.username,
+        recipient,
+        ciphertext,
+        iv,
+        is_media: isMedia,
+        reply_to_id: replyToId,
+        client_msg_id: clientMsgId,
+      };
+      state.ws.send(JSON.stringify(wirePayload));
+      appendDebugLog("WS Sent", wirePayload);
+      return {
+        id: `local_${Date.now()}`,
+        timestamp: new Date().toISOString().slice(0, 19),
+      };
+    }
+
+    connectWebSocket(state.backendUrl, state.username, state.token);
+    try {
+      const res = await fetch(`${state.backendUrl}/api/messages/send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.token}`,
+        },
+        body: JSON.stringify({
+          recipient,
+          ciphertext,
+          iv,
+          is_media: isMedia,
+          reply_to_id: replyToId,
+          client_msg_id: clientMsgId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.message) {
+        return {
+          id: data.message.id || `srv_${Date.now()}`,
+          timestamp: data.message.timestamp || new Date().toISOString().slice(0, 19),
+        };
+      }
+      if (res.status >= 400 && res.status < 500) {
+        throw new Error(data.detail || `Send failed (${res.status})`);
+      }
+    } catch (err) {
+      if (err && /Send failed|Add this user|Payload too large|Missing/i.test(err.message || "")) {
+        throw err;
+      }
+    }
+
+    if (startSupabaseFallback()) {
+      const res = await callSupabaseRelay("send", {
+        recipient,
+        ciphertext,
+        iv,
+        is_media: isMedia,
+        reply_to_id: replyToId,
+        client_msg_id: clientMsgId,
+      });
+      return {
+        id: res?.message?.id || `fb_${Date.now()}`,
+        timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
+      };
+    }
+    throw new Error("Server unreachable — reconnecting.");
+  }
+
   async function handleSendMessage(event) {
     event.preventDefault();
     const plaintext = messageInput.value.trim();
@@ -2064,55 +2213,32 @@
       return;
     }
 
-    if (state.transportMode !== "supabase" && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
-      if (!(await isInstaboxHealthy()) && startSupabaseFallback()) {
-        // Switched to Supabase backup relay
-      } else {
-        return showBanner("WebSocket is not connected.", "error");
-      }
-    }
     try {
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, plaintext);
       const replyId = state.replyingTo && Number(state.replyingTo.id) > 0 ? Number(state.replyingTo.id) : null;
       const clientMsgId = `${state.username}:${iv}`;
-      if (state.transportMode === "supabase") {
-        const res = await callSupabaseRelay("send", {
-          recipient: state.recipient,
-          ciphertext,
-          iv,
-          reply_to_id: replyId,
-          client_msg_id: clientMsgId,
-        });
-        const msgId = res?.message?.id || `fb_${Date.now()}`;
-        const ts = res?.message?.timestamp || new Date().toISOString().slice(0, 19);
-        appendMessageBubble({
-          id: msgId,
-          sender: state.username,
-          text: plaintext,
-          timestamp: ts,
-          reply_to_id: replyId,
-          iv,
-        });
-      } else {
-        const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, reply_to_id: replyId, client_msg_id: clientMsgId };
-        state.ws.send(JSON.stringify(wirePayload));
-        appendDebugLog("WS Sent", wirePayload);
-
-        appendMessageBubble({
-          id: `local_${Date.now()}`,
-          sender: state.username,
-          text: plaintext,
-          timestamp: new Date().toISOString().slice(0, 19),
-          reply_to_id: replyId,
-          iv,
-        });
-      }
+      const sentMeta = await sendEncryptedPayload({
+        recipient: state.recipient,
+        ciphertext,
+        iv,
+        isMedia: false,
+        replyToId: replyId,
+        clientMsgId,
+      });
+      appendMessageBubble({
+        id: sentMeta.id,
+        sender: state.username,
+        text: plaintext,
+        timestamp: sentMeta.timestamp,
+        reply_to_id: replyId,
+        iv,
+      });
       cancelReply();
       messageInput.value = "";
       messageInput.style.height = "auto";
       messageInput.focus();
     } catch (err) {
-      showBanner(`Encryption failed: ${err.message}`, "error");
+      showBanner(err.message || "Failed to send message.", "error");
     }
   }
 
@@ -2145,13 +2271,6 @@
 
   async function handleAttachmentSelected(file) {
     if (!file || !state.sharedSecretKey || !state.recipient) return;
-    if (state.transportMode !== "supabase" && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
-      if (!(await isInstaboxHealthy()) && startSupabaseFallback()) {
-        // Switched to Supabase backup relay
-      } else {
-        return showBanner("WebSocket is not connected.", "error");
-      }
-    }
     if (file.size > 5 * 1024 * 1024) return showBanner("File too large (max 5 MB).", "error");
 
     try {
@@ -2176,21 +2295,16 @@
 
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, envelope);
       const clientMsgId = `${state.username}:${iv}`;
-      let msgId = `local_${Date.now()}`;
-      let localTs = new Date().toISOString().slice(0, 19);
-      if (state.transportMode === "supabase") {
-        const res = await callSupabaseRelay("send", {
-          recipient: state.recipient,
-          ciphertext,
-          iv,
-          is_media: true,
-          client_msg_id: clientMsgId,
-        });
-        if (res?.message?.id) msgId = res.message.id;
-        if (res?.message?.timestamp) localTs = res.message.timestamp;
-      } else {
-        state.ws.send(JSON.stringify({ sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true, client_msg_id: clientMsgId }));
-      }
+      const sentMeta = await sendEncryptedPayload({
+        recipient: state.recipient,
+        ciphertext,
+        iv,
+        isMedia: true,
+        replyToId: null,
+        clientMsgId,
+      });
+      const msgId = sentMeta.id;
+      const localTs = sentMeta.timestamp;
       const pair = [state.username, state.recipient].sort().join("::");
       await saveCachedMedia(pair, msgId, state.username, envelope, localTs);
 
