@@ -75,6 +75,7 @@ fun DrawerMenuContent(
     onPickAvatar: () -> Unit,
     onAllChats: () -> Unit,
     onOpenAccountSecurity: () -> Unit,
+    onOpenTransportInfo: () -> Unit,
     onOpenChangePassword: () -> Unit,
     onCheckUpdates: () -> Unit,
     onCopyUid: () -> Unit,
@@ -193,6 +194,20 @@ fun DrawerMenuContent(
                 selected = false,
                 onClick = onOpenAccountSecurity,
                 icon = { Icon(SafeMessIcons.VerifiedUser, contentDescription = null) },
+                modifier = Modifier.padding(itemPadding)
+            )
+            NavigationDrawerItem(
+                label = { Text("Transport & Debug Info") },
+                selected = false,
+                onClick = onOpenTransportInfo,
+                icon = { Icon(SafeMessIcons.Info, contentDescription = null) },
+                badge = {
+                    Text(
+                        text = if (state.isFallbackActive) "Supabase" else "Instabox",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isFallbackActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                    )
+                },
                 modifier = Modifier.padding(itemPadding)
             )
             NavigationDrawerItem(
@@ -361,10 +376,19 @@ fun AccountSecuritySheet(
             SheetDetailRow(
                 label = "Connection",
                 value = when {
-                    state.isFallbackActive -> "Backup Relay (Supabase)"
-                    state.wsConnected -> "Connected (WebSocket)"
-                    else -> "Offline / Reconnecting"
+                    state.isFallbackActive -> "Supabase (Backup Relay)"
+                    state.wsConnected -> "Instabox (WebSocket)"
+                    else -> state.transportChannel
                 }
+            )
+            SheetDetailRow(
+                label = "Last Send Route",
+                value = state.lastSendRoute,
+                monospaceValue = true
+            )
+            SheetDetailRow(
+                label = "Backup Relay Ready",
+                value = if (state.fallbackReady) "Yes (ES256 token cached)" else "No"
             )
 
             if (state.googleEnabled) {
@@ -562,4 +586,83 @@ fun UpdateAvailableDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransportInfoBottomSheet(
+    state: SafeMessUiState,
+    onProbeHealth: () -> Unit,
+    onReconnect: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMessengerColors.current
+    val backendLabel = if (state.isFallbackActive) "Supabase (Backup Relay)" else "Instabox (Primary Server)"
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Transport & Connection Info (Temp)",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Live status of whether chats are currently routed via Instabox or Supabase Realtime.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider(color = colors.hairlineDivider)
+            SheetDetailRow(label = "Active Backend", value = backendLabel)
+            SheetDetailRow(label = "Transport Channel", value = state.transportChannel)
+            SheetDetailRow(
+                label = "Instabox WebSocket",
+                value = if (state.wsConnected) "Connected" else "Disconnected"
+            )
+            SheetDetailRow(label = "Last Send Route", value = state.lastSendRoute, monospaceValue = true)
+            SheetDetailRow(label = "Last Health Probe", value = state.lastHealthCheck, monospaceValue = true)
+            SheetDetailRow(
+                label = "Supabase Relay Token",
+                value = if (state.fallbackReady) "Cached & Ready" else "Not provisioned"
+            )
+            SheetDetailRow(label = "Primary URL", value = state.serverUrl, monospaceValue = true)
+            SheetDetailRow(
+                label = "Supabase Host",
+                value = state.fallbackRelayHost.ifBlank { "—" },
+                monospaceValue = true
+            )
+            SheetDetailRow(
+                label = "App Build",
+                value = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                monospaceValue = true
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onProbeHealth,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Probe Instabox")
+                }
+                Button(
+                    onClick = onReconnect,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Reconnect")
+                }
+            }
+        }
+    }
 }

@@ -41,6 +41,8 @@
     notificationsEnabled: localStorage.getItem("safemess_notifications") === "true",
     debugEntries: [],
     transportMode: "primary",
+    lastSendRoute: "—",
+    lastHealthCheck: "—",
     fallbackConfig: null,
     supabaseWs: null,
     supabaseHeartbeatTimer: null,
@@ -77,6 +79,9 @@
   const peerStatusDot = document.getElementById("peerStatusDot");
   const activePeerLabel = document.getElementById("activePeerLabel");
   const peerSubStatus = document.getElementById("peerSubStatus");
+  const transportPill = document.getElementById("transportPill");
+  const transportPillDot = document.getElementById("transportPillDot");
+  const transportPillLabel = document.getElementById("transportPillLabel");
   const sharedSecretPill = document.getElementById("sharedSecretPill");
   const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
   const toggleDrawerBtn = document.getElementById("toggleDrawerBtn");
@@ -111,6 +116,9 @@
   const pinnedListEl = document.getElementById("pinnedListEl");
   const sharedFilesCountEl = document.getElementById("sharedFilesCountEl");
   const sharedFilesListEl = document.getElementById("sharedFilesListEl");
+  const drawerBackendEl = document.getElementById("drawerBackendEl");
+  const drawerLastSendEl = document.getElementById("drawerLastSendEl");
+  const drawerFallbackEl = document.getElementById("drawerFallbackEl");
   const myFingerprintEl = document.getElementById("myFingerprintEl");
   const peerFingerprintEl = document.getElementById("peerFingerprintEl");
   const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
@@ -155,6 +163,8 @@
 
   const diagBackdrop = document.getElementById("diagBackdrop");
   const closeDiagBtn = document.getElementById("closeDiagBtn");
+  const transportDiagSummary = document.getElementById("transportDiagSummary");
+  const probeHealthBtn = document.getElementById("probeHealthBtn");
   const logSyncStatus = document.getElementById("logSyncStatus");
   const debugPayloadLog = document.getElementById("debugPayloadLog");
   const copyGeminiLogsBtn = document.getElementById("copyGeminiLogsBtn");
@@ -573,6 +583,7 @@
       setSqAvatar(railAvatarText, state.username, state.avatar);
       wsStatusBadge.textContent = state.username;
       wsDot.style.background = "var(--accent)";
+      updateTransportTelemetry();
     } else {
       authView.classList.remove("hidden");
       workspaceView.classList.add("hidden");
@@ -580,6 +591,53 @@
       myUidChip.textContent = "UID: —";
       wsStatusBadge.textContent = "Offline";
       wsDot.style.background = "var(--danger)";
+      updateTransportTelemetry();
+    }
+  }
+
+  function updateTransportTelemetry() {
+    const isSupa = state.transportMode === "supabase";
+    const wsOpen = Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
+    const supaOpen = Boolean(state.supabaseWs && state.supabaseWs.readyState === WebSocket.OPEN);
+    const activeBackend = isSupa ? "Supabase (Backup Relay)" : "Instabox (Primary Server)";
+    const socketState = isSupa
+      ? (supaOpen ? "Supabase Realtime Open" : "Supabase Connecting...")
+      : (wsOpen ? "Instabox WebSocket Open" : "Instabox Reconnecting...");
+    const fbCfg = state.fallbackConfig || loadStoredFallbackConfig();
+    const fbReady = Boolean(fbCfg && fbCfg.enabled);
+    const relayHost = fbCfg?.supabase_url ? (() => { try { return new URL(fbCfg.supabase_url).host; } catch { return "—"; } })() : "—";
+
+    if (transportPill) {
+      transportPill.classList.toggle("fallback", isSupa);
+      transportPill.classList.toggle("primary", !isSupa && wsOpen);
+    }
+    if (transportPillLabel) {
+      transportPillLabel.textContent = isSupa ? "Supabase" : (wsOpen ? "Instabox WS" : "Instabox");
+    }
+    if (transportPillDot) {
+      transportPillDot.style.background = isSupa ? "#f59e0b" : (wsOpen ? "var(--accent)" : "var(--danger)");
+    }
+    if (drawerBackendEl) drawerBackendEl.textContent = isSupa ? "Supabase Relay" : (wsOpen ? "Instabox (WS)" : "Instabox (HTTP/Idle)");
+    if (drawerLastSendEl) drawerLastSendEl.textContent = state.lastSendRoute || "—";
+    if (drawerFallbackEl) drawerFallbackEl.textContent = fbReady ? "Ready (ES256)" : "No";
+    if (transportDiagSummary) {
+      transportDiagSummary.innerHTML = "";
+      const rows = [
+        ["Active Backend", activeBackend],
+        ["Realtime Socket", socketState],
+        ["Last Send Route", state.lastSendRoute || "—"],
+        ["Last Health Probe", state.lastHealthCheck || "—"],
+        ["Fallback Ready", fbReady ? "Yes (ES256 token cached)" : "No"],
+        ["Primary Server", state.backendUrl || "—"],
+        ["Supabase Host", relayHost],
+      ];
+      for (const [k, v] of rows) {
+        const labelEl = document.createElement("span");
+        labelEl.textContent = k;
+        const valEl = document.createElement("code");
+        valEl.textContent = v;
+        transportDiagSummary.append(labelEl, valEl);
+      }
     }
   }
 
@@ -1623,8 +1681,10 @@
     state.transportMode = "supabase";
     clearTimeout(wsUnreachableTimer);
     wsUnreachableTimer = null;
-    wsStatusBadge.textContent = `${state.username} · Backup Relay`;
+    wsStatusBadge.textContent = `${state.username} · Supabase`;
     wsDot.style.background = "#f59e0b";
+    state.lastHealthCheck = `Instabox unreachable · ${new Date().toLocaleTimeString()}`;
+    updateTransportTelemetry();
 
     if (state.supabaseWs) {
       state.supabaseWs.onclose = null;
@@ -1776,8 +1836,10 @@
         return;
       }
       state.transportMode = "primary";
-      wsStatusBadge.textContent = `${state.username} · Synced`;
+      wsStatusBadge.textContent = `${state.username} · Instabox`;
       wsDot.style.background = "var(--accent)";
+      state.lastHealthCheck = `Instabox WS Open · ${new Date().toLocaleTimeString()}`;
+      updateTransportTelemetry();
       wsPingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
       }, 20000);
@@ -2102,6 +2164,7 @@
   }
 
   async function sendEncryptedPayload({ recipient, ciphertext, iv, isMedia = false, replyToId = null, clientMsgId }) {
+    const stamp = () => new Date().toLocaleTimeString();
     if (state.transportMode === "supabase") {
       const res = await callSupabaseRelay("send", {
         recipient,
@@ -2111,6 +2174,8 @@
         reply_to_id: replyToId,
         client_msg_id: clientMsgId,
       });
+      state.lastSendRoute = `Supabase Relay · ${stamp()}`;
+      updateTransportTelemetry();
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
@@ -2129,6 +2194,8 @@
       };
       state.ws.send(JSON.stringify(wirePayload));
       appendDebugLog("WS Sent", wirePayload);
+      state.lastSendRoute = `Instabox WS · ${stamp()}`;
+      updateTransportTelemetry();
       return {
         id: `local_${Date.now()}`,
         timestamp: new Date().toISOString().slice(0, 19),
@@ -2154,6 +2221,8 @@
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.message) {
+        state.lastSendRoute = `Instabox HTTPS · ${stamp()}`;
+        updateTransportTelemetry();
         return {
           id: data.message.id || `srv_${Date.now()}`,
           timestamp: data.message.timestamp || new Date().toISOString().slice(0, 19),
@@ -2177,6 +2246,8 @@
         reply_to_id: replyToId,
         client_msg_id: clientMsgId,
       });
+      state.lastSendRoute = `Supabase Relay · ${stamp()}`;
+      updateTransportTelemetry();
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
@@ -2566,7 +2637,18 @@
   paletteInput.addEventListener("input", renderPalette);
   paletteBackdrop.addEventListener("click", (e) => { if (e.target === paletteBackdrop) paletteBackdrop.classList.add("hidden"); });
 
-  openDiagnosticsBtn.addEventListener("click", () => diagBackdrop.classList.remove("hidden"));
+  openDiagnosticsBtn.addEventListener("click", () => { updateTransportTelemetry(); diagBackdrop.classList.remove("hidden"); });
+  if (transportPill) transportPill.addEventListener("click", () => { updateTransportTelemetry(); diagBackdrop.classList.remove("hidden"); });
+  if (probeHealthBtn) probeHealthBtn.addEventListener("click", async () => {
+    const ok = await isInstaboxHealthy();
+    state.lastHealthCheck = `${ok ? "Instabox HTTP 200 OK" : "Instabox unreachable"} · ${new Date().toLocaleTimeString()}`;
+    if (ok && state.transportMode === "supabase") {
+      await recoverToPrimaryInstabox();
+    } else if (!ok && state.transportMode !== "supabase") {
+      startSupabaseFallback();
+    }
+    updateTransportTelemetry();
+  });
   closeDiagBtn.addEventListener("click", () => diagBackdrop.classList.add("hidden"));
   diagBackdrop.addEventListener("click", (e) => { if (e.target === diagBackdrop) diagBackdrop.classList.add("hidden"); });
 

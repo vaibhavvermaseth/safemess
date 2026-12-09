@@ -111,6 +111,12 @@ data class SafeMessUiState(
     val wsConnected: Boolean = false,
     val showConnectionBanner: Boolean = false,
     val isFallbackActive: Boolean = false,
+    val transportChannel: String = "Connecting...",
+    val lastSendRoute: String = "—",
+    val lastHealthCheck: String = "—",
+    val fallbackReady: Boolean = false,
+    val fallbackRelayHost: String = "",
+    val showTransportSheet: Boolean = false,
     val googleEnabled: Boolean = false,
     val googleLinked: Boolean = false,
     val pendingGoogleSignup: GoogleAuthOutcome.SignupRequired? = null,
@@ -234,11 +240,59 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun nowShortTime(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+
     private fun markServerContacted() {
         unreachableBannerJob?.cancel()
         unreachableBannerJob = null
-        if (_uiState.value.showConnectionBanner) {
-            _uiState.update { it.copy(showConnectionBanner = false) }
+        _uiState.update {
+            it.copy(
+                showConnectionBanner = false,
+                lastHealthCheck = "Instabox reachable · ${nowShortTime()}"
+            )
+        }
+    }
+
+    private fun recordSendRoute(route: String) {
+        val label = "$route · ${nowShortTime()}"
+        _uiState.update { it.copy(lastSendRoute = label) }
+    }
+
+    fun openTransportInfo() {
+        _uiState.update { it.copy(showTransportSheet = true) }
+    }
+
+    fun dismissTransportInfo() {
+        _uiState.update { it.copy(showTransportSheet = false) }
+    }
+
+    fun probeTransportHealth() {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            val healthy = api.isServerHealthy(serverUrl)
+            val stamp = nowShortTime()
+            if (healthy) {
+                _uiState.update {
+                    it.copy(
+                        lastHealthCheck = "Instabox HTTP 200 OK · $stamp",
+                        showConnectionBanner = false
+                    )
+                }
+                if (_uiState.value.isFallbackActive) {
+                    recoverToPrimaryInstabox()
+                } else if (authToken.isNotBlank() && !_uiState.value.wsConnected) {
+                    connectWs(serverUrl, _uiState.value.username, authToken, force = true)
+                }
+            } else {
+                _uiState.update {
+                    it.copy(lastHealthCheck = "Instabox unreachable · $stamp")
+                }
+                if (!_uiState.value.isFallbackActive && authToken.isNotBlank()) {
+                    startSupabaseFallback()
+                }
+            }
         }
     }
 
@@ -264,12 +318,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         if (cfg != null && cfg.enabled) {
             fallbackConfig = cfg
             prefs.edit().putString("fallback_config", cfg.toJsonString()).apply()
+            val relayHost = runCatching { Uri.parse(cfg.supabaseUrl).host.orEmpty() }.getOrDefault("")
+            _uiState.update { it.copy(fallbackReady = true, fallbackRelayHost = relayHost) }
         }
     }
 
     private fun loadStoredFallbackConfig(): FallbackConfig? {
-        return fallbackConfig ?: FallbackConfig.fromJsonString(prefs.getString("fallback_config", null))?.also {
+        return (fallbackConfig ?: FallbackConfig.fromJsonString(prefs.getString("fallback_config", null))?.also {
             fallbackConfig = it
+        })?.also { cfg ->
+            val relayHost = runCatching { Uri.parse(cfg.supabaseUrl).host.orEmpty() }.getOrDefault("")
+            if (!_uiState.value.fallbackReady || _uiState.value.fallbackRelayHost != relayHost) {
+                _uiState.update { it.copy(fallbackReady = true, fallbackRelayHost = relayHost) }
+            }
         }
     }
 
@@ -898,7 +959,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         supabaseWs = null
         prev?.close(1000, "Returned to primary")
         if (clearState) {
-            _uiState.update { it.copy(isFallbackActive = false) }
+            _uiState.update { it.copy(isFallbackActive = false, transportChannel = "Connecting to Instabox...") }
         }
     }
 
@@ -909,7 +970,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
         unreachableBannerJob?.cancel()
         unreachableBannerJob = null
-        _uiState.update { it.copy(isFallbackActive = true, showConnectionBanner = false) }
+        _uiState.update {
+            it.copy(
+                isFallbackActive = true,
+                showConnectionBanner = false,
+                transportChannel = "Supabase Realtime + Relay",
+                lastHealthCheck = "Instabox unreachable · Fallback active"
+            )
+        }
 
         val prev = supabaseWs
         supabaseWs = null
@@ -1014,7 +1082,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         recoverToPrimaryInstabox()
                         return@launch
                     }
-                    _uiState.update { it.copy(wsConnected = true, showConnectionBanner = false) }
+                    _uiState.update {
+                        it.copy(
+                            wsConnected = true,
+                            showConnectionBanner = false,
+                            transportChannel = "Instabox WebSocket"
+                        )
+                    }
                     syncActiveConversationQuietly()
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastUsersRefreshAtMs > 10_000L) {
@@ -1030,7 +1104,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     webSocket = null
                     isWsConnecting = false
                     activeWsParams = null
-                    _uiState.update { it.copy(wsConnected = false) }
+                    _uiState.update {
+                        it.copy(
+                            wsConnected = false,
+                            transportChannel = if (it.isFallbackActive) "Supabase Realtime + Relay" else "Instabox Reconnecting..."
+                        )
+                    }
 
                     val expectedReasons = setOf(
                         "Replaced by new connection",
@@ -1764,6 +1843,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 val sent = ws.send(payload.toString())
                 if (sent) {
+                    recordSendRoute("Instabox WS")
                     val localBubble = ChatBubble(
                         id = 0L,
                         localKey = "local_${System.nanoTime()}",
@@ -1806,6 +1886,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         clientMsgId = clientMsgId
                     )
                     markServerContacted()
+                    recordSendRoute("Instabox HTTPS")
+                    _uiState.update { cur ->
+                        cur.copy(transportChannel = if (cur.wsConnected) "Instabox WebSocket" else "Instabox HTTPS")
+                    }
                     val localBubble = ChatBubble(
                         id = sentMsg.id,
                         localKey = "srv_${sentMsg.id}_${encrypted.iv}",
@@ -1850,6 +1934,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     replyToId = replyId,
                     clientMsgId = clientMsgId
                 )
+                recordSendRoute("Supabase Relay")
                 val localBubble = ChatBubble(
                     id = sentMsg.id,
                     localKey = "fb_${sentMsg.id}_${encrypted.iv}",
@@ -2006,7 +2091,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }.toString()
                 ) == true
 
-                if (!sentOverPrimary) {
+                if (sentOverPrimary) {
+                    recordSendRoute("Instabox WS")
+                } else {
                     if (!state.isFallbackActive) {
                         connectWs(state.serverUrl, state.username, authToken)
                         var httpSent: WireMessage? = null
@@ -2028,6 +2115,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                         if (httpSent != null) {
                             markServerContacted()
+                            recordSendRoute("Instabox HTTPS")
                             msgId = httpSent.id
                             if (httpSent.timestamp.isNotBlank()) timestampStr = httpSent.timestamp
                         }
@@ -2046,6 +2134,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             replyToId = null,
                             clientMsgId = clientMsgId
                         )
+                        recordSendRoute("Supabase Relay")
                         msgId = sentMsg.id
                         if (sentMsg.timestamp.isNotBlank()) timestampStr = sentMsg.timestamp
                     }

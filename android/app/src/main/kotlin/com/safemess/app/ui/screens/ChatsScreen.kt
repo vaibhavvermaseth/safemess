@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +91,7 @@ fun ChatsScreen(
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onRetryConnection: () -> Unit,
+    onOpenTransportInfo: () -> Unit,
     onAddByUid: (String) -> Unit,
     onCopyOwnUid: () -> Unit,
     onSelectUser: (String) -> Unit,
@@ -237,6 +239,65 @@ fun ChatsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Temporary transport telemetry chip so it's always visible which backend handles chats
+            val isSupabase = state.isFallbackActive
+            val pillDotColor = when {
+                isSupabase -> Color(0xFFF59E0B)
+                state.wsConnected -> Color(0xFF22C55E)
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val backendTitle = if (isSupabase) "Supabase Fallback" else "Instabox Primary"
+            val routeDetail = if (state.lastSendRoute != "—") {
+                "${state.transportChannel} · Last: ${state.lastSendRoute}"
+            } else {
+                state.transportChannel
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenTransportInfo)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(pillDotColor)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = backendTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = routeDetail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "Info ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 

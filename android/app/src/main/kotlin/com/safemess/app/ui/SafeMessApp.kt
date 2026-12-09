@@ -63,6 +63,7 @@ import com.safemess.app.ui.screens.ChatScreen
 import com.safemess.app.ui.screens.ChatsScreen
 import com.safemess.app.ui.screens.DrawerMenuContent
 import com.safemess.app.ui.screens.MessageInfoBottomSheet
+import com.safemess.app.ui.screens.TransportInfoBottomSheet
 import com.safemess.app.ui.screens.UpdateAvailableDialog
 import com.safemess.app.ui.theme.SafeMessTheme
 import kotlinx.coroutines.launch
@@ -166,6 +167,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                         },
                         onOpenAccountSecurity = {
                             showAccountSecuritySheet = true
+                            scope.launch { drawerState.close() }
+                        },
+                        onOpenTransportInfo = {
+                            vm.openTransportInfo()
                             scope.launch { drawerState.close() }
                         },
                         onOpenChangePassword = {
@@ -306,6 +311,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onSearchChange = vm::updateSearchQuery,
                                 onRefresh = { vm.refreshUsers(silent = false) },
                                 onRetryConnection = vm::retryConnection,
+                                onOpenTransportInfo = vm::openTransportInfo,
                                 onAddByUid = vm::addContactByUid,
                                 onCopyOwnUid = { copyOwnUid() },
                                 onSelectUser = vm::openConversation
@@ -326,7 +332,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onCancelReply = vm::cancelReply,
                                 onInspectInfo = vm::inspectMessageInfo,
                                 onThreadSearchChange = vm::updateThreadSearch,
-                                onTypingChange = vm::notifyTyping
+                                onTypingChange = vm::notifyTyping,
+                                onOpenTransportInfo = vm::openTransportInfo
                             )
                         }
                     }
@@ -359,6 +366,15 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             MessageInfoBottomSheet(
                 info = info,
                 onDismiss = vm::dismissMessageInfo
+            )
+        }
+
+        if (state.showTransportSheet) {
+            TransportInfoBottomSheet(
+                state = state,
+                onProbeHealth = vm::probeTransportHealth,
+                onReconnect = vm::retryConnection,
+                onDismiss = vm::dismissTransportInfo
             )
         }
 

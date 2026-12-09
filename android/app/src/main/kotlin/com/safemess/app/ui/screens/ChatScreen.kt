@@ -124,6 +124,7 @@ fun ChatScreen(
     onInspectInfo: (ChatBubble) -> Unit,
     onThreadSearchChange: (String) -> Unit,
     onTypingChange: (Boolean) -> Unit,
+    onOpenTransportInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMessengerColors.current
@@ -246,19 +247,52 @@ fun ChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val backendTag = if (state.isFallbackActive) "Supabase" else if (state.wsConnected) "Instabox WS" else "Instabox"
                             Text(
                                 text = when {
                                     state.peerTyping -> "typing..."
-                                    peerOnline -> "online"
-                                    else -> "end-to-end encrypted"
+                                    peerOnline -> "online · $backendTag"
+                                    else -> "$backendTag · E2EE"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when {
                                     state.peerTyping -> MaterialTheme.colorScheme.primary
                                     peerOnline -> colors.onlineText
+                                    state.isFallbackActive -> Color(0xFFD97706)
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 maxLines = 1
+                            )
+                        }
+                    }
+
+                    val pillColor = when {
+                        state.isFallbackActive -> Color(0xFFF59E0B)
+                        state.wsConnected -> Color(0xFF22C55E)
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = pillColor.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenTransportInfo)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(pillColor)
+                            )
+                            Text(
+                                text = if (state.isFallbackActive) "Supabase" else "Instabox",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

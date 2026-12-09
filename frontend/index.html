@@ -13,7 +13,7 @@
       <div class="auth-brand">
         <div class="brand-monogram">S</div>
         <div>
-          <h1>safeMess <span class="ver-badge">v2.3.0</span></h1>
+          <h1>safeMess <span class="ver-badge">v2.3.1</span></h1>
           <p class="muted-text">Zero-Knowledge End-to-End Encrypted Messaging</p>
         </div>
       </div>
@@ -133,6 +133,10 @@
         </div>
 
         <div class="thread-header-right">
+          <button id="transportPill" type="button" class="e2e-pill transport-pill" title="Temporary Transport &amp; Connection Info">
+            <span id="transportPillDot" class="mini-dot"></span>
+            <span id="transportPillLabel" class="mono-label">Instabox</span>
+          </button>
           <div id="sharedSecretPill" class="e2e-pill" title="End-to-End Encrypted">
             <span>🔒</span>
             <span class="mono-label">E2E</span>
@@ -241,6 +245,9 @@
 
       <div class="drawer-block">
         <div class="drawer-section-label">Your Key &amp; Preferences</div>
+        <div class="mini-kv"><span>Active Backend</span><code id="drawerBackendEl">Instabox</code></div>
+        <div class="mini-kv"><span>Last Send Route</span><code id="drawerLastSendEl">—</code></div>
+        <div class="mini-kv"><span>Fallback Ready</span><code id="drawerFallbackEl">No</code></div>
         <div class="mini-kv"><span>My Fingerprint</span><code id="myFingerprintEl">—</code></div>
         <div class="mini-kv"><span>Peer Fingerprint</span><code id="peerFingerprintEl">—</code></div>
         <div class="mini-kv"><span>Secret</span><code id="derivedSecretStatusEl">Not derived</code></div>
@@ -329,8 +336,10 @@
         </div>
       </div>
       <div class="modal-body">
+        <div id="transportDiagSummary" class="transport-diag-card"></div>
         <pre id="debugPayloadLog" class="debug-log">Waiting for activity...</pre>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button id="probeHealthBtn" type="button" class="btn-secondary">Probe Instabox</button>
           <button id="copyGeminiLogsBtn" type="button" class="btn-secondary">Copy Logs</button>
           <button id="clearDebugLogBtn" type="button" class="btn-secondary">Clear</button>
         </div>
