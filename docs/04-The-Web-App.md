@@ -1,6 +1,6 @@
 # Chapter 4: The Web App (Pure HTML, CSS & JS)
 
-The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.css](../frontend/style.css), [frontend/app.js](../frontend/app.js)) deliberately uses **zero build steps and zero frameworks** (no React/Webpack/node_modules). FastAPI serves those 3 files directly from disk, making every change instant on refresh.
+The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.css](../frontend/style.css), [frontend/app.js](../frontend/app.js), [frontend/privacy.html](../frontend/privacy.html), [frontend/delete-account.html](../frontend/delete-account.html), and [frontend/delete-account.js](../frontend/delete-account.js)) deliberately uses **zero build steps and zero frameworks** (no React/Webpack/node_modules). FastAPI serves these files directly from disk under a strict `script-src 'self'` Content Security Policy.
 
 ---
 
@@ -50,11 +50,10 @@ When a user selects an attachment in the paperclip picker (`handleAttachmentSele
 
 ---
 
-## 4.5 Built-In Diagnostics & Remote Log Sync
+## 4.5 Privacy, Key Verification, XSS Hardening & Account Deletion
 
-The drawer's **Diagnostics** panel displays:
-- Your own SHA-256 public key fingerprint (`myFingerprintEl`).
-- Active peer's fingerprint (`peerFingerprintEl`) and ECDH secret derivation status.
-- Live JSON payloads of recent WebSocket/crypto events (`appendDebugLog`) synced to `POST /api/logs` so bugs on mobile browsers can be diagnosed directly inside `dev safeMess`.
+- **Fingerprint Verification**: The info drawer displays your SHA-256 public key fingerprint (`myFingerprintEl`), peer fingerprint (`peerFingerprintEl`), and ECDH shared-secret status.
+- **XSS & Attachment Safety**: Message date dividers and message info rows are built using safe DOM `createElement` + `.textContent` (no `.innerHTML` string interpolation), and attachment `data:` URLs enforce strict MIME allowlists (`safeImageDataUrl` / `safeAttachmentDataUrl`) + sanitized download filenames (`safeDownloadName`).
+- **Self-Service Identity & Account Deletion**: Settings supports editing `@username` handles + Display Names (`PUT /api/profile/handle`), signing out of every device (`POST /api/auth/logout-all`), and permanently deleting the account + IndexedDB keypair (`POST /api/profile/delete-account` or via the standalone `/delete-account` portal).
 
 Next up: **[Chapter 5: The Native Android App](./05-The-Android-App.md)**.

@@ -1,6 +1,6 @@
 # Chapter 3: The FastAPI & SQLite Backend
 
-The entire production server lives inside one clean Python file: [backend/main.py](../backend/main.py), powered by **FastAPI**, **Uvicorn** (ASGI server), **WebSockets**, and **SQLite**.
+The production server lives inside [backend/main.py](../backend/main.py), [backend/security.py](../backend/security.py), [backend/google_auth.py](../backend/google_auth.py), and [backend/fallback_sync.py](../backend/fallback_sync.py), powered by **FastAPI**, **Uvicorn** (ASGI server), **WebSockets**, **Argon2-CFFI**, and **SQLite**.
 
 ---
 
@@ -19,35 +19,40 @@ The entire production server lives inside one clean Python file: [backend/main.p
 When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists, creates tables, adds missing columns safely with `ALTER TABLE` if upgrading an older database, enables incremental vacuuming (`PRAGMA auto_vacuum = INCREMENTAL`), and creates indexes:
 
 1. **`users`**:
-   - `id`, `username` (case-insensitive uniqueness checked on `/api/register`)
-   - `password_hash` (`"<16-byte-salt>$<pbkdf2-hex>"`)
-   - `public_key` (X.509 SPKI Base64 ECDH `P-256` key)
+   - `id`, `username` (canonical lowercase `@username` identity, 3–30 chars matching `[a-z0-9._]`, no `..`, reserved-word checked)
+   - `handle` (UNIQUE case-insensitive `@username`), `display_name` (optional display name up to 40 chars)
+   - `password_hash` (`$argon2id$...`, auto-upgrading legacy PBKDF2 hashes on login)
+   - `public_key` (X.509 SPKI Base64 ECDH `P-256` key, bounded 64–256 decoded bytes)
    - `encrypted_private_key`, `key_salt`, `key_iv` (for zero-knowledge multi-device restore)
-   - `avatar` (profile image Data URL)
-2. **`sessions`**:
-   - `token` (`secrets.token_urlsafe(32)`), `username`, `created_at`
-3. **`messages`**:
-   - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `timestamp`
-   - Indexed by `idx_messages_pair_time` on `(sender, recipient, timestamp)` so opening any chat stays fast.
-4. **`client_logs`**:
-   - Remote diagnostic logs (`username`, `level`, `event`, `details`, `user_agent`, `created_at`) posted via `POST /api/logs` and inspected locally in `dev safeMess`.
+   - `avatar` (verified JPEG/PNG/WebP Base64 Data URL <= 200 KB), `inbox_key`, `token_version`
+2. **`contacts`**:
+   - `(owner, peer)` mutual relationship pairs enabling IDOR-protected key exchange and chat access.
+3. **`sessions`**:
+   - `token` (`sha256:<hex>`), `username`, `expires_at` (14-day sliding TTL), `token_version`, `created_at`
+4. **`messages`**:
+   - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `timestamp`
+   - Indexed by `idx_messages_pair_time` and `idx_messages_client_id`.
+5. **`auth_failures` & `security_audit_logs`**:
+   - `auth_failures` tracks progressive login failure lockouts (`fail_count`, `locked_until`, `last_failed_at`).
+   - `security_audit_logs` records server-side security audit events (retained 90 days) for local inspection in `dev safeMess`. The old `client_logs` / `POST /api/logs` debug surface was removed.
 
 ---
 
-## 3.3 Authentication & Authorization Flow
+## 3.3 Authentication, Security Headers & IDOR Protection
 
 1. **Registration (`POST /api/register`)**:
-   - Enforces case-insensitive unique usernames (`LOWER(username) = LOWER(?)`).
-   - Hashes password via `hash_password()` (120,000 PBKDF2-HMAC-SHA256 iterations).
-   - Stores public key + wrapped private key backup.
-   - Creates and returns a Bearer session `token`.
+   - Validates Instagram/Telegram-style `@username` handles via `validate_handle()`, enforces 8–128 char passwords, validates SPKI `public_key` + wrapped backup Base64 blobs, hashes passwords with **Argon2id**, and returns a hashed expiring Bearer `token`.
 2. **Login (`POST /api/login`)**:
-   - Verifies password in constant time via `verify_password()` (`hmac.compare_digest`).
-   - Returns `{token, public_key, encrypted_private_key, key_salt, key_iv, avatar}` so the client can unlock its own E2EE identity locally.
+   - Enforces per-IP rate limiting and progressive account lockouts (`check_account_lockout` / `record_failed_login`), verifies password in constant time (transparently re-hashing legacy PBKDF2 to Argon2id), and returns `{token, handle, display_name, public_key, encrypted_private_key, key_salt, key_iv, avatar, fallback}`.
 3. **Every Protected Endpoint**:
-   - Calls `require_auth_user(authorization)` to extract `Bearer <token>` and resolve `current_user`.
-   - Conversation history (`GET /api/messages/{user1}/{user2}`) returns `403` unless `current_user in (u1, u2)`.
-   - Editing (`PUT /api/messages/{message_id}`) and deleting (`DELETE /api/messages/{message_id}`) return `403` unless `row["sender"] == current_user`.
+   - Calls `require_auth_user(authorization)` to extract `Bearer <token>`, verify TTL + `token_version`, and refresh sliding expiry when `< 7` days remain.
+   - `GET /api/users/{username}/public-key` requires authentication AND a mutual contact/message-pair relationship (`_is_pair_authorized`, returning `403` otherwise).
+   - Conversation history (`GET /api/messages/{user1}/{user2}`) returns `403` unless `current_user in (u1, u2)` and `_is_pair_authorized` holds; editing and deleting enforce `row["sender"] == current_user`; `/info`, `/react`, and `/pin` return `404` for non-participants to prevent ID enumeration.
+4. **Account Deletion & Global Logout**:
+   - `POST /api/auth/logout-all` bumps `token_version` and clears all sessions (primary + Supabase fallback).
+   - `POST /api/profile/delete-account` verifies the user's password, erases user rows, contacts, sessions, messages, failure counters, and Google links, then triggers Supabase directory sync.
+5. **Security Middleware & Headers**:
+   - Attaches `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`, restricts CORS via `SAFEMESS_ALLOWED_ORIGINS`, enforces a `10 MB` HTTP body limit (`MAX_HTTP_BODY_BYTES`), and disables `/docs` & OpenAPI when `SAFEMESS_DISABLE_DOCS=1`.
 
 ---
 
@@ -88,7 +93,7 @@ Three layers work together so media cannot fill up your laptop:
 
 So you don't need Google Play Store or USB cables every time an Android update is built:
 - `GET /api/app/version`: `_read_android_version()` reads `backend/updates/version.json` or falls back directly to parsing `versionCode` and `versionName` from `android/app/build.gradle.kts`, returning `{available, version_code, version_name, apk_url}`.
-- `GET /api/app/download`: `_find_release_apk()` locates `android/app/build/outputs/apk/release/app-release.apk` (or `backend/updates/app-release.apk`) and streams it with MIME type `application/vnd.android.package-archive`.
-- Bonus: FastAPI mounts [frontend/](../frontend/) at `/` last so all `/api/*` and `/ws/*` routes match first while static web files load seamlessly from the exact same server.
+- `GET /api/app/download`: `_find_release_apk()` locates `backend/updates/app-release.apk` (the signed `sideload` flavor APK) or Gradle's `sideload`/`release` output and streams it with MIME type `application/vnd.android.package-archive`.
+- Public compliance pages: FastAPI serves `/privacy` ([privacy.html](../frontend/privacy.html)), `/delete-account` ([delete-account.html](../frontend/delete-account.html) + [delete-account.js](../frontend/delete-account.js)), and mounts [frontend/](../frontend/) at `/` last.
 
 Next up: **[Chapter 4: The Web App](./04-The-Web-App.md)**.

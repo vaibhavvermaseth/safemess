@@ -4,10 +4,10 @@
 
 Most popular chat apps run on giant company servers that sit in the middle of your conversations. Even if you trust them today, you don't own the server, you can't inspect the live database, and your photos sit on someone else's cloud drives.
 
-**safeMess** is a self-hosted, **Zero-Knowledge End-to-End Encrypted (E2EE)** messenger that runs right on your own Fedora laptop and talks directly to:
+**safeMess** is a self-hosted, **Zero-Knowledge End-to-End Encrypted (E2EE)** messenger deployed over HTTPS (`https://safemess.d1vy.in`) that talks directly to:
 1. A **Web App** (works in Chrome, Firefox, mobile browsers — no install required).
-2. A **Native Android App** (Kotlin + Jetpack Compose, with background notifications and automatic updates).
-3. A **Local Developer Admin Dashboard (`dev safeMess`)** that only listens on `127.0.0.1:8001` so *only you* sitting at your laptop can monitor storage, user stats, and error logs.
+2. A **Native Android App** (Kotlin + Jetpack Compose, with `play` and `sideload` flavors, AndroidKeyStore key protection, and background notifications).
+3. A **Local Developer Admin Dashboard (`dev safeMess`)** that only listens on `127.0.0.1:8001` so *only you* sitting locally can monitor storage, user stats, and `security_audit_logs`.
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
 
 Suppose **Vaibhav** sends `"Hey, meet at 5!"` to **Ayush**:
 
-1. **Lookup Public Key**: Vaibhav's device asks `GET /api/users/Ayush` for Ayush's **Public Key** (`public_key`, safe to share with anyone).
+1. **Add Mutual Contact & Lookup Public Key**: Vaibhav adds Ayush by `@username` handle (`POST /api/contacts/add`) and fetches Ayush's **Public Key** via `GET /api/users/ayush/public-key` (protected by Bearer authentication and mutual contact/participant IDOR checks).
 2. **Derive Shared Secret Locally**: Using Vaibhav's **Private Key** (kept strictly on Vaibhav's device) + Ayush's **Public Key**, the device computes a secret 256-bit AES key using **ECDH (`P-256`)**. Neither key nor secret ever travels over the network.
 3. **Encrypt Locally**: Vaibhav's device generates a brand-new random 12-byte **IV (Initialization Vector)** and locks `"Hey, meet at 5!"` using **AES-256-GCM**. Output: Base64 `ciphertext` + Base64 `iv`.
 4. **Send Over WebSocket**: Vaibhav's app sends `{sender: "vaibhav", recipient: "Ayush", ciphertext: "...", iv: "...", is_media: false}` over an encrypted `wss://` WebSocket to `backend/main.py`.

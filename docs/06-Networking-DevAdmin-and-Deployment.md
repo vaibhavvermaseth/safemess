@@ -2,7 +2,7 @@
 
 Self-hosting a chat server on a personal laptop normally hits three real-world walls:
 1. Your home/college Wi-Fi doesn't give you a public static IP or let you open router ports.
-2. You need a local-only control panel to watch disk usage, users, and client crashes without exposing admin endpoints to the internet.
+2. You need a local-only control panel to watch disk usage, users, and security audit logs without exposing admin endpoints to the internet.
 3. The server needs to come back automatically after every laptop reboot.
 
 Here is how **safeMess** solves all three.
@@ -15,11 +15,11 @@ Here is how **safeMess** solves all three.
 | :--- | :--- | :--- |
 | **Cloudflare Quick Tunnel** (`*.trycloudflare.com`) | `cloudflared` opens an outbound HTTP/2 tunnel without login | Zero setup, **but generates a brand-new random URL every restart**, forcing you to re-paste links in clients. |
 | **Tailscale Funnel** (Legacy) | Exposed `fedora.tail6fe4b7.ts.net` from a personal host | Worked while tied to a personal laptop, replaced when moving the primary backend to `instabox.sh`. |
-| **Cloudflare Named Tunnel + Supabase Fallback** (**Current Solution**) | Proxies `https://safemess.d1vy.in` -> `127.0.0.1:8000` on `instabox.sh` with Cloudflare TLS; falls back to Supabase Edge Function `safemess-relay` + Realtime WS during idle suspension | **Permanent domain (`safemess.d1vy.in`), zero-knowledge E2EE continuity even during `instabox.sh` suspension, and automatic drain back to SQLite when `instabox.sh` wakes.** |
+| **Cloudflare Named Tunnel + Edge Privacy Worker + Supabase Fallback** (**Current Solution**) | Proxies `https://safemess.d1vy.in` -> `127.0.0.1:8000` on `instabox.sh` with Cloudflare TLS; serves `safemess.d1vy.in/privacy*` via an always-on Cloudflare Worker (`safemess-privacy`); falls back to Supabase Edge Function `safemess-relay` v3 + Realtime WS during idle suspension | **Permanent domain (`safemess.d1vy.in`), always-on Play Privacy Policy, zero-knowledge E2EE continuity during `instabox.sh` suspension, and automatic drain back to SQLite when `instabox.sh` wakes.** |
 
 ### How [start.sh](../start.sh) Connects Everything
 Running `safemess` (or `safemess --tunnel`):
-1. Ensures `backend/.venv` exists and has `fastapi`, `uvicorn[standard]`, `websockets`, and `cryptography` installed.
+1. Ensures `backend/.venv` exists and has `fastapi`, `uvicorn[standard]`, `websockets`, `cryptography`, and `argon2-cffi` installed.
 2. In `--tunnel` mode, launches `uvicorn` on `127.0.0.1:8000` and exposes it through `cloudflared` (named tunnel when configured, or quick tunnel as local dev fallback).
 
 ---
@@ -40,14 +40,14 @@ Even if someone accesses `https://safemess.d1vy.in`, none of the `/api/dev/*` ro
    - Allows sorting by storage, messages, newest, or username, plus deleting test accounts (`DELETE /api/dev/users/{username}`).
 3. **Build & Runtime Health**:
    - Reads live Android `versionCode` / `versionName` directly from [build.gradle.kts](../android/app/build.gradle.kts), checks whether `app-release.apk` exists (plus size & build timestamp), and prints Python & SQLite versions.
-4. **Error Messages & Client Logs Viewer**:
-   - Color-coded log stream (`error` = red, `warn` = amber, `info` = blue) filterable by level (`all`, `error`, `warn`, `info`) and keyword search, with optional 10s auto-refresh and `Cache-Control: no-store` so the UI never shows stale cached HTML.
+4. **Security Audit Logs Viewer**:
+   - Reads `security_audit_logs` (`login`, `account_lockout`, `idor_*`, `delete_account`, `oauth_google_*`), color-coded by outcome (`ok`, `denied`, `locked`, `error`) and filterable by level and keyword search, with optional 10s auto-refresh and `Cache-Control: no-store`.
 
 ---
 
-## 6.3 Automatic Startup on Laptop Reboot (`systemd --user`)
+## 6.3 Production `systemd` Setup & Hardening (`instabox.sh`)
 
-You should never have to remember to open a terminal and type `safemess --tunnel` after restarting Fedora. We run **two `systemd` services** on `instabox.sh`: `safemess.service` (FastAPI/Uvicorn on `127.0.0.1:8000` with `SAFEMESS_OAUTH_BASE_URL=https://safemess.d1vy.in` and ES256 fallback signing key `/etc/safemess-fallback.pem`) and `safemess-tunnel.service` (`cloudflared tunnel run`). For local Fedora user-session setups, an equivalent unit uses:
+We run **two `systemd` services** on `instabox.sh`: `safemess.service` (FastAPI/Uvicorn bound strictly to `127.0.0.1:8000` with `NoNewPrivileges=true`, `PrivateTmp=true`, `UMask=0077`, `SAFEMESS_DISABLE_DOCS=1`, `SAFEMESS_ALLOWED_ORIGINS=https://safemess.d1vy.in`, `SAFEMESS_OAUTH_BASE_URL=https://safemess.d1vy.in`, and ES256 fallback signing key `/etc/safemess-fallback.pem`) and `safemess-tunnel.service` (`cloudflared tunnel run --token-file` via systemd `LoadCredential`). On local development hosts, an equivalent user-session unit uses:
 
 ```ini
 [Unit]

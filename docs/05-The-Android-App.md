@@ -1,6 +1,6 @@
 # Chapter 5: The Native Android App (Kotlin & Jetpack Compose)
 
-The Android app lives under [android/](../android/) and targets **SDK 37** (`minSdk = 26`, Kotlin + Jetpack Compose Material 3, Android Gradle Plugin `9.0.1`).
+The Android app lives under [android/](../android/) and targets **compileSdk / targetSdk 36** (`minSdk = 26`, Kotlin + Jetpack Compose Material 3, Android Gradle Plugin `9.0.1`), with **R8 shrinking & obfuscation** enabled and two distribution flavors (`play` and `sideload`).
 
 ---
 
@@ -17,15 +17,16 @@ flowchart TD
     BG["SafeMessNotificationService.kt<br/>(Foreground Sticky Service)"] -->|"Background WS + Notifications"| API
 ```
 
-- **[MainActivity.kt](../android/app/src/main/kotlin/com/safemess/app/MainActivity.kt)**: Calls `enableEdgeToEdge()`, installs an uncaught crash-log buffer (`pending_crash_log` uploaded on next launch), and attaches `SafeMessApp()`.
-- **[SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt)**: Holds `authToken`, `identity`, `sharedSecret`, `webSocket`, reconnect timers, persisted `ThemeMode` (`SYSTEM`/`LIGHT`/`DARK`), local `chat_cache` + `media_cache`, `buildChatPreviews()` for instant list previews, and emits `SafeMessUiState` updates.
+- **[MainActivity.kt](../android/app/src/main/kotlin/com/safemess/app/MainActivity.kt)**: Calls `enableEdgeToEdge()`, routes `safemess://oauth/google` OAuth deep links via `onCreate` / `onNewIntent`, and attaches `SafeMessApp()`.
+- **[SecurePrefs.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt) & [E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt)**: Encrypt ECDH private keys, session tokens, and fallback config at rest using **AndroidKeyStore** (`AES/GCM/NoPadding`, 256-bit key) with transparent migration of legacy plaintext entries, and delete keypairs cleanly on account deletion (`deleteUserKeyPair`).
+- **[SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt)**: Holds `authToken`, `identity`, `sharedSecret`, `webSocket`, reconnect timers, `15s` unreachable grace debounce, persisted `ThemeMode` (`SYSTEM`/`LIGHT`/`DARK`), local `chat_cache` + `media_cache`, `@username` handle normalization/updates, and `deleteAccount()`.
 - **[SafeMessApp.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessApp.kt) & Modular UI (`ui/screens/`, `ui/components/`, `ui/theme/`)**:
   - `ui/theme/` ([Color.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Color.kt), [Type.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Type.kt), [Theme.kt](../android/app/src/main/kotlin/com/safemess/app/ui/theme/Theme.kt)): Material You (`dynamicLightColorScheme` / `dynamicDarkColorScheme` on Android 12+) with Sapphire/Obsidian-Slate fallback, `MessengerColors` semantic bubble/canvas/tick tokens, `SafeMessTypography` in `sp` with `tnum` timestamps, and `AvatarPalette`.
-  - [AuthScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/AuthScreen.kt): Edge-to-edge Sign In / Create Account segmented flow, password visibility toggle, IME keyboard actions, and optional Server URL dialog.
-  - [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt): Top Material You search pill bar, `PullToRefreshBox`, borderless `74dp+` Telegram-density rows with `80.dp` inset hairlines, `ExtendedFloatingActionButton`, and `AddByUidBottomSheet`.
+  - [AuthScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/AuthScreen.kt): Edge-to-edge Sign In / Create Account segmented flow (`@username` + 8+ char password), Google Sign-In/Sign-Up via Custom Tab, IME keyboard actions, and HTTPS-enforced Server URL dialog.
+  - [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt): Top Material You search pill bar, `PullToRefreshBox`, borderless `74dp+` Telegram-density rows with `80.dp` inset hairlines, `ExtendedFloatingActionButton`, and `AddByHandleBottomSheet`.
   - [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt): `TopAppBar` with clickable peer security sheet, pinned message bar, date group pills, asymmetric grouped speech bubbles (`18.dp` outer / `5.dp` stacked / `4.dp` tail), corner-tucked timestamps & `DeliveryTickIcon`, spring reaction chips, multi-line pill composer, and `ModalBottomSheet` reaction/action menu.
-  - [DrawerAndDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/DrawerAndDialogs.kt) & [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt): `ModalNavigationDrawer` (`310.dp`), `AccountSecuritySheet`, `PeerSecuritySheet`, `MessageInfoBottomSheet`, `FullScreenImageDialog`, `ChangePasswordDialog`, and `UpdateAvailableDialog`.
-  - Design system tokens and guidelines are documented in [DESIGN.md](../DESIGN.md) and [PRODUCT.md](../PRODUCT.md).
+  - [DrawerAndDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/DrawerAndDialogs.kt) & [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt): `ModalNavigationDrawer` (`310.dp`), `AccountSecuritySheet` (handle/display name editor, Google link/unlink, Privacy Policy, Account Deletion Portal, Sign out all devices, Delete account forever), `PeerSecuritySheet`, `MessageInfoBottomSheet`, `FullScreenImageDialog`, `ChangePasswordDialog`, and OTA `UpdateAvailableDialog` (`sideload` flavor only).
+  - Design system tokens and security posture are documented in [DESIGN.md](../DESIGN.md), [PRODUCT.md](../PRODUCT.md), and [SECURITY_AUDIT.md](../SECURITY_AUDIT.md).
 
 ---
 
@@ -57,8 +58,8 @@ Because the backend deletes `is_media = 1` rows after delivery:
 Android aggressively kills background sockets whenever you swipe an app out of Recents. To deliver real-time encrypted notifications even when the app UI is closed:
 1. [AndroidManifest.xml](../android/app/src/main/AndroidManifest.xml) declares `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, and `FOREGROUND_SERVICE_DATA_SYNC`, registering `SafeMessNotificationService` with `android:foregroundServiceType="dataSync"`.
 2. When the app moves to the background (`setAppForeground(false)` or `onCleared()`), `SafeMessViewModel` starts `SafeMessNotificationService` via `ContextCompat.startForegroundService`.
-3. `SafeMessNotificationService` stays alive (`START_STICKY`), opens its own background WebSocket, decrypts incoming `WsEvent.Message` frames using the peer's public key and `E2eeCryptoManager`, and posts high-priority notifications (`"Sent a photo"`, `"Sent a document: ..."`, or decrypted text preview).
-4. Notice why we also filter expected WebSocket close reasons (`"Replaced by new connection"`, `"Reconnect"`, `"Logout"`, `"Cleared"`, `"Backgrounded"`) before calling `sendDiagnosticLog`: handoffs between the foreground `ViewModel` and background `Service` intentionally replace the single server WebSocket per username, so those handoffs aren't real errors!
+3. `SafeMessNotificationService` stays alive (`START_STICKY`), opens its own background WebSocket, decrypts incoming `WsEvent.Message` frames using `SecurePrefs` + `api.getPeerProfile(serverUrl, token, msg.sender)` + `E2eeCryptoManager`, and posts high-priority notifications (`"Sent a photo"`, `"Sent a document: ..."`, or decrypted text preview).
+4. Notice why expected WebSocket close reasons (`"Replaced by new connection"`, `"Reconnect"`, `"Logout"`, `"Cleared"`, `"Backgrounded"`) are ignored during reconnect scheduling: handoffs between the foreground `ViewModel` and background `Service` intentionally replace the single server WebSocket per username.
 
 ---
 
@@ -67,13 +68,13 @@ Android aggressively kills background sockets whenever you swipe an app out of R
 1. **Full-Bleed Edge-to-Edge Chat, Cutouts & Predictive Back**:
    - `<activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize">` and `android:enableOnBackInvokedCallback="true"` in [AndroidManifest.xml](../android/app/src/main/AndroidManifest.xml).
    - Screens apply `statusBarsPadding()`, `navigationBarsPadding()`, `imePadding()`, and `displayCutout` horizontal insets so headers stay pinned, the composer rises cleanly above the keyboard, and landscape camera cutouts never clip content. `BackHandler` collapses active search bars before navigating back.
-2. **Self-Updating OTA APK Installer (`v1.2.8`)**:
-   - `checkForUpdates()` hits `GET /api/app/version` and compares `info.versionCode > BuildConfig.VERSION_CODE`.
-   - `downloadAndInstallUpdate()` checks `canRequestPackageInstalls()` first (opening `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` on Android 8–16 if disabled), downloads `app-release.apk` with live `%` progress (`readTimeout = 180s`) into `cacheDir`, and launches `Intent.ACTION_VIEW` via `FileProvider` ([res/xml/file_paths.xml](../android/app/src/main/res/xml/file_paths.xml)).
-3. **Permanent Default Server URL**:
-   - Pre-configured with `DEFAULT_SERVER_URL = "https://safemess.d1vy.in"` and automatically migrates legacy `trycloudflare.com` or `ts.net` URLs without asking the user to paste links on login.
-4. **Release Signing**:
-   - Signed with `android/app/safemess-release.jks` so every OTA update upgrades in-place without uninstalling or losing local `SharedPreferences` keys and cached media.
-   - Built via `./gradlew assembleRelease --max-workers=1 --console=plain` (`-Xmx3072m` configured in `gradle.properties` for smooth Fedora laptop builds).
+2. **Play vs. Sideload Flavors & OTA Installer**:
+   - `play` flavor sets `ENABLE_IN_APP_OTA = false` and omits `REQUEST_INSTALL_PACKAGES` cleanly for Google Play Console compliance.
+   - `sideload` flavor (`src/sideload/AndroidManifest.xml`) includes `REQUEST_INSTALL_PACKAGES`, enabling `checkForUpdates()` (`GET /api/app/version`) and `downloadAndInstallUpdate()` with `%` progress (`readTimeout = 180s`) via `FileProvider` ([res/xml/file_paths.xml](../android/app/src/main/res/xml/file_paths.xml)).
+3. **Network & Storage Hardening (MASVS)**:
+   - `android:allowBackup="false"`, `backup_rules.xml`, and `data_extraction_rules.xml` prevent OS/cloud backups of keys/tokens; `android:usesCleartextTraffic="false"` + `network_security_config.xml` block cleartext HTTP in release builds (debug loopback exception isolated to `src/debug/res/xml/`).
+4. **Externalized Release Signing & R8 Obfuscation**:
+   - Credentials load from gitignored `android/keystore.properties` (or `SAFEMESS_*` env vars): `play` builds sign with a dedicated 4096-bit RSA upload keystore (`play-upload-keystore.jks`), while `sideload` builds retain `safemess-release.jks` so OTA upgrades preserve existing installs.
+   - Both release flavors run R8 shrinking & resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro`), reducing release APK size from `8.73 MB` to `1.76 MB`. Build via `./gradlew assemblePlayRelease assembleSideloadRelease`.
 
 Next up: **[Chapter 6: Tunneling, Dev Admin & Auto-Start](./06-Networking-DevAdmin-and-Deployment.md)**.

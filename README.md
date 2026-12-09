@@ -29,20 +29,30 @@ A self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 messaging a
 
 ```text
 safeMess/
+├── SECURITY_AUDIT.md        # OWASP MASVS / API Top 10 audit, scans & Play permission matrix
 ├── backend/
-│   ├── main.py             # FastAPI server, SQLite schema, REST & WebSocket routes
-│   └── requirements.txt    # fastapi, uvicorn[standard], websockets
+│   ├── main.py              # FastAPI server, SQLite schema, IDOR checks, REST & WebSocket routes
+│   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts & security audit logs
+│   ├── google_auth.py       # Supabase Google OAuth PKCE & Android deep-link handler
+│   ├── fallback_sync.py     # ES256 fallback relay tokens, sync & drain loop
+│   ├── test_security.py     # Pytest OWASP API security test suite (8 tests)
+│   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
-│   ├── index.html          # Standalone web chat UI + slide-out drawer
-│   ├── style.css           # Claymorphism light/dark theme
-│   └── app.js              # Web Crypto ECDH/AES-GCM, IndexedDB, WS client
+│   ├── index.html           # Standalone web chat UI + slide-out drawer
+│   ├── style.css            # Claymorphism light/dark theme
+│   ├── app.js               # Web Crypto ECDH/AES-GCM, IndexedDB, WS client
+│   ├── privacy.html         # Always-on Privacy Policy (/privacy)
+│   └── delete-account.*     # Self-service Web Account Deletion portal (/delete-account)
 ├── android/
-│   └── app/src/main/...    # Native Kotlin + Jetpack Compose E2EE Android app
+│   └── app/                 # Native Kotlin + Compose app (R8, SecurePrefs, play & sideload flavors)
 ├── dev-admin/
-│   ├── main.py             # Local-only admin API (user deletion & client logs)
-│   └── index.html          # Local admin dashboard
-├── start.sh                # One-command launcher (with optional --tunnel)
-└── dev-safemess.sh         # One-command local admin launcher
+│   ├── main.py              # Local-only admin API (user deletion & security audit logs)
+│   └── index.html           # Local admin dashboard
+├── docs/
+│   ├── CONTEXT.md           # Living engineering context & project ledger
+│   └── *.md                 # Complete chapter-wise engineering guide
+├── start.sh                 # One-command launcher (with optional --tunnel)
+└── dev-safemess.sh          # One-command local admin launcher
 ```
 
 ---
@@ -68,7 +78,7 @@ This exposes safeMess permanently at **`https://safemess.d1vy.in`** over HTTP/2 
 
 ## Google sign-in & Supabase Realtime fallback
 
-Both clients support **Sign up with Google** and **Sign in with Google** directly on the auth screen. Existing username/password accounts can link or unlink Google only **after signing in** from Settings (**UID, Keys & Server** on Android, **Account & Security** on Web). When `instabox.sh` is suspended or unreachable, clients automatically fall back to an authenticated **Supabase Realtime** backup relay (`safemess-relay` Edge Function + ES256 signed tokens) while keeping messages E2EE, and automatically sync and return to `instabox.sh` as soon as it recovers.
+Both clients support **Sign up with Google** and **Sign in with Google** directly on the auth screen. Existing `@username`/password accounts can link or unlink Google only **after signing in** from Settings (**`@Username, Keys & Security`** on Android, **Account & Security** on Web). When `instabox.sh` is suspended or unreachable, clients automatically fall back to an authenticated **Supabase Realtime** backup relay (`safemess-relay` v3 Edge Function + ES256 signed tokens) while keeping messages E2EE, and automatically sync and return to `instabox.sh` as soon as it recovers.
 
 1. Enable Google in the Supabase project's [Auth providers](https://supabase.com/dashboard/project/_/auth/providers). Enter the Google OAuth Web client ID and secret there, and register Supabase's callback URL with Google.
 2. Add `<SafeMess origin>/api/oauth/google/callback` to [Supabase Auth redirect URLs](https://supabase.com/dashboard/project/_/auth/url-configuration).
@@ -87,34 +97,35 @@ The SafeMess origin uses HTTPS. Loopback HTTP is available for local development
 
 ```bash
 cd android
-./gradlew assembleDebug
+./gradlew assemblePlayDebug
 ```
-The APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-*(For a signed release build, configure a keystore in `android/app/build.gradle.kts` and run `./gradlew assembleRelease`.)*
+For signed R8-minified releases (requiring `android/keystore.properties` or `SAFEMESS_*` env vars):
+- **Google Play flavor** (omits `REQUEST_INSTALL_PACKAGES`, signed with `play-upload-keystore.jks`): `./gradlew assemblePlayRelease`
+- **Self-hosted OTA flavor** (includes OTA updater, signed with `safemess-release.jks`): `./gradlew assembleSideloadRelease`
 
 ---
 
-## Local Admin Dashboard (`dev safeMess`)
+## Local Admin Dashboard (`dev safeMess`) & Documentation
 
-Inspect users, delete test accounts, and view synced client diagnostic logs locally (never exposed over the tunnel):
+Inspect users, delete test accounts, and view server-side security audit logs locally (never exposed over the tunnel):
 
 ```bash
 ./dev-safemess.sh
 ```
-Open **`http://127.0.0.1:8001`**.
+Open **`http://127.0.0.1:8001`**. Full engineering documentation lives in [docs/00-Table-of-Contents.md](./docs/00-Table-of-Contents.md), the living project ledger in [docs/CONTEXT.md](./docs/CONTEXT.md), and the security/Play audit report in [SECURITY_AUDIT.md](./SECURITY_AUDIT.md).
 
 ---
 
 ## REST & WebSocket API
 
-- `POST /api/register` — Register unique username (case-insensitive), password, SPKI `public_key`, and encrypted key backup
-- `POST /api/login` — Authenticate and return session `token` + encrypted key backup
-- `GET /api/auth/me` — Validate saved session token
-- `POST /api/logout` — Revoke session token
-- `GET /api/users/search?q=...` — Search users by username
-- `GET /api/users/{username}/public-key` — Fetch peer SPKI public key & avatar
-- `GET /api/messages/{user1}/{user2}` — Fetch encrypted message history
+- `GET /api/users/check-username?username=` — Check Instagram-style `@username` validity & availability
+- `POST /api/register` — Register `@username`, Argon2id verifier, SPKI `public_key`, and encrypted key backup
+- `POST /api/login` — Rate-limited login returning expiring session `token`, encrypted key backup, and `fallback`
+- `GET /api/auth/me` & `POST /api/auth/logout-all` — Validate session or revoke all devices via `token_version`
+- `POST /api/contacts/add` & `GET /api/users/search?q=` — Add mutual contacts by `@username` and search
+- `GET /api/users/{username}/public-key` — Fetch peer SPKI public key & avatar (requires auth + mutual contact)
+- `GET /api/messages/{user1}/{user2}` & `POST /api/messages/send` — Fetch history or send via HTTP fallback
 - `PUT /api/messages/{id}` & `DELETE /api/messages/{id}` — Edit or delete own encrypted messages
-- `PUT /api/profile/avatar` & `POST /api/profile/change-password` — Update avatar or re-wrap private key with new password
+- `PUT /api/profile/handle`, `PUT /api/profile/avatar`, `POST /api/profile/change-password`, & `POST /api/profile/delete-account` — Manage identity, re-wrap keys, or permanently delete account
+- `GET /privacy` & `GET /delete-account` — Public Privacy Policy and self-service Account Deletion Portal
 - `WS /ws/{username}?token=...` — Real-time encrypted message routing

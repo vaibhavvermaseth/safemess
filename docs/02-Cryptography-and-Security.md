@@ -92,11 +92,15 @@ Normally, pure E2EE keys live on one phone — if you buy a new phone or open Ch
 
 ---
 
-## 2.6 Server Authentication Security (Passwords & Sessions)
+## 2.6 Server Authentication Security (Argon2id, Rate Limits & Sessions)
 
-On the server (`backend/main.py`):
-- **Passwords are never stored**: [hash_password](../backend/main.py#L32-L35) generates a random 16-byte salt (`secrets.token_hex(16)`) and hashes your password with **PBKDF2-HMAC-SHA256 for `120,000` iterations**, storing `"<salt>$<hex>"`.
-- **Constant-Time Verification**: [verify_password](../backend/main.py#L38-L44) compares hashes using `hmac.compare_digest(...)` to block timing side-channel attacks.
-- **Session Tokens**: Logging in creates a cryptographically random 32-byte URL-safe token (`secrets.token_urlsafe(32)`) stored in SQLite `sessions`. Every private endpoint checks `Authorization: Bearer <token>`, and WebSocket connections verify `?token=<token>` matches the connecting `username` before accepting the socket.
+On the server ([backend/security.py](../backend/security.py) & [backend/main.py](../backend/main.py)):
+- **Argon2id Password Hashing**: `hash_password()` hashes passwords with **Argon2id** (`time_cost=3`, `memory_cost=65536` [64 MiB], `parallelism=2`, `hash_len=32`, `salt_len=16`). Legacy PBKDF2-HMAC-SHA256 hashes are automatically verified in constant time and upgraded transparently to Argon2id on login (`verify_password_and_needs_rehash`).
+- **Minimum Password Strength**: New registrations, Google backup passwords, and password changes enforce **8–128 characters**.
+- **Brute-Force Lockouts & Rate Limiting**: Sliding-window per-IP and per-account rate limiters guard auth, handle lookups, contacts, messaging, and OAuth routes. Failed logins trigger progressive `auth_failures` lockouts (`5`/`8`/`12` failures -> `5`/`15`/`60` min `HTTP 429` with `Retry-After`) and log events to `security_audit_logs`.
+- **Expiring & Revocable Sessions**:
+  - Primary bearer tokens (`secrets.token_urlsafe(32)`) are stored **SHA-256 hashed** (`sha256:<hex>`) in SQLite `sessions` with a bounded **14-day sliding TTL** (`expires_at`).
+  - Both primary tokens and **7-day ES256 fallback tokens** carry a per-user `token_version` (`tv`), allowing instant global revocation across every device via `POST /api/auth/logout-all` or password change.
+- **On-Device Keystore Protection (Android)**: [SecurePrefs.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt) encrypts stored E2EE keypairs, session tokens, and fallback config at rest using **AndroidKeyStore** (`AES/GCM/NoPadding`, 256-bit key) with `android:allowBackup="false"`.
 
 Next up: **[Chapter 3: The FastAPI & SQLite Backend](./03-The-Backend-Engine.md)**.

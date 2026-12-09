@@ -1,7 +1,8 @@
 # safeMess — Project Context & Engineering Ledger (`CONTEXT.md`)
 
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file at the end of every meaningful change (architecture, schema, endpoints, mobile/web UX, deployment, security controls, or release versions).
-> **Last Verified Baseline:** `v2.4.0` (`versionCode = 26`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Location:** `docs/CONTEXT.md`
+> **Last Verified Baseline:** `v2.4.0` (`versionCode = 26`, commit `3c9519e`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -91,7 +92,7 @@
 
 ## 5. Security & Compliance Status (`v2.4.0` Hardened)
 
-All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test counts, and remaining recommendations are maintained in [SECURITY_AUDIT.md](./SECURITY_AUDIT.md).
+All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test counts, and remaining recommendations are maintained in [SECURITY_AUDIT.md](../SECURITY_AUDIT.md).
 
 1. **IDOR / Access Control:** `GET /api/users/{username}/public-key` requires Bearer authentication and mutual contact/participant relationship; all message endpoints enforce sender/participant authorization.
 2. **Password Hashing & Credential Strength:** Argon2id (`time_cost=3, memory_cost=65536, parallelism=2`) with transparent PBKDF2 legacy rehash on login; 8+ char minimum password enforcement.

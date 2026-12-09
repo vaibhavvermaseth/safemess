@@ -15,12 +15,14 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | Chapter | Title | What You Will Learn |
 | :--- | :--- | :--- |
 | **[Chapter 1](./01-The-Big-Picture.md)** | **The Big Picture & Architecture** | How the four parts of safeMess (Web, Android, FastAPI Backend, Dev Admin) fit together, what "Zero-Knowledge" means, and what happens the moment you tap Send. |
-| **[Chapter 2](./02-Cryptography-and-Security.md)** | **How Messages Are Secured (E2EE Deep Dive)** | ECDH `P-256` key exchange (paint-mixing analogy), `AES-256-GCM` encryption, fresh 12-byte IVs, key fingerprints, PBKDF2 password hashing, encrypted private-key cloud backup, and cross-platform compatibility. |
-| **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `client_logs`), authentication, real-time WebSockets, store-and-forward media deletion (`is_media`), 5 GB / 10 GB storage caps, and OTA update APIs. |
-| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism UI, browser `Web Crypto API`, `IndexedDB` v2 (`keypairs` + `media_cache`), client-side photo compression, and live diagnostic logging. |
-| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You + Telegram-style UI (`ChatsScreen`, `ChatScreen`, `DrawerAndDialogs`), `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, edge-to-edge/IME insets, local `chat_cache` + `media_cache`, and self-updating OTA APKs. |
-| **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin & Supabase Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback when `instabox.sh` suspends, `dev-admin` (`127.0.0.1:8001`), and `systemd` service setup. |
+| **[Chapter 2](./02-Cryptography-and-Security.md)** | **How Messages Are Secured (E2EE Deep Dive)** | ECDH `P-256` key exchange, `AES-256-GCM` encryption, fresh 12-byte IVs, key fingerprints, Argon2id password hashing, brute-force lockouts, expiring/revocable sessions, encrypted private-key cloud backup, and Android Keystore `SecurePrefs`. |
+| **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `auth_failures`, `security_audit_logs`), `@username` handles, IDOR/rate-limit enforcement, CSP/HSTS/CORS headers, self-service account deletion, store-and-forward media deletion (`is_media`), 5 GB / 10 GB caps, and OTA update APIs. |
+| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism UI, browser `Web Crypto API`, `IndexedDB` v2 (`keypairs` + `media_cache`), client-side photo compression, `@username` handles, XSS/MIME hardening, and web account deletion. |
+| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, R8 obfuscation, and `play` vs `sideload` product flavors. |
+| **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin & Supabase Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), and `systemd` hardening. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
+| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.0`). |
+| **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
 ---
 
@@ -28,34 +30,39 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 
 ```text
 safeMess/
+├── SECURITY_AUDIT.md        # OWASP MASVS/API audit, scans, & Play permission matrix
 ├── backend/
-│   ├── main.py              # FastAPI REST + WebSocket server, auth, SQLite, storage caps, OTA APIs
-│   ├── requirements.txt     # fastapi, uvicorn[standard], websockets
-│   └── chat.db              # SQLite database (users, sessions, encrypted messages, client logs)
+│   ├── main.py              # FastAPI REST + WebSocket server, auth, IDOR checks, caps, OTA APIs
+│   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts, audit logs
+│   ├── google_auth.py       # Google OAuth PKCE flow & Android safemess:// deep-link support
+│   ├── fallback_sync.py     # ES256 relay tokens, directory sync, & fallback drain loop
+│   ├── test_security.py     # Pytest OWASP API, IDOR, Argon2id, & deletion test suite (8 tests)
+│   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
-│   ├── index.html           # Web app structure (Auth, Drawer, People List, Chat, Diagnostics)
+│   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)
 │   ├── style.css            # Claymorphism styles & Dark/Light theme tokens
-│   └── app.js               # Web Crypto ECDH+AES-GCM, IndexedDB cache, WebSocket chat client
+│   ├── app.js               # Web Crypto ECDH+AES-GCM, IndexedDB cache, WebSocket chat client
+│   ├── privacy.html         # Public Privacy Policy (divyanshlabs.support@gmail.com)
+│   └── delete-account.*     # Self-service Web Account Deletion portal (CSP compliant)
 ├── android/
-│   └── app/src/main/
-│       ├── AndroidManifest.xml
-│       ├── res/xml/file_paths.xml
-│       └── kotlin/com/safemess/app/
-│           ├── MainActivity.kt                      # Edge-to-edge entry point
-│           ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
-│           ├── network/SafeMessApi.kt               # OkHttp REST + WebSocket + OTA APK downloader
-│           ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications
-│           └── ui/
-│               ├── theme/                           # Material You Dynamic Color, MessengerColors & Type
-│               ├── components/MessengerComponents.kt # AvatarCircle, DeliveryTickIcon, security/image sheets
-│               ├── screens/                         # AuthScreen, ChatsScreen, ChatScreen, DrawerAndDialogs
-│               ├── SafeMessViewModel.kt             # App state, chat/media cache, previews, delivery acks, OTA
-│               ├── SafeMessApp.kt                   # Root Compose coordinator, Scaffold, Drawer, SnackbarHost
-│               └── SafeMessIcons.kt                 # Crisp Material vector icons
+│   └── app/
+│       ├── build.gradle.kts # R8 minification, externalized keystores, play/sideload flavors
+│       ├── proguard-rules.pro
+│       ├── src/sideload/    # OTA-enabled manifest (REQUEST_INSTALL_PACKAGES restricted here)
+│       └── src/main/
+│           ├── AndroidManifest.xml
+│           ├── res/xml/     # network_security_config, backup_rules, data_extraction_rules, file_paths
+│           └── kotlin/com/safemess/app/
+│               ├── MainActivity.kt                      # Edge-to-edge & OAuth deep-link entry
+│               ├── crypto/SecurePrefs.kt                # AndroidKeyStore AES-256-GCM prefs wrapper
+│               ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
+│               ├── network/SafeMessApi.kt               # OkHttp REST + WebSocket + Supabase relay
+│               ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications
+│               └── ui/                                  # Compose screens, ViewModel, theme & icons
 ├── dev-admin/
 │   ├── main.py              # Local-only admin server (127.0.0.1:8001)
-│   └── index.html           # Storage bars, per-user consumption, DB vacuum, error log viewer
-├── docs/                    # You are reading this book!
+│   └── index.html           # Storage bars, per-user consumption, DB vacuum, security audit logs
+├── docs/                    # Engineering book & CONTEXT.md ledger
 ├── start.sh                 # `safemess` / `safemess --tunnel` launcher
 └── dev-safemess.sh          # Local admin dashboard launcher
 ```
