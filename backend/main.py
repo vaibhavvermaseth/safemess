@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from starlette.websockets import WebSocketState
+from google_auth import google_auth_router
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "chat.db"
@@ -45,12 +46,16 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(dk.hex(), expected_hex)
 
 
+def session_token_hash(token: str) -> str:
+    return "sha256:" + hashlib.sha256(token.encode()).hexdigest()
+
+
 def create_session(conn: sqlite3.Connection, username: str) -> str:
     token = secrets.token_urlsafe(32)
     with conn:
         conn.execute(
             "INSERT INTO sessions (token, username) VALUES (?, ?)",
-            (token, username),
+            (session_token_hash(token), username),
         )
     return token
 
@@ -62,7 +67,7 @@ def get_username_for_token(token: Optional[str]) -> Optional[str]:
     try:
         row = conn.execute(
             "SELECT username FROM sessions WHERE token = ?",
-            (token,),
+            (session_token_hash(token),),
         ).fetchone()
         return row["username"] if row else None
     finally:
@@ -149,6 +154,13 @@ def init_db() -> None:
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
+            )
+            legacy_tokens = conn.execute(
+                "SELECT token FROM sessions WHERE token NOT LIKE 'sha256:%'"
+            ).fetchall()
+            conn.executemany(
+                "UPDATE sessions SET token = ? WHERE token = ?",
+                [(session_token_hash(row["token"]), row["token"]) for row in legacy_tokens],
             )
             conn.execute(
                 """
@@ -366,6 +378,7 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+app.include_router(google_auth_router(get_db_connection, verify_password, create_session))
 
 
 class ReactRequest(BaseModel):
@@ -686,7 +699,7 @@ def logout_user(authorization: Optional[str] = Header(default=None)) -> dict:
         conn = get_db_connection()
         try:
             with conn:
-                conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.execute("DELETE FROM sessions WHERE token = ?", (session_token_hash(token),))
         finally:
             conn.close()
     return {"status": "ok"}
@@ -1159,7 +1172,10 @@ async def delete_message(
 
 
 @app.post("/api/logs")
-def submit_client_log(payload: ClientLogRequest) -> dict:
+def submit_client_log(
+    payload: ClientLogRequest, authorization: Optional[str] = Header(default=None)
+) -> dict:
+    username = require_auth_user(authorization)
     conn = get_db_connection()
     try:
         with conn:
@@ -1169,7 +1185,7 @@ def submit_client_log(payload: ClientLogRequest) -> dict:
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (
-                    (payload.username or "").strip() or None,
+                    username,
                     payload.level[:16],
                     payload.event[:128],
                     (payload.details or "")[:4000],
@@ -1180,38 +1196,6 @@ def submit_client_log(payload: ClientLogRequest) -> dict:
     finally:
         conn.close()
     return {"status": "ok", "id": log_id}
-
-
-@app.get("/api/logs")
-def get_client_logs(limit: int = Query(default=50, ge=1, le=200)) -> dict:
-    conn = get_db_connection()
-    try:
-        rows = conn.execute(
-            """
-            SELECT id, username, level, event, details, user_agent, created_at
-            FROM client_logs
-            ORDER BY id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
-    finally:
-        conn.close()
-
-    return {
-        "logs": [
-            {
-                "id": r["id"],
-                "username": r["username"],
-                "level": r["level"],
-                "event": r["event"],
-                "details": r["details"],
-                "user_agent": r["user_agent"],
-                "created_at": r["created_at"],
-            }
-            for r in rows
-        ]
-    }
 
 
 @app.websocket("/ws/{username}")

@@ -66,6 +66,22 @@ This opens a public `https://....trycloudflare.com` tunnel (using `--protocol ht
 
 ---
 
+## Google sign-in with Supabase Auth
+
+Both clients open Google sign-in in a browser and return to the existing SafeMess account. Create a SafeMess account with the regular sign-up form before linking Google. To link for the first time, enter the existing SafeMess username and password and choose **Sign in with Google**. After linking, the password unlocks the encrypted private-key backup on the device.
+
+1. Enable Google in the Supabase project's [Auth providers](https://supabase.com/dashboard/project/_/auth/providers). Enter the Google OAuth Web client ID and secret there, and register Supabase's callback URL with Google.
+2. Add `<SafeMess origin>/api/oauth/google/callback` to [Supabase Auth redirect URLs](https://supabase.com/dashboard/project/_/auth/url-configuration).
+3. Set these environment variables on the FastAPI process and restart it:
+
+   | Variable | Value |
+   | --- | --- |
+   | `SUPABASE_URL` | The Supabase project's HTTPS URL |
+   | `SUPABASE_PUBLISHABLE_KEY` | The project's publishable API key |
+   | `SAFEMESS_OAUTH_BASE_URL` | The SafeMess origin that browsers and Android can reach, such as `https://chat.example.com` |
+
+The SafeMess origin uses HTTPS. Loopback HTTP is available for local development. The sign-in button appears when the FastAPI settings are present.
+
 ## Build the Android App
 
 ```bash

@@ -192,13 +192,13 @@
   notificationsToggle.checked = state.notificationsEnabled;
 
   async function syncDiagnosticLog(level, event, details) {
+    if (!state.token) return;
     try {
       const detailStr = typeof details === "string" ? details : JSON.stringify(details);
       const res = await fetch(`${state.backendUrl}/api/logs`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + state.token },
         body: JSON.stringify({
-          username: state.username || null,
           level,
           event,
           details: detailStr,
@@ -605,11 +605,13 @@
         card.className = "pinned-card";
         card.innerHTML = `
           <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
-            <strong>${pm.sender === state.username ? "You" : pm.sender}</strong>
-            <span class="mono-muted">${(pm.timestamp || "").slice(11, 16)}</span>
+            <strong></strong>
+            <span class="mono-muted"></span>
           </div>
           <div class="truncate-text" style="color:var(--text-sec);"></div>
         `;
+        card.querySelector("strong").textContent = pm.sender === state.username ? "You" : pm.sender;
+        card.querySelector(".mono-muted").textContent = (pm.timestamp || "").slice(11, 16);
         card.querySelector(".truncate-text").textContent = previewTextFor(pm);
         card.addEventListener("click", () => {
           const el = messagesList.querySelector(`[data-msg-id="${pm.id}"]`);
@@ -630,9 +632,11 @@
         const card = document.createElement("div");
         card.className = "shared-file-card";
         card.innerHTML = `
-          <div class="mono-label truncate-text">${media.name || (media.kind === "image" ? "Photo" : "File")}</div>
-          <div class="mono-muted">${formatBytes(media.size || 0)}</div>
+          <div class="mono-label truncate-text"></div>
+          <div class="mono-muted"></div>
         `;
+        card.querySelector(".mono-label").textContent = media.name || (media.kind === "image" ? "Photo" : "File");
+        card.querySelector(".mono-muted").textContent = formatBytes(media.size || 0);
         card.addEventListener("click", () => {
           const el = messagesList.querySelector(`[data-msg-id="${mm.id}"]`);
           if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -850,10 +854,12 @@
       card.className = "attach-card";
       card.innerHTML = `
         <div class="min-w-0">
-          <div class="mono-label truncate-text">📄 ${media.name || "Document"}</div>
-          <div class="mono-muted">${formatBytes(media.size || 0)}</div>
+          <div class="mono-label truncate-text"></div>
+          <div class="mono-muted"></div>
         </div>
       `;
+      card.querySelector(".mono-label").textContent = "📄 " + (media.name || "Document");
+      card.querySelector(".mono-muted").textContent = formatBytes(media.size || 0);
       const dl = document.createElement("a");
       dl.className = "btn-secondary";
       dl.style.textDecoration = "none";
@@ -1090,13 +1096,47 @@
 
   // ---------- Auth ----------
 
+  async function googleSignIn(popup, username, password) {
+    const post = (path, payload) => fetch(state.backendUrl + "/api/oauth/google/" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const start = await post("start", {});
+    const flow = await start.json();
+    if (!start.ok) throw new Error(flow.detail || "Could not start Google sign-in.");
+    popup.opener = null;
+    popup.location.replace(flow.url);
+
+    const expires = Date.now() + 300_000;
+    while (Date.now() < expires && !state.token) {
+      let result = await post("finish", { ticket: flow.ticket });
+      if (result.status === 202) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+      if (result.status === 428 && username) {
+        result = await post("finish", { ticket: flow.ticket, username, password });
+      }
+      if (result.status === 428) throw new Error("Enter your SafeMess username to link Google.");
+      const data = await result.json();
+      if (!result.ok) throw new Error(data.detail || "Google sign-in failed.");
+      return data;
+    }
+    throw new Error("Google sign-in expired or another sign-in completed.");
+  }
+
   async function authenticate(mode) {
     hideBanner();
     const username = usernameInput.value.trim();
     const password = passwordInput.value;
-    if (!username) return showBanner("Please enter a username.", "error");
+    if (!username && mode !== "google") return showBanner("Please enter a username.", "error");
     if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
 
+    const googleButton = document.getElementById("googleLoginBtn");
+    const popup = mode === "google" ? window.open("about:blank", "_blank") : null;
+    if (mode === "google" && !popup) return showBanner("Allow pop-ups to sign in with Google.", "error");
+    if (popup) googleButton.disabled = true;
     try {
       const endpoint = mode === "register" ? "/api/register" : "/api/login";
       let payload;
@@ -1110,15 +1150,20 @@
         payload = { username, password };
       }
 
-      const res = await fetch(`${state.backendUrl}${endpoint}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `Authentication failed (${res.status})`);
+      let data;
+      if (popup) {
+        data = await googleSignIn(popup, username, password);
+      } else {
+        const res = await fetch(`${state.backendUrl}${endpoint}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `Authentication failed (${res.status})`);
+      }
 
-      if (mode === "login") {
+      if (mode !== "register") {
         if (data.encrypted_private_key && data.key_salt && data.key_iv) {
           const kp = await unwrapKeyPairFromBackup(
             data.encrypted_private_key,
@@ -1130,6 +1175,7 @@
           await saveStoredKeyPair(data.username, kp, data.public_key);
           resolvedKeys = { keyPair: kp, publicKeyBase64: data.public_key };
         } else {
+          if (mode === "google") throw new Error("Sign in with your SafeMess password to restore your key backup.");
           resolvedKeys = await ensureUserKeyPair(data.username);
           const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
           await fetch(`${state.backendUrl}/api/keys/backup`, {
@@ -1156,6 +1202,11 @@
       showToast(`Signed in as ${state.username}`);
     } catch (err) {
       showBanner(err.message || "Authentication failed.", "error");
+    } finally {
+      if (popup) {
+        popup.close();
+        googleButton.disabled = false;
+      }
     }
   }
 
@@ -1726,7 +1777,12 @@
       const item = document.createElement("button");
       item.type = "button";
       item.className = "palette-item";
-      item.innerHTML = `<span>${u.username}</span><span class="mono-muted">${u.online ? "Online" : "Offline"}</span>`;
+      const name = document.createElement("span");
+      name.textContent = u.username;
+      const presence = document.createElement("span");
+      presence.className = "mono-muted";
+      presence.textContent = u.online ? "Online" : "Offline";
+      item.append(name, presence);
       item.addEventListener("click", () => {
         paletteBackdrop.classList.add("hidden");
         selectRecipientAndLoadChat(u.username);
@@ -1738,6 +1794,12 @@
   // ---------- Events ----------
 
   authForm.addEventListener("submit", (e) => { e.preventDefault(); authenticate("login"); });
+  const googleLoginButton = document.getElementById("googleLoginBtn");
+  googleLoginButton.addEventListener("click", () => authenticate("google"));
+  fetch(state.backendUrl + "/api/oauth/google/config")
+    .then((response) => response.ok ? response.json() : null)
+    .then((config) => { if (config?.enabled) googleLoginButton.classList.remove("hidden"); })
+    .catch(() => {});
   registerBtn.addEventListener("click", () => authenticate("register"));
   logoutBtn.addEventListener("click", logout);
 

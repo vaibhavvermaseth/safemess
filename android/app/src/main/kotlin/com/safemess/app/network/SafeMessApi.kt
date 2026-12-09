@@ -2,7 +2,9 @@ package com.safemess.app.network
 
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -117,6 +119,49 @@ class SafeMessApi {
         password: String
     ): AuthResult = authenticate(baseUrl, "/api/login", username, password, null, "", "", "")
 
+    suspend fun googleSignInEnabled(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/oauth/google/config")
+            .build()
+        client.newCall(request).execute().use {
+            it.isSuccessful && JSONObject(it.body?.string().orEmpty()).optBoolean("enabled")
+        }
+    }
+
+    suspend fun loginWithGoogle(
+        baseUrl: String,
+        username: String,
+        password: String,
+        openBrowser: (String) -> Unit
+    ): AuthResult {
+        val (startStatus, flow) = postAuth(baseUrl, "/api/oauth/google/start", JSONObject())
+        requireAuthSuccess(startStatus, flow)
+        val ticket = flow.getString("ticket")
+        openBrowser(flow.getString("url"))
+        val poll = JSONObject().put("ticket", ticket)
+        val expires = SystemClock.elapsedRealtime() + 300_000
+        while (SystemClock.elapsedRealtime() < expires) {
+            val (status, result) = postAuth(baseUrl, "/api/oauth/google/finish", poll)
+            when (status) {
+                202 -> delay(1500)
+                428 -> {
+                    check(username.isNotBlank()) { "Enter your SafeMess username to link Google." }
+                    val (linkStatus, linked) = postAuth(
+                        baseUrl, "/api/oauth/google/finish",
+                        JSONObject().put("ticket", ticket).put("username", username).put("password", password)
+                    )
+                    requireAuthSuccess(linkStatus, linked)
+                    return parseAuth(linked)
+                }
+                else -> {
+                    requireAuthSuccess(status, result)
+                    return parseAuth(result)
+                }
+            }
+        }
+        error("Google sign-in expired.")
+    }
+
     private suspend fun authenticate(
         baseUrl: String,
         path: String,
@@ -126,7 +171,7 @@ class SafeMessApi {
         encryptedPrivateKey: String,
         keySalt: String,
         keyIv: String
-    ): AuthResult = withContext(Dispatchers.IO) {
+    ): AuthResult {
         val bodyJson = JSONObject().apply {
             put("username", username)
             put("password", password)
@@ -135,21 +180,35 @@ class SafeMessApi {
             if (keySalt.isNotEmpty()) put("key_salt", keySalt)
             if (keyIv.isNotEmpty()) put("key_iv", keyIv)
         }
+        val (status, result) = postAuth(baseUrl, path, bodyJson)
+        requireAuthSuccess(status, result)
+        return parseAuth(result)
+    }
+
+    private suspend fun postAuth(baseUrl: String, path: String, body: JSONObject): Pair<Int, JSONObject> =
+        withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}$path")
-            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .post(body.toString().toRequestBody(jsonMediaType))
             .build()
 
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrNull()
-            if (!response.isSuccessful) {
-                val detail = json?.optString("detail").takeIf { !it.isNullOrBlank() }
-                    ?: "Request failed (${response.code})"
-                throw IllegalStateException(detail)
+            val fallback = if (response.isSuccessful) "Empty response from server" else "Request failed (${response.code})"
+            val json = runCatching { JSONObject(text) }.getOrElse {
+                throw IllegalStateException(fallback, it)
             }
-            val parsed = json ?: throw IllegalStateException("Empty response from server")
-            AuthResult(
+            response.code to json
+        }
+    }
+
+    private fun requireAuthSuccess(status: Int, result: JSONObject) {
+        if (status !in 200..299) {
+            throw IllegalStateException(result.optString("detail").ifBlank { "Request failed ($status)" })
+        }
+    }
+
+    private fun parseAuth(parsed: JSONObject): AuthResult = AuthResult(
                 username = parsed.getString("username"),
                 token = parsed.getString("token"),
                 publicKey = parsed.getString("public_key"),
@@ -158,9 +217,7 @@ class SafeMessApi {
                 keyIv = parsed.optString("key_iv", ""),
                 avatar = parsed.optString("avatar", ""),
                 uid = parsed.optString("uid", "")
-            )
-        }
-    }
+    )
 
     suspend fun uploadKeyBackup(
         baseUrl: String,
@@ -584,14 +641,13 @@ class SafeMessApi {
 
     suspend fun sendDiagnosticLog(
         baseUrl: String,
-        username: String?,
+        token: String,
         level: String,
         event: String,
         details: String
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val json = JSONObject().apply {
-                if (!username.isNullOrBlank()) put("username", username)
                 put("level", level)
                 put("event", event)
                 put("details", details)
@@ -599,6 +655,7 @@ class SafeMessApi {
             }
             val request = Request.Builder()
                 .url("${normalizeBaseUrl(baseUrl)}/api/logs")
+                .header("Authorization", "Bearer $token")
                 .post(json.toString().toRequestBody(jsonMediaType))
                 .build()
             client.newCall(request).execute().close()

@@ -31,7 +31,7 @@
 | `POST /api/messages/{id}/ack-delivered` | Bearer | Deletes an `is_media = 1` row once downloaded by its `recipient` + vacuums free pages. |
 | `PUT /api/messages/{id}` | Bearer | Edits own message ciphertext/IV (`edited = 1`) and pushes `message_edited` over WS. |
 | `DELETE /api/messages/{id}` | Bearer | Deletes own message and pushes `message_deleted` over WS. |
-| `POST /api/logs` / `GET /api/logs` | Public | Stores/reads client diagnostic logs for debugging. |
+| `POST /api/logs` | Required | Stores client diagnostic logs for the authenticated user. Read logs from the local admin dashboard. |
 | `GET /api/app/version` | Public | Reads Android `version_code` & `version_name` for OTA updates. |
 | `GET /api/app/download` | Public | Streams signed release APK (`safeMess-update.apk`). |
 | `WS /ws/{username}?token=` | Query Token | Real-time bidirectional channel (`ping`/`pong`, `delivered_ack`, outbound `message`, sender `ack`, `message_edited`, `message_deleted`). |

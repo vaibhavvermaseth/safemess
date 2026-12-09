@@ -226,7 +226,9 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 isBusy = state.isBusy,
                                 onUpdateServerUrl = vm::updateServerUrl,
                                 onLogin = { u, p -> vm.authenticate(u, p, isRegister = false) },
-                                onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) }
+                                onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) },
+                                googleSignInEnabled = vm::googleSignInEnabled,
+                                onGoogleSignIn = { u, p -> vm.authenticate(u, p, isRegister = false, useGoogle = true) }
                             )
 
                             AppScreen.PEOPLE -> ChatsScreen(

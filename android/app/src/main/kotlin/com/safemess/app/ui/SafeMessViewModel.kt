@@ -91,7 +91,8 @@ data class ChatPreview(
     val seenAt: String?
 )
 
-private const val DEFAULT_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"
+private const val DEFAULT_SERVER_URL = "https://safemess.d1vy.in"
+private const val LEGACY_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"
 
 data class SafeMessUiState(
     val screen: AppScreen = AppScreen.AUTH,
@@ -137,7 +138,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             }.getOrDefault(ThemeMode.SYSTEM),
             serverUrl = run {
                 val saved = prefs.getString("server_url", null)?.trim()
-                if (saved.isNullOrBlank() || saved.contains("trycloudflare.com") || saved == "http://10.0.2.2:8000") {
+                if (saved.isNullOrBlank() ||
+                    saved.trimEnd('/') == LEGACY_SERVER_URL ||
+                    saved.contains("trycloudflare.com") ||
+                    saved == "http://10.0.2.2:8000"
+                ) {
                     prefs.edit().putString("server_url", DEFAULT_SERVER_URL).apply()
                     DEFAULT_SERVER_URL
                 } else {
@@ -172,9 +177,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val crash = prefs.getString("pending_crash_log", null) ?: return
         prefs.edit().remove("pending_crash_log").apply()
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        val user = prefs.getString("auth_username", null)
+        val token = prefs.getString("auth_token", null) ?: return
         viewModelScope.launch {
-            api.sendDiagnosticLog(serverUrl, user, "error", "Android Uncaught Crash", crash)
+            api.sendDiagnosticLog(serverUrl, token, "error", "Android Uncaught Crash", crash)
         }
     }
 
@@ -420,11 +425,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(statusMessage = null, isError = false) }
     }
 
-    fun authenticate(usernameInput: String, password: String, isRegister: Boolean) {
+    suspend fun googleSignInEnabled(serverUrl: String): Boolean =
+        runCatching { api.googleSignInEnabled(serverUrl) }.getOrDefault(false)
+
+    fun authenticate(usernameInput: String, password: String, isRegister: Boolean, useGoogle: Boolean = false) {
         val username = usernameInput.trim()
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
 
-        if (username.isEmpty()) {
+        if (username.isEmpty() && !useGoogle) {
             setError("Please enter a username.")
             return
         }
@@ -459,7 +467,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     )
                     resolvedIdentity = created
                 } else {
-                    result = api.login(serverUrl, username, password)
+                    result = if (useGoogle) {
+                        api.loginWithGoogle(serverUrl, username, password) { url ->
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            getApplication<Application>().startActivity(intent)
+                        }
+                    } else {
+                        api.login(serverUrl, username, password)
+                    }
                     resolvedIdentity = if (
                         result.encryptedPrivateKey.isNotEmpty() &&
                         result.keySalt.isNotEmpty() &&
@@ -474,6 +490,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             password
                         )
                     } else {
+                        check(!useGoogle) { "Sign in with your SafeMess password to restore your key backup." }
                         val localId = crypto.ensureUserKeyPair(result.username)
                         val wrapped = crypto.wrapPrivateKey(localId.keyPair.private, password)
                         api.uploadKeyBackup(
@@ -513,7 +530,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
                 api.sendDiagnosticLog(
                     serverUrl,
-                    result.username,
+                    result.token,
                     "info",
                     "Android Auth ${if (isRegister) "Register" else "Login"} OK",
                     "syncedKey=true"
@@ -524,7 +541,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             } catch (e: Exception) {
                 val msg = e.message ?: "Authentication failed"
                 setError(msg)
-                api.sendDiagnosticLog(serverUrl, username, "error", "Android Auth Error", msg)
             }
         }
     }
@@ -624,7 +640,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 )
                 if (reason !in expectedReasons) {
                     viewModelScope.launch {
-                        api.sendDiagnosticLog(serverUrl, username, "warn", "Android WS Disconnected", reason)
+                        api.sendDiagnosticLog(serverUrl, token, "warn", "Android WS Disconnected", reason)
                     }
                 }
             }

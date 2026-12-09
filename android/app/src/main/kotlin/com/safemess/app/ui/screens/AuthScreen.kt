@@ -35,6 +35,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ fun AuthScreen(
     onUpdateServerUrl: (String) -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String) -> Unit,
+    googleSignInEnabled: suspend (String) -> Boolean,
+    onGoogleSignIn: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var username by rememberSaveable { mutableStateOf("") }
@@ -68,6 +71,11 @@ fun AuthScreen(
     var isCreateMode by rememberSaveable { mutableStateOf(false) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showServerDialog by rememberSaveable { mutableStateOf(false) }
+    var showGoogleSignIn by remember { mutableStateOf(false) }
+    LaunchedEffect(serverUrl) {
+        showGoogleSignIn = false
+        showGoogleSignIn = googleSignInEnabled(serverUrl)
+    }
     val focusManager = LocalFocusManager.current
 
     val submit = {
@@ -210,6 +218,12 @@ fun AuthScreen(
                         text = if (isCreateMode) "Create account" else "Sign in",
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+            }
+
+            if (showGoogleSignIn && !isCreateMode) {
+                TextButton(onClick = { onGoogleSignIn(username, password) }, enabled = !isBusy) {
+                    Text("Sign in with Google")
                 }
             }
 
