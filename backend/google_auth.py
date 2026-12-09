@@ -7,14 +7,25 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
+import http.client
 from typing import Callable, Optional
-from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Cookie, Header, HTTPException, Request as FastAPIRequest
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator
+
+from security import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    get_client_ip,
+    rate_limiter,
+    record_audit_event,
+    validate_base64_blob,
+    validate_display_name,
+    validate_handle,
+    validate_spki_public_key,
+)
 
 
 class FinishSignIn(BaseModel):
@@ -28,6 +39,7 @@ class StartFlowRequest(BaseModel):
 class GoogleSignupRequest(BaseModel):
     ticket: str = Field(min_length=43, max_length=43)
     username: str
+    display_name: str = ""
     password: str
     public_key: str
     encrypted_private_key: str = ""
@@ -36,28 +48,49 @@ class GoogleSignupRequest(BaseModel):
 
     @field_validator("username")
     @classmethod
-    def validate_username(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Username must not be empty")
-        if len(cleaned) > 64:
-            raise ValueError("Username must be 64 characters or fewer")
-        return cleaned
+    def validate_username_field(cls, value: str) -> str:
+        ok, norm, reason = validate_handle(value)
+        if not ok:
+            raise ValueError(reason or "Invalid username")
+        return norm
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name_field(cls, value: str) -> str:
+        return validate_display_name(value)
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
-        if len(value) < 4:
-            raise ValueError("Password must be at least 4 characters")
+        if len(value) < MIN_PASSWORD_LENGTH or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError(f"Password must be {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters")
         return value
 
     @field_validator("public_key")
     @classmethod
-    def validate_public_key(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("public_key must not be empty")
-        return cleaned
+    def validate_public_key_field(cls, value: str) -> str:
+        return validate_spki_public_key(value)
+
+    @field_validator("encrypted_private_key")
+    @classmethod
+    def validate_enc_priv(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=32, max_bytes=4096, field_name="encrypted_private_key")
+
+    @field_validator("key_salt")
+    @classmethod
+    def validate_key_salt(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=8, max_bytes=64, field_name="key_salt")
+
+    @field_validator("key_iv")
+    @classmethod
+    def validate_key_iv(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=12, max_bytes=16, field_name="key_iv")
 
 
 def _suggest_username(user_obj: dict) -> str:
@@ -67,15 +100,16 @@ def _suggest_username(user_obj: dict) -> str:
     if isinstance(meta, dict):
         full_name = str(meta.get("full_name") or meta.get("name") or "").strip()
     raw = email.split("@", 1)[0] if email else full_name
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]", "", raw).strip("._-")
-    return cleaned[:24].lower()
+    cleaned = re.sub(r"[^a-z0-9._]", "", raw.lower())
+    cleaned = re.sub(r"\.{2,}", ".", cleaned).strip(".")[:30]
+    ok, norm, _ = validate_handle(cleaned)
+    return norm if ok else ""
 
 
 def google_auth_router(
     connect: Callable,
     hash_password: Callable,
     issue_session: Callable,
-    generate_uid: Callable,
     require_auth_user: Callable,
     build_fallback_config: Callable,
     on_directory_changed: Optional[Callable] = None,
@@ -119,7 +153,8 @@ def google_auth_router(
                 subject TEXT,
                 error INTEGER NOT NULL DEFAULT 0,
                 link_user_id INTEGER DEFAULT NULL,
-                suggested_username TEXT NOT NULL DEFAULT ''
+                suggested_username TEXT NOT NULL DEFAULT '',
+                client_type TEXT NOT NULL DEFAULT 'web'
             )
             """
         )
@@ -157,21 +192,20 @@ def google_auth_router(
         return ticket, launch
 
     def _auth_response_payload(conn: sqlite3.Connection, row: sqlite3.Row, token: str) -> dict:
-        fields = (
-            "id",
-            "username",
-            "uid",
-            "public_key",
-            "encrypted_private_key",
-            "key_salt",
-            "key_iv",
-            "avatar",
-            "created_at",
-        )
+        handle = (row["handle"] or row["username"]).lower()
         return {
             "status": "ok",
             "token": token,
-            **{k: row[k] for k in fields},
+            "id": row["id"],
+            "username": row["username"],
+            "handle": handle,
+            "display_name": row["display_name"] or "",
+            "public_key": row["public_key"],
+            "encrypted_private_key": row["encrypted_private_key"],
+            "key_salt": row["key_salt"],
+            "key_iv": row["key_iv"],
+            "avatar": row["avatar"],
+            "created_at": row["created_at"],
             "fallback": build_fallback_config(conn, row["username"]),
         }
 
@@ -203,7 +237,8 @@ def google_auth_router(
         return {"enabled": enabled, "linked": linked is not None}
 
     @router.post("/start")
-    def start(payload: Optional[StartFlowRequest] = None):
+    def start(request: FastAPIRequest, payload: Optional[StartFlowRequest] = None):
+        rate_limiter.check("oauth_start", get_client_ip(request), limit=25, window_seconds=60)
         _, _, base_url, _ = settings()
         client_type = payload.client if payload is not None else "web"
         with closing(connect()) as conn, conn:
@@ -215,10 +250,12 @@ def google_auth_router(
 
     @router.post("/link/start")
     def start_link(
+        request: FastAPIRequest,
         payload: Optional[StartFlowRequest] = None,
         authorization: Optional[str] = Header(default=None),
     ):
         current_user = require_auth_user(authorization)
+        rate_limiter.check("oauth_link", current_user, limit=10, window_seconds=300)
         _, _, base_url, _ = settings()
         client_type = payload.client if payload is not None else "web"
         with closing(connect()) as conn, conn:
@@ -233,13 +270,15 @@ def google_auth_router(
             if existing is not None:
                 raise HTTPException(409, "A Google account is already linked to your profile")
             ticket, launch = _create_flow(conn, link_user_id=user_row["id"], client_type=client_type)
+            record_audit_event(conn, "google_link_start", current_user, get_client_ip(request), "ok")
         return JSONResponse(
             {"ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}"},
             headers=headers,
         )
 
     @router.get("/launch/{launch}")
-    def launch_browser(launch: str):
+    def launch_browser(request: FastAPIRequest, launch: str):
+        rate_limiter.check("oauth_launch", get_client_ip(request), limit=30, window_seconds=60)
         supabase, _, base_url, secure = settings()
         with closing(connect()) as conn:
             ensure_tables(conn)
@@ -278,7 +317,8 @@ def google_auth_router(
         return response
 
     @router.get("/callback")
-    def callback(code: str = "", flow: str = Cookie(default="", alias=cookie_name)):
+    def callback(request: FastAPIRequest, code: str = "", flow: str = Cookie(default="", alias=cookie_name)):
+        rate_limiter.check("oauth_callback", get_client_ip(request), limit=30, window_seconds=60)
         supabase, key, _, secure = settings()
         launch_hash = digest(flow)
         with closing(connect()) as conn, conn:
@@ -298,19 +338,30 @@ def google_auth_router(
         suggested = ""
         if row and code:
             try:
-                token_request = Request(
-                    f"{supabase}/auth/v1/token?grant_type=pkce",
-                    json.dumps({"auth_code": code, "code_verifier": row["verifier"]}).encode(),
-                    {"apikey": key, "Content-Type": "application/json"},
-                )
-                with urlopen(token_request, timeout=10) as result:
-                    payload = json.load(result)
+                parsed = urlsplit(f"{supabase}/auth/v1/token?grant_type=pkce")
+                if parsed.scheme != "https" or not parsed.hostname:
+                    raise ValueError("Invalid Supabase URL scheme")
+                path = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+                hc = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=10)
+                try:
+                    hc.request(
+                        "POST",
+                        path,
+                        body=json.dumps({"auth_code": code, "code_verifier": row["verifier"]}).encode(),
+                        headers={"apikey": key, "Content-Type": "application/json"},
+                    )
+                    resp = hc.getresponse()
+                    if resp.status >= 400:
+                        raise ValueError(f"OAuth token exchange HTTP {resp.status}")
+                    payload = json.loads(resp.read().decode("utf-8"))
+                finally:
+                    hc.close()
                 user_obj = payload.get("user") or {}
                 subject = user_obj.get("id")
                 suggested = _suggest_username(user_obj)
                 if not isinstance(subject, str) or not subject:
                     subject = None
-            except (URLError, TimeoutError, ValueError, KeyError, TypeError):
+            except (http.client.HTTPException, TimeoutError, ValueError, KeyError, TypeError, OSError):
                 subject = None
         if row:
             with closing(connect()) as conn, conn:
@@ -335,7 +386,9 @@ def google_auth_router(
         return response
 
     @router.post("/finish")
-    def finish(payload: FinishSignIn):
+    def finish(request: FastAPIRequest, payload: FinishSignIn):
+        ip = get_client_ip(request)
+        rate_limiter.check("oauth_finish", ip, limit=180, window_seconds=60)
         settings()
         ticket_hash = digest(payload.ticket)
         now = int(time.time())
@@ -355,6 +408,7 @@ def google_auth_router(
             if flow["link_user_id"] is not None:
                 raise HTTPException(403, "Invalid sign-in flow")
             if flow["error"]:
+                record_audit_event(conn, "google_login", "", ip, "denied", "declined_or_error")
                 raise HTTPException(401, "Google sign-in was declined or could not be completed")
             if not flow["subject"]:
                 return JSONResponse({"status": "pending"}, 202, headers=headers)
@@ -364,7 +418,6 @@ def google_auth_router(
                 (flow["subject"],),
             ).fetchone()
             if not linked:
-                # Extend ticket window so user can complete Google Sign-Up cleanly
                 conn.execute(
                     "UPDATE google_sign_in SET expires_at = ? WHERE ticket_hash = ?",
                     (now + 300, ticket_hash),
@@ -384,10 +437,13 @@ def google_auth_router(
 
             conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
             token = issue_session(conn, row["username"])
+            record_audit_event(conn, "google_login", row["username"], ip, "ok")
             return JSONResponse(_auth_response_payload(conn, row, token), headers=headers)
 
     @router.post("/signup")
-    def google_signup(payload: GoogleSignupRequest, background_tasks: BackgroundTasks):
+    def google_signup(request: FastAPIRequest, payload: GoogleSignupRequest, background_tasks: BackgroundTasks):
+        ip = get_client_ip(request)
+        rate_limiter.check("oauth_signup", ip, limit=10, window_seconds=600)
         settings()
         ticket_hash = digest(payload.ticket)
         now = int(time.time())
@@ -417,25 +473,24 @@ def google_auth_router(
                 raise HTTPException(409, "This Google account is already registered. Sign in with Google instead.")
 
             existing_user = conn.execute(
-                "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
-                (payload.username,),
+                "SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+                (payload.username, payload.username),
             ).fetchone()
             if existing_user is not None:
                 raise HTTPException(
                     409,
-                    "Username is already taken. Choose a new username, or log in with your password first to link Google in Settings.",
+                    "Username is already taken. Choose a new @username, or log in with your password first to link Google in Settings.",
                 )
 
             pw_hash = hash_password(payload.password)
-            user_uid = generate_uid(conn, payload.username)
             inbox_key = secrets.token_hex(16)
             cursor = conn.execute(
                 """
                 INSERT INTO users (
                     username, password_hash, public_key, encrypted_private_key,
-                    key_salt, key_iv, uid, inbox_key
+                    key_salt, key_iv, uid, handle, display_name, inbox_key, token_version
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     payload.username,
@@ -444,7 +499,9 @@ def google_auth_router(
                     payload.encrypted_private_key.strip(),
                     payload.key_salt.strip(),
                     payload.key_iv.strip(),
-                    user_uid,
+                    payload.username,
+                    payload.username,
+                    payload.display_name,
                     inbox_key,
                 ),
             )
@@ -454,6 +511,7 @@ def google_auth_router(
 
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             token = issue_session(conn, row["username"])
+            record_audit_event(conn, "google_signup", row["username"], ip, "ok")
             resp = _auth_response_payload(conn, row, token)
 
         if on_directory_changed is not None:
@@ -462,10 +520,13 @@ def google_auth_router(
 
     @router.post("/link/finish")
     def finish_link(
+        request: FastAPIRequest,
         payload: FinishSignIn,
         authorization: Optional[str] = Header(default=None),
     ):
         current_user = require_auth_user(authorization)
+        ip = get_client_ip(request)
+        rate_limiter.check("oauth_link_finish", current_user, limit=180, window_seconds=60)
         settings()
         ticket_hash = digest(payload.ticket)
         now = int(time.time())
@@ -487,6 +548,7 @@ def google_auth_router(
             if not flow:
                 raise HTTPException(410, "Google link session has expired")
             if flow["link_user_id"] != user_row["id"]:
+                record_audit_event(conn, "google_link_idor", current_user, ip, "denied")
                 raise HTTPException(403, "This Google link session belongs to another user")
             if flow["error"]:
                 raise HTTPException(401, "Google sign-in was declined or could not be completed")
@@ -511,17 +573,21 @@ def google_auth_router(
 
             conn.execute("INSERT INTO google_accounts VALUES (?, ?)", (flow["subject"], user_row["id"]))
             conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
+            record_audit_event(conn, "google_link", current_user, ip, "ok")
         return JSONResponse({"status": "ok", "linked": True}, headers=headers)
 
     @router.delete("/link")
-    def unlink_google(authorization: Optional[str] = Header(default=None)):
+    def unlink_google(request: FastAPIRequest, authorization: Optional[str] = Header(default=None)):
         current_user = require_auth_user(authorization)
+        ip = get_client_ip(request)
+        rate_limiter.check("oauth_unlink", current_user, limit=10, window_seconds=300)
         with closing(connect()) as conn, conn:
             ensure_tables(conn)
             user_row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
             if not user_row:
                 raise HTTPException(401, "User not found")
             conn.execute("DELETE FROM google_accounts WHERE user_id = ?", (user_row["id"],))
+            record_audit_event(conn, "google_unlink", current_user, ip, "ok")
         return JSONResponse({"status": "ok", "linked": False}, headers=headers)
 
     return router

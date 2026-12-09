@@ -43,7 +43,7 @@ data class StoredIdentity(
  */
 class E2eeCryptoManager(context: Context) {
 
-    private val prefs = context.getSharedPreferences("safemess_e2ee_keys", Context.MODE_PRIVATE)
+    private val prefs = SecurePrefs(context, "safemess_e2ee_keys")
     private val secureRandom = SecureRandom()
 
     fun ensureUserKeyPair(username: String): StoredIdentity {

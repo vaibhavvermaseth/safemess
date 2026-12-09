@@ -167,7 +167,7 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username") },
+                    label = { Text("@username (3-30 chars: a-z, 0-9, ., _)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(
@@ -183,7 +183,7 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Password (min 4 characters)") },
+                    label = { Text("Password (min 8 characters)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -273,7 +273,7 @@ fun AuthScreen(
                         value = newUsername,
                         onValueChange = { newUsername = it },
                         singleLine = true,
-                        label = { Text("Username") },
+                        label = { Text("@username") },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -281,7 +281,7 @@ fun AuthScreen(
                         value = backupPassword,
                         onValueChange = { backupPassword = it },
                         singleLine = true,
-                        label = { Text("Backup password (min 4 chars)") },
+                        label = { Text("Backup password (min 8 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -291,7 +291,7 @@ fun AuthScreen(
             confirmButton = {
                 Button(
                     onClick = { onCompleteGoogleSignup(newUsername, backupPassword) },
-                    enabled = !isBusy && newUsername.isNotBlank() && backupPassword.length >= 4
+                    enabled = !isBusy && newUsername.isNotBlank() && backupPassword.length >= 8
                 ) {
                     Text(if (isBusy) "Creating..." else "Create account")
                 }
@@ -330,7 +330,7 @@ fun AuthScreen(
             confirmButton = {
                 Button(
                     onClick = { onUnlockGoogleKeys(unlockPassword) },
-                    enabled = !isBusy && unlockPassword.length >= 4
+                    enabled = !isBusy && unlockPassword.length >= 8
                 ) {
                     Text(if (isBusy) "Unlocking..." else "Unlock")
                 }

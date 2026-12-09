@@ -60,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.safemess.app.BuildConfig
 import com.safemess.app.ui.screens.AccountSecuritySheet
 import com.safemess.app.ui.screens.AuthScreen
 import com.safemess.app.ui.screens.ChangePasswordDialog
@@ -67,7 +68,6 @@ import com.safemess.app.ui.screens.ChatScreen
 import com.safemess.app.ui.screens.ChatsScreen
 import com.safemess.app.ui.screens.DrawerMenuContent
 import com.safemess.app.ui.screens.MessageInfoBottomSheet
-import com.safemess.app.ui.screens.TransportInfoBottomSheet
 import com.safemess.app.ui.screens.UpdateAvailableDialog
 import com.safemess.app.ui.theme.SafeMessTheme
 import kotlinx.coroutines.launch
@@ -162,10 +162,19 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         vm.backToPeople()
     }
 
-    val copyOwnUid = {
-        if (state.myUid.isNotBlank()) {
-            clipboard.setText(AnnotatedString(state.myUid))
-            scope.launch { snackbarHostState.showSnackbar("UID copied: ${state.myUid}") }
+    val openPrivacyPolicy = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://safemess.d1vy.in/privacy")).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+        Unit
+    }
+
+    val copyOwnHandle = {
+        val h = state.myHandle.ifBlank { state.username }
+        if (h.isNotBlank()) {
+            clipboard.setText(AnnotatedString("@$h"))
+            scope.launch { snackbarHostState.showSnackbar("Handle copied: @$h") }
         }
     }
 
@@ -192,10 +201,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             showAccountSecuritySheet = true
                             scope.launch { drawerState.close() }
                         },
-                        onOpenTransportInfo = {
-                            vm.openTransportInfo()
-                            scope.launch { drawerState.close() }
-                        },
                         onOpenChangePassword = {
                             showChangePasswordDialog = true
                             scope.launch { drawerState.close() }
@@ -204,7 +209,11 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             vm.checkForUpdates(manual = true)
                             scope.launch { drawerState.close() }
                         },
-                        onCopyUid = { copyOwnUid() },
+                        onOpenPrivacy = {
+                            openPrivacyPolicy()
+                            scope.launch { drawerState.close() }
+                        },
+                        onCopyHandle = { copyOwnHandle() },
                         onLogout = {
                             vm.logout()
                             scope.launch { drawerState.close() }
@@ -334,9 +343,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onSearchChange = vm::updateSearchQuery,
                                 onRefresh = { vm.refreshUsers(silent = false) },
                                 onRetryConnection = vm::retryConnection,
-                                onOpenTransportInfo = vm::openTransportInfo,
-                                onAddByUid = vm::addContactByUid,
-                                onCopyOwnUid = { copyOwnUid() },
+                                onAddByHandle = vm::addContactByHandle,
+                                onCopyOwnHandle = { copyOwnHandle() },
                                 onSelectUser = vm::openConversation
                             )
 
@@ -355,8 +363,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onCancelReply = vm::cancelReply,
                                 onInspectInfo = vm::inspectMessageInfo,
                                 onThreadSearchChange = vm::updateThreadSearch,
-                                onTypingChange = vm::notifyTyping,
-                                onOpenTransportInfo = vm::openTransportInfo
+                                onTypingChange = vm::notifyTyping
                             )
                         }
                     }
@@ -367,10 +374,16 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         if (showAccountSecuritySheet) {
             AccountSecuritySheet(
                 state = state,
+                onSaveProfile = vm::updateHandleProfile,
                 onSaveServerUrl = vm::updateServerUrl,
                 onLinkGoogle = vm::linkGoogleAccount,
                 onUnlinkGoogle = vm::unlinkGoogleAccount,
-                onCopyUid = { copyOwnUid() },
+                onLogoutAll = {
+                    vm.logoutAllSessions()
+                    showAccountSecuritySheet = false
+                },
+                onOpenPrivacy = openPrivacyPolicy,
+                onCopyHandle = { copyOwnHandle() },
                 onDismiss = { showAccountSecuritySheet = false }
             )
         }
@@ -392,24 +405,17 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             )
         }
 
-        if (state.showTransportSheet) {
-            TransportInfoBottomSheet(
-                state = state,
-                onProbeHealth = vm::probeTransportHealth,
-                onReconnect = vm::retryConnection,
-                onDismiss = vm::dismissTransportInfo
-            )
-        }
-
-        state.availableUpdate?.let { update ->
-            UpdateAvailableDialog(
-                update = update,
-                isDownloading = state.isDownloadingUpdate,
-                progress = state.updateProgress,
-                errorMessage = if (state.isError) state.statusMessage else null,
-                onDownload = vm::downloadAndInstallUpdate,
-                onDismiss = vm::dismissUpdateDialog
-            )
+        if (BuildConfig.ENABLE_IN_APP_OTA) {
+            state.availableUpdate?.let { update ->
+                UpdateAvailableDialog(
+                    update = update,
+                    isDownloading = state.isDownloadingUpdate,
+                    progress = state.updateProgress,
+                    errorMessage = if (state.isError) state.statusMessage else null,
+                    onDownload = vm::downloadAndInstallUpdate,
+                    onDismiss = vm::dismissUpdateDialog
+                )
+            }
         }
     }
 }

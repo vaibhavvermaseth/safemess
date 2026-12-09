@@ -91,14 +91,13 @@ fun ChatsScreen(
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onRetryConnection: () -> Unit,
-    onOpenTransportInfo: () -> Unit,
-    onAddByUid: (String) -> Unit,
-    onCopyOwnUid: () -> Unit,
+    onAddByHandle: (String) -> Unit,
+    onCopyOwnHandle: () -> Unit,
     onSelectUser: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var showAddUidSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddHandleSheet by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val fabExpanded by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 }
@@ -242,65 +241,6 @@ fun ChatsScreen(
                 }
             }
 
-            // Temporary transport telemetry chip so it's always visible which backend handles chats
-            val isSupabase = state.isFallbackActive
-            val pillDotColor = when {
-                isSupabase -> Color(0xFFF59E0B)
-                state.wsConnected -> Color(0xFF22C55E)
-                else -> MaterialTheme.colorScheme.primary
-            }
-            val backendTitle = if (isSupabase) "Supabase Fallback" else "Instabox Primary"
-            val routeDetail = if (state.lastSendRoute != "—") {
-                "${state.transportChannel} · Last: ${state.lastSendRoute}"
-            } else {
-                state.transportChannel
-            }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenTransportInfo)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(pillDotColor)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = backendTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = routeDetail,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "Info ›",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
             // Quiet connection strip shown only when backup relay is active or server unreachable > 15s
             AnimatedVisibility(
                 visible = state.isFallbackActive || state.showConnectionBanner,
@@ -372,17 +312,18 @@ fun ChatsScreen(
                         )
                         Text(
                             text = if (state.searchQuery.isNotBlank()) {
-                                "Try a different name or add a new contact using their UID."
+                                "Try a different name or add a new contact using their @username."
                             } else {
-                                "Add a friend using their memorable UID or share yours so they can message you."
+                                "Add a friend by their @username handle or share yours so they can message you."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        if (state.myUid.isNotBlank()) {
+                        val ownHandle = state.myHandle.ifBlank { state.username }
+                        if (ownHandle.isNotBlank()) {
                             OutlinedButton(
-                                onClick = onCopyOwnUid,
+                                onClick = onCopyOwnHandle,
                                 modifier = Modifier.padding(top = 4.dp)
                             ) {
                                 Icon(
@@ -391,7 +332,7 @@ fun ChatsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Copy UID (${state.myUid})")
+                                Text("Copy @$ownHandle")
                             }
                         }
                     }
@@ -426,7 +367,7 @@ fun ChatsScreen(
 
         // Native Material 3 Compose FAB anchored at bottom-end
         ExtendedFloatingActionButton(
-            onClick = { showAddUidSheet = true },
+            onClick = { showAddHandleSheet = true },
             expanded = fabExpanded,
             icon = {
                 Icon(
@@ -445,15 +386,15 @@ fun ChatsScreen(
         )
     }
 
-    if (showAddUidSheet) {
-        AddByUidBottomSheet(
-            myUid = state.myUid,
-            onCopyOwnUid = onCopyOwnUid,
-            onAddUid = { uid ->
-                onAddByUid(uid)
-                showAddUidSheet = false
+    if (showAddHandleSheet) {
+        AddByHandleBottomSheet(
+            myHandle = state.myHandle.ifBlank { state.username },
+            onCopyOwnHandle = onCopyOwnHandle,
+            onAddHandle = { handle ->
+                onAddByHandle(handle)
+                showAddHandleSheet = false
             },
-            onDismiss = { showAddUidSheet = false }
+            onDismiss = { showAddHandleSheet = false }
         )
     }
 }
@@ -498,8 +439,9 @@ private fun ConversationListRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val handleLabel = user.handle.ifBlank { user.username }
                     Text(
-                        text = user.username,
+                        text = if (user.displayName.isNotBlank()) "${user.displayName} (@$handleLabel)" else "@$handleLabel",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -564,13 +506,13 @@ private fun ConversationListRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddByUidBottomSheet(
-    myUid: String,
-    onCopyOwnUid: () -> Unit,
-    onAddUid: (String) -> Unit,
+private fun AddByHandleBottomSheet(
+    myHandle: String,
+    onCopyOwnHandle: () -> Unit,
+    onAddHandle: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var uidDraft by rememberSaveable { mutableStateOf("") }
+    var handleDraft by rememberSaveable { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -597,20 +539,20 @@ private fun AddByUidBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Enter your friend's memorable UID to connect privately without a phone number.",
+                text = "Enter your friend's @username handle to connect privately without a phone number.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             OutlinedTextField(
-                value = uidDraft,
-                onValueChange = { uidDraft = it },
-                label = { Text("Contact UID (e.g. vaibhav-4829)") },
+                value = handleDraft,
+                onValueChange = { handleDraft = it },
+                label = { Text("@username (e.g. @divyansh.labs)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(
-                    onGo = { if (uidDraft.isNotBlank()) onAddUid(uidDraft) }
+                    onGo = { if (handleDraft.isNotBlank()) onAddHandle(handleDraft) }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -618,8 +560,8 @@ private fun AddByUidBottomSheet(
             )
 
             Button(
-                onClick = { if (uidDraft.isNotBlank()) onAddUid(uidDraft) },
-                enabled = uidDraft.isNotBlank(),
+                onClick = { if (handleDraft.isNotBlank()) onAddHandle(handleDraft) },
+                enabled = handleDraft.isNotBlank(),
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -628,7 +570,7 @@ private fun AddByUidBottomSheet(
                 Text("Open encrypted chat")
             }
 
-            if (myUid.isNotBlank()) {
+            if (myHandle.isNotBlank()) {
                 HorizontalDivider(
                     color = LocalMessengerColors.current.hairlineDivider,
                     modifier = Modifier.padding(vertical = 2.dp)
@@ -638,26 +580,26 @@ private fun AddByUidBottomSheet(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onCopyOwnUid() }
+                        .clickable { onCopyOwnHandle() }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Your shareable UID",
+                            text = "Your @username",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = myUid,
+                            text = "@$myHandle",
                             style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Icon(
                         imageVector = SafeMessIcons.ContentCopy,
-                        contentDescription = "Copy UID",
+                        contentDescription = "Copy @username",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )

@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.safemess.app.MainActivity
 import com.safemess.app.R
 import com.safemess.app.crypto.E2eeCryptoManager
+import com.safemess.app.crypto.SecurePrefs
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.WsEvent
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ class SafeMessNotificationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val api = SafeMessApi()
     private lateinit var crypto: E2eeCryptoManager
+    private lateinit var prefs: SecurePrefs
 
     @Volatile
     private var webSocket: WebSocket? = null
@@ -52,19 +54,19 @@ class SafeMessNotificationService : Service() {
     override fun onCreate() {
         super.onCreate()
         crypto = E2eeCryptoManager(applicationContext)
+        prefs = SecurePrefs(applicationContext, "safemess_prefs")
         createChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val prefs = getSharedPreferences("safemess_prefs", Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean("notifications_enabled", true)
         val token = prefs.getString("auth_token", null)
         val username = prefs.getString("auth_username", null)
         val rawUrl = prefs.getString("server_url", null)?.trim()
         val serverUrl = if (rawUrl.isNullOrBlank() ||
+            !rawUrl.startsWith("https://") ||
             rawUrl.contains("fedora.tail6fe4b7.ts.net") ||
-            rawUrl.contains("trycloudflare.com") ||
-            rawUrl == "http://10.0.2.2:8000"
+            rawUrl.contains("trycloudflare.com")
         ) {
             "https://safemess.d1vy.in"
         } else {
@@ -112,7 +114,7 @@ class SafeMessNotificationService : Service() {
             onEvent = { event ->
                 if (event is WsEvent.Message) {
                     scope.launch {
-                        handleIncomingMessage(serverUrl, username, event)
+                        handleIncomingMessage(serverUrl, token, username, event)
                     }
                 }
             },
@@ -133,12 +135,12 @@ class SafeMessNotificationService : Service() {
         )
     }
 
-    private suspend fun handleIncomingMessage(serverUrl: String, myUsername: String, event: WsEvent.Message) {
+    private suspend fun handleIncomingMessage(serverUrl: String, token: String, myUsername: String, event: WsEvent.Message) {
         val msg = event.msg
         val preview = runCatching {
             val secret = sharedSecrets[msg.sender] ?: run {
                 val id = crypto.ensureUserKeyPair(myUsername)
-                val peer = api.getPeerProfile(serverUrl, msg.sender)
+                val peer = api.getPeerProfile(serverUrl, token, msg.sender)
                 val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
                 sharedSecrets[msg.sender] = derived
                 derived

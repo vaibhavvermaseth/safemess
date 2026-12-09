@@ -1,7 +1,16 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
+}
+
+val keystoreProps = Properties()
+val keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+  FileInputStream(keystorePropsFile).use { keystoreProps.load(it) }
 }
 
 android {
@@ -11,23 +20,46 @@ android {
     applicationId = "com.safemess.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 25
-    versionName = "2.3.3"
+    versionCode = 26
+    versionName = "2.4.0"
   }
 
   signingConfigs {
     create("release") {
-      storeFile = file("safemess-release.jks")
-      storePassword = "safemess123"
-      keyAlias = "safemess"
-      keyPassword = "safemess123"
+      val storePath = keystoreProps.getProperty("storeFile")
+        ?: System.getenv("SAFEMESS_KEYSTORE_PATH")
+        ?: "safemess-release.jks"
+      storeFile = file(storePath)
+      storePassword = keystoreProps.getProperty("storePassword")
+        ?: System.getenv("SAFEMESS_KEYSTORE_PASSWORD")
+      keyAlias = keystoreProps.getProperty("keyAlias")
+        ?: System.getenv("SAFEMESS_KEY_ALIAS")
+        ?: "safemess"
+      keyPassword = keystoreProps.getProperty("keyPassword")
+        ?: System.getenv("SAFEMESS_KEY_PASSWORD")
+    }
+  }
+
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("play") {
+      dimension = "distribution"
+      buildConfigField("Boolean", "ENABLE_IN_APP_OTA", "false")
+    }
+    create("sideload") {
+      dimension = "distribution"
+      buildConfigField("Boolean", "ENABLE_IN_APP_OTA", "true")
     }
   }
 
   buildTypes {
     release {
-      signingConfig = signingConfigs.getByName("release")
-      isMinifyEnabled = false
+      val relConfig = signingConfigs.getByName("release")
+      if (!relConfig.storePassword.isNullOrBlank() && relConfig.storeFile?.exists() == true) {
+        signingConfig = relConfig
+      }
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

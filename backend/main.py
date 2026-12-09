@@ -1,20 +1,21 @@
 import asyncio
-import hashlib
-import hmac
 import json
+import os
 import re
 import secrets
 import sqlite3
+import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Dict, Optional
 
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from starlette.websockets import WebSocketState
+
 from fallback_sync import (
     build_client_fallback_config,
     drain_fallback_into_sqlite,
@@ -22,14 +23,38 @@ from fallback_sync import (
     sync_directory_to_supabase_sync,
 )
 from google_auth import google_auth_router
+from security import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    SESSION_REFRESH_THRESHOLD,
+    SESSION_TTL_SECONDS,
+    check_account_lockout,
+    clear_failed_logins,
+    ensure_security_tables,
+    get_client_ip,
+    hash_password,
+    normalize_handle,
+    rate_limiter,
+    record_audit_event,
+    record_failed_login,
+    session_token_hash,
+    validate_avatar_data_url,
+    validate_base64_blob,
+    validate_display_name,
+    validate_handle,
+    validate_spki_public_key,
+    verify_password,
+    verify_password_and_needs_rehash,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "chat.db"
+DB_PATH = Path(os.environ.get("SAFEMESS_DB_PATH", str(BASE_DIR / "chat.db")))
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
-PBKDF2_ITERATIONS = 120_000
 SOFT_DB_CAP_BYTES = 5 * 1024 * 1024 * 1024      # 5 GB normal cap
 HARD_DB_CAP_BYTES = 10 * 1024 * 1024 * 1024     # 10 GB burst hard cap
-MAX_CIPHERTEXT_CHARS = 8 * 1024 * 1024          # 8 MB max single payload
+MAX_CIPHERTEXT_CHARS = 8 * 1024 * 1024          # 8 MB max single encrypted payload
+MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024          # 10 MB max HTTP request body
+DISABLE_DOCS = os.environ.get("SAFEMESS_DISABLE_DOCS", "0") == "1"
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -38,45 +63,55 @@ def get_db_connection() -> sqlite3.Connection:
     return conn
 
 
-def hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS)
-    return f"{salt}${dk.hex()}"
-
-
-def verify_password(password: str, stored_hash: str) -> bool:
-    try:
-        salt, expected_hex = stored_hash.split("$", 1)
-    except ValueError:
-        return False
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS)
-    return hmac.compare_digest(dk.hex(), expected_hex)
-
-
-def session_token_hash(token: str) -> str:
-    return "sha256:" + hashlib.sha256(token.encode()).hexdigest()
-
-
 def create_session(conn: sqlite3.Connection, username: str) -> str:
     token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    expires_at = now + SESSION_TTL_SECONDS
+    row = conn.execute("SELECT token_version FROM users WHERE username = ?", (username,)).fetchone()
+    token_ver = int(row["token_version"]) if row else 1
     with conn:
+        conn.execute("DELETE FROM sessions WHERE expires_at > 0 AND expires_at <= ?", (now,))
         conn.execute(
-            "INSERT INTO sessions (token, username) VALUES (?, ?)",
-            (session_token_hash(token), username),
+            "INSERT INTO sessions (token, username, expires_at, token_version) VALUES (?, ?, ?, ?)",
+            (session_token_hash(token), username, expires_at, token_ver),
         )
     return token
 
 
 def get_username_for_token(token: Optional[str]) -> Optional[str]:
-    if not token:
+    if not token or len(token) > 256:
         return None
+    now = int(time.time())
+    tok_hash = session_token_hash(token)
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT username FROM sessions WHERE token = ?",
-            (session_token_hash(token),),
+            """
+            SELECT s.username, s.expires_at, s.token_version AS sess_tv, u.token_version AS user_tv
+            FROM sessions s
+            JOIN users u ON u.username = s.username
+            WHERE s.token = ?
+            """,
+            (tok_hash,),
         ).fetchone()
-        return row["username"] if row else None
+        if row is None:
+            return None
+        expires_at = int(row["expires_at"] or 0)
+        if expires_at <= now:
+            with conn:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (tok_hash,))
+            return None
+        if int(row["sess_tv"] or 1) != int(row["user_tv"] or 1):
+            with conn:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (tok_hash,))
+            return None
+        if expires_at - now < SESSION_REFRESH_THRESHOLD:
+            with conn:
+                conn.execute(
+                    "UPDATE sessions SET expires_at = ? WHERE token = ?",
+                    (now + SESSION_TTL_SECONDS, tok_hash),
+                )
+        return row["username"]
     finally:
         conn.close()
 
@@ -91,15 +126,19 @@ def require_auth_user(authorization: Optional[str]) -> str:
     return username
 
 
-def _generate_unique_uid(conn: sqlite3.Connection, username: str = "") -> str:
-    slug = re.sub(r"[^a-z0-9]", "", username.lower())[:12] or "user"
-    for _ in range(30):
-        digits = "".join(secrets.choice("0123456789") for _ in range(4))
-        uid = f"{slug}-{digits}"
-        exists = conn.execute("SELECT 1 FROM users WHERE LOWER(uid) = LOWER(?)", (uid,)).fetchone()
-        if exists is None:
-            return uid
-    return f"{slug}-{secrets.token_hex(2)}"
+def _is_pair_authorized(conn: sqlite3.Connection, u1: str, u2: str) -> bool:
+    if u1 == u2:
+        return True
+    row = conn.execute(
+        """
+        SELECT 1 FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)
+        UNION
+        SELECT 1 FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
+        LIMIT 1
+        """,
+        (u1, u2, u2, u1, u1, u2, u2, u1),
+    ).fetchone()
+    return row is not None
 
 
 def init_db() -> None:
@@ -118,6 +157,10 @@ def init_db() -> None:
                     key_iv TEXT NOT NULL DEFAULT '',
                     avatar TEXT NOT NULL DEFAULT '',
                     uid TEXT NOT NULL DEFAULT '',
+                    handle TEXT NOT NULL DEFAULT '',
+                    display_name TEXT NOT NULL DEFAULT '',
+                    inbox_key TEXT NOT NULL DEFAULT '',
+                    token_version INTEGER NOT NULL DEFAULT 1,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -135,14 +178,24 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
             if "uid" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+            if "handle" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN handle TEXT NOT NULL DEFAULT ''")
+            if "display_name" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
             if "inbox_key" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN inbox_key TEXT NOT NULL DEFAULT ''")
+            if "token_version" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
 
             conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users (uid) WHERE uid != ''"
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users (LOWER(handle)) WHERE handle != ''"
             )
-            for missing in conn.execute("SELECT id, username FROM users WHERE uid = '' OR uid IS NULL OR uid LIKE 'SM-%'").fetchall():
-                conn.execute("UPDATE users SET uid = ? WHERE id = ?", (_generate_unique_uid(conn, missing["username"]), missing["id"]))
+            for missing_h in conn.execute("SELECT id, username FROM users WHERE handle = '' OR handle IS NULL").fetchall():
+                cleaned = normalize_handle(missing_h["username"])
+                conn.execute(
+                    "UPDATE users SET handle = ?, uid = ? WHERE id = ?",
+                    (cleaned, cleaned, missing_h["id"]),
+                )
             for missing_inbox in conn.execute("SELECT id FROM users WHERE inbox_key = '' OR inbox_key IS NULL").fetchall():
                 conn.execute("UPDATE users SET inbox_key = ? WHERE id = ?", (secrets.token_hex(16), missing_inbox["id"]))
 
@@ -162,10 +215,20 @@ def init_db() -> None:
                 CREATE TABLE IF NOT EXISTS sessions (
                     token TEXT PRIMARY KEY,
                     username TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL DEFAULT 0,
+                    token_version INTEGER NOT NULL DEFAULT 1,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            sess_cols = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "expires_at" not in sess_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0")
+            if "token_version" not in sess_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+            default_exp = int(time.time()) + SESSION_TTL_SECONDS
+            conn.execute("UPDATE sessions SET expires_at = ? WHERE expires_at = 0", (default_exp,))
+
             legacy_tokens = conn.execute(
                 "SELECT token FROM sessions WHERE token NOT LIKE 'sha256:%'"
             ).fetchall()
@@ -188,6 +251,7 @@ def init_db() -> None:
                     reactions_json TEXT NOT NULL DEFAULT '{}',
                     pinned INTEGER NOT NULL DEFAULT 0,
                     reply_to_id INTEGER DEFAULT NULL,
+                    client_msg_id TEXT DEFAULT NULL,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -210,8 +274,6 @@ def init_db() -> None:
             if "client_msg_id" not in msg_cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN client_msg_id TEXT DEFAULT NULL")
 
-            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
-
             conn.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg_id
@@ -224,25 +286,14 @@ def init_db() -> None:
                 ON messages (sender, recipient, timestamp, id)
                 """
             )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS client_logs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT,
-                    level TEXT NOT NULL,
-                    event TEXT NOT NULL,
-                    details TEXT,
-                    user_agent TEXT,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
+            ensure_security_tables(conn)
     finally:
         conn.close()
 
 
 class RegisterRequest(BaseModel):
     username: str
+    display_name: str = ""
     password: str
     public_key: str
     encrypted_private_key: str = ""
@@ -252,27 +303,48 @@ class RegisterRequest(BaseModel):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Username must not be empty")
-        if len(cleaned) > 64:
-            raise ValueError("Username must be 64 characters or fewer")
-        return cleaned
+        ok, norm, reason = validate_handle(value)
+        if not ok:
+            raise ValueError(reason or "Invalid username")
+        return norm
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_disp(cls, value: str) -> str:
+        return validate_display_name(value)
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
-        if len(value) < 4:
-            raise ValueError("Password must be at least 4 characters")
+        if len(value) < MIN_PASSWORD_LENGTH or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError(f"Password must be {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters")
         return value
 
     @field_validator("public_key")
     @classmethod
-    def validate_public_key(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("public_key must not be empty")
-        return cleaned
+    def validate_pk(cls, value: str) -> str:
+        return validate_spki_public_key(value)
+
+    @field_validator("encrypted_private_key")
+    @classmethod
+    def validate_enc_priv(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=32, max_bytes=4096, field_name="encrypted_private_key")
+
+    @field_validator("key_salt")
+    @classmethod
+    def validate_salt(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=8, max_bytes=64, field_name="key_salt")
+
+    @field_validator("key_iv")
+    @classmethod
+    def validate_kiv(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=12, max_bytes=16, field_name="key_iv")
 
 
 class LoginRequest(BaseModel):
@@ -283,10 +355,24 @@ class LoginRequest(BaseModel):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Username must not be empty")
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Invalid username")
         return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_pw(cls, value: str) -> str:
+        if not value or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError("Invalid password")
+        return value
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_opt_pk(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        return validate_spki_public_key(value)
 
 
 class KeyBackupRequest(BaseModel):
@@ -295,6 +381,26 @@ class KeyBackupRequest(BaseModel):
     key_salt: str
     key_iv: str
 
+    @field_validator("public_key")
+    @classmethod
+    def validate_pk(cls, value: str) -> str:
+        return validate_spki_public_key(value)
+
+    @field_validator("encrypted_private_key")
+    @classmethod
+    def validate_enc(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=32, max_bytes=4096, field_name="encrypted_private_key")
+
+    @field_validator("key_salt")
+    @classmethod
+    def validate_salt(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=8, max_bytes=64, field_name="key_salt")
+
+    @field_validator("key_iv")
+    @classmethod
+    def validate_iv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=16, field_name="key_iv")
+
 
 class AvatarRequest(BaseModel):
     avatar: str
@@ -302,9 +408,29 @@ class AvatarRequest(BaseModel):
     @field_validator("avatar")
     @classmethod
     def validate_avatar(cls, value: str) -> str:
-        if len(value) > 200_000:
-            raise ValueError("Avatar image is too large (max ~150KB)")
-        return value
+        return validate_avatar_data_url(value)
+
+
+class UpdateHandleRequest(BaseModel):
+    handle: Optional[str] = None
+    display_name: Optional[str] = None
+
+    @field_validator("handle")
+    @classmethod
+    def validate_h(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        ok, norm, reason = validate_handle(value)
+        if not ok:
+            raise ValueError(reason or "Invalid username")
+        return norm
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_dn(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return validate_display_name(value)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -314,17 +440,55 @@ class ChangePasswordRequest(BaseModel):
     key_salt: str = ""
     key_iv: str = ""
 
+    @field_validator("current_password")
+    @classmethod
+    def validate_curr_pw(cls, value: str) -> str:
+        if not value or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError("Invalid current password")
+        return value
+
     @field_validator("new_password")
     @classmethod
     def validate_new_password(cls, value: str) -> str:
-        if len(value) < 4:
-            raise ValueError("New password must be at least 4 characters")
+        if len(value) < MIN_PASSWORD_LENGTH or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError(f"New password must be {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters")
         return value
+
+    @field_validator("encrypted_private_key")
+    @classmethod
+    def validate_enc(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=32, max_bytes=4096, field_name="encrypted_private_key")
+
+    @field_validator("key_salt")
+    @classmethod
+    def validate_salt(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=8, max_bytes=64, field_name="key_salt")
+
+    @field_validator("key_iv")
+    @classmethod
+    def validate_iv(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_base64_blob(value, min_bytes=12, max_bytes=16, field_name="key_iv")
 
 
 class EditMessageRequest(BaseModel):
     ciphertext: str
     iv: str
+
+    @field_validator("ciphertext")
+    @classmethod
+    def validate_cipher(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=16, max_bytes=6_291_456, field_name="ciphertext")
+
+    @field_validator("iv")
+    @classmethod
+    def validate_iv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=12, field_name="iv")
 
 
 class SendMessageRequest(BaseModel):
@@ -335,13 +499,70 @@ class SendMessageRequest(BaseModel):
     reply_to_id: Optional[int] = None
     client_msg_id: Optional[str] = None
 
+    @field_validator("recipient")
+    @classmethod
+    def validate_rec(cls, value: str) -> str:
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Invalid recipient")
+        return cleaned
 
-class ClientLogRequest(BaseModel):
-    username: Optional[str] = None
-    level: str = "info"
-    event: str
-    details: Optional[str] = None
-    user_agent: Optional[str] = None
+    @field_validator("ciphertext")
+    @classmethod
+    def validate_cipher(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=16, max_bytes=6_291_456, field_name="ciphertext")
+
+    @field_validator("iv")
+    @classmethod
+    def validate_iv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=12, field_name="iv")
+
+    @field_validator("client_msg_id")
+    @classmethod
+    def validate_cmi(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) > 128:
+            raise ValueError("client_msg_id too long")
+        return cleaned
+
+
+class AddContactRequest(BaseModel):
+    username: str = ""
+    handle: str = ""
+    uid: str = ""
+
+    def resolve_handle(self) -> str:
+        raw = self.username or self.handle or self.uid
+        ok, norm, reason = validate_handle(raw)
+        if not ok:
+            raise HTTPException(status_code=400, detail=reason or "Invalid @username")
+        return norm
+
+
+class ReactRequest(BaseModel):
+    emoji: str
+
+    @field_validator("emoji")
+    @classmethod
+    def validate_emoji(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 16:
+            raise ValueError("Invalid emoji")
+        return cleaned
+
+
+class MarkSeenRequest(BaseModel):
+    peer: str
+
+    @field_validator("peer")
+    @classmethod
+    def validate_peer(cls, value: str) -> str:
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Peer username must not be empty")
+        return cleaned
 
 
 class ConnectionManager:
@@ -417,44 +638,70 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="safeMess Zero-Knowledge E2EE Backend",
-    version="2.3.3",
+    version="2.4.0",
     lifespan=lifespan,
+    docs_url=None if DISABLE_DOCS else "/docs",
+    redoc_url=None if DISABLE_DOCS else "/redoc",
+    openapi_url=None if DISABLE_DOCS else "/openapi.json",
 )
+
+
+@app.middleware("http")
+async def security_headers_and_limits(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_HTTP_BODY_BYTES:
+                return JSONResponse({"detail": "Request payload too large"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "connect-src 'self' wss://safemess.d1vy.in https://*.supabase.co wss://*.supabase.co; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self' https://*.supabase.co"
+    )
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+allowed_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "SAFEMESS_ALLOWED_ORIGINS",
+        "https://safemess.d1vy.in,http://localhost:8000,http://127.0.0.1:8000",
+    ).split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 app.include_router(
     google_auth_router(
         get_db_connection,
         hash_password,
         create_session,
-        _generate_unique_uid,
         require_auth_user,
         build_client_fallback_config,
         lambda: sync_directory_to_supabase_sync(get_db_connection),
     )
 )
-
-
-class ReactRequest(BaseModel):
-    emoji: str
-
-    @field_validator("emoji")
-    @classmethod
-    def validate_emoji(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned or len(cleaned) > 16:
-            raise ValueError("Invalid emoji")
-        return cleaned
-
-
-class MarkSeenRequest(BaseModel):
-    peer: str
-
-    @field_validator("peer")
-    @classmethod
-    def validate_peer(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Peer username must not be empty")
-        return cleaned
 
 
 def _parse_reactions(raw: Optional[str]) -> dict:
@@ -556,23 +803,9 @@ def _mark_seen_in_db(conn: sqlite3.Connection, viewer: str, peer: str) -> tuple[
             )
     return ids, now_str
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 def enforce_storage_limits(conn: sqlite3.Connection) -> bool:
-    """
-    Keeps chat.db under SOFT_DB_CAP_BYTES (5 GB) under normal conditions,
-    allowing bursts up to HARD_DB_CAP_BYTES (10 GB) under heavy load.
-    Returns False only if DB is still >= HARD_DB_CAP_BYTES after pruning.
-    """
     with conn:
-        # Expire undelivered media older than 14 days
         conn.execute(
             "DELETE FROM messages WHERE is_media = 1 AND timestamp < datetime('now', '-14 days')"
         )
@@ -583,19 +816,14 @@ def enforce_storage_limits(conn: sqlite3.Connection) -> bool:
     if size <= SOFT_DB_CAP_BYTES:
         return True
 
-    # Prune oldest media first, then oldest messages until under 5 GB soft cap
-    for target_filter in ("is_media = 1", "1 = 1"):
+    prune_queries = (
+        "DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE is_media = 1 ORDER BY id ASC LIMIT 50)",
+        "DELETE FROM messages WHERE id IN (SELECT id FROM messages ORDER BY id ASC LIMIT 50)",
+    )
+    for sql_stmt in prune_queries:
         while DB_PATH.stat().st_size > SOFT_DB_CAP_BYTES:
             with conn:
-                cur = conn.execute(
-                    f"""
-                    DELETE FROM messages
-                    WHERE id IN (
-                        SELECT id FROM messages WHERE {target_filter}
-                        ORDER BY id ASC LIMIT 50
-                    )
-                    """
-                )
+                cur = conn.execute(sql_stmt)
                 if cur.rowcount == 0:
                     break
             conn.execute("PRAGMA incremental_vacuum(2000)")
@@ -612,50 +840,84 @@ def health_check() -> dict:
     return {"status": "ok", "db_bytes": get_db_size_bytes()}
 
 
-@app.post("/api/register")
-def register_user(payload: RegisterRequest, background_tasks: BackgroundTasks) -> dict:
+@app.get("/api/users/check-username")
+def check_username_availability(
+    request: Request,
+    username: str = Query(default="", max_length=40),
+    u: str = Query(default="", max_length=40),
+) -> dict:
+    rate_limiter.check("check_username", get_client_ip(request), limit=60, window_seconds=60)
+    ok, norm, reason = validate_handle(username or u)
+    if not ok:
+        return {"valid": False, "available": False, "handle": norm, "reason": reason}
     conn = get_db_connection()
     try:
-        # Enforce strict case-insensitive username uniqueness
+        exists = conn.execute(
+            "SELECT 1 FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (norm, norm),
+        ).fetchone()
+    finally:
+        conn.close()
+    return {
+        "valid": True,
+        "available": exists is None,
+        "handle": norm,
+        "reason": None if exists is None else f"@{norm} is already taken",
+    }
+
+
+@app.post("/api/register")
+def register_user(request: Request, payload: RegisterRequest, background_tasks: BackgroundTasks) -> dict:
+    ip = get_client_ip(request)
+    rate_limiter.check("register", ip, limit=10, window_seconds=600)
+    conn = get_db_connection()
+    try:
         existing = conn.execute(
-            "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
-            (payload.username,),
+            "SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (payload.username, payload.username),
         ).fetchone()
         if existing is not None:
+            record_audit_event(conn, "register", payload.username, ip, "conflict")
             raise HTTPException(
                 status_code=409,
-                detail=f"Username '{payload.username}' is already taken",
+                detail=f"@{payload.username} is already taken",
             )
 
         pw_hash = hash_password(payload.password)
-        user_uid = _generate_unique_uid(conn, payload.username)
         inbox_key = secrets.token_hex(16)
         with conn:
             conn.execute(
                 """
-                INSERT INTO users (username, password_hash, public_key, encrypted_private_key, key_salt, key_iv, uid, inbox_key)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO users (
+                    username, password_hash, public_key, encrypted_private_key,
+                    key_salt, key_iv, uid, handle, display_name, inbox_key, token_version
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     payload.username,
                     pw_hash,
                     payload.public_key,
-                    payload.encrypted_private_key.strip(),
-                    payload.key_salt.strip(),
-                    payload.key_iv.strip(),
-                    user_uid,
+                    payload.encrypted_private_key,
+                    payload.key_salt,
+                    payload.key_iv,
+                    payload.username,
+                    payload.username,
+                    payload.display_name,
                     inbox_key,
                 ),
             )
         token = create_session(conn, payload.username)
         row = conn.execute(
             """
-            SELECT id, username, uid, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
+            SELECT id, username, handle, display_name, public_key, encrypted_private_key,
+                   key_salt, key_iv, avatar, created_at
             FROM users WHERE username = ?
             """,
             (payload.username,),
         ).fetchone()
         fallback_cfg = build_client_fallback_config(conn, payload.username)
+        record_audit_event(conn, "register", payload.username, ip, "ok")
     finally:
         conn.close()
 
@@ -665,7 +927,8 @@ def register_user(payload: RegisterRequest, background_tasks: BackgroundTasks) -
         "token": token,
         "id": row["id"],
         "username": row["username"],
-        "uid": row["uid"],
+        "handle": row["handle"] or row["username"],
+        "display_name": row["display_name"] or "",
         "public_key": row["public_key"],
         "encrypted_private_key": row["encrypted_private_key"],
         "key_salt": row["key_salt"],
@@ -677,39 +940,71 @@ def register_user(payload: RegisterRequest, background_tasks: BackgroundTasks) -
 
 
 @app.post("/api/login")
-def login_user(payload: LoginRequest, background_tasks: BackgroundTasks) -> dict:
+def login_user(request: Request, payload: LoginRequest, background_tasks: BackgroundTasks) -> dict:
+    ip = get_client_ip(request)
+    rate_limiter.check("login_ip", ip, limit=25, window_seconds=60)
+
     conn = get_db_connection()
     key_updated = False
     try:
+        check_account_lockout(conn, payload.username)
         row = conn.execute(
             """
-            SELECT id, username, password_hash, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
-            FROM users WHERE LOWER(username) = LOWER(?)
+            SELECT id, username, handle, password_hash, public_key, encrypted_private_key,
+                   key_salt, key_iv, avatar, created_at
+            FROM users
+            WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)
             """,
-            (payload.username,),
+            (payload.username, payload.username),
         ).fetchone()
-        if row is None or not verify_password(payload.password, row["password_hash"]):
+        if row is None:
+            record_failed_login(conn, payload.username)
+            record_audit_event(conn, "login", payload.username, ip, "denied", "unknown_user")
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+
+        ok, needs_rehash = verify_password_and_needs_rehash(payload.password, row["password_hash"])
+        if not ok:
+            fails, lock_sec = record_failed_login(conn, row["username"])
+            record_audit_event(conn, "login", row["username"], ip, "denied", f"bad_password fails={fails}")
+            if lock_sec > 0:
+                record_audit_event(conn, "account_lockout", row["username"], ip, "locked", f"seconds={lock_sec}")
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Too many failed attempts. Account locked for {lock_sec // 60} min.",
+                    headers={"Retry-After": str(lock_sec)},
+                )
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
         actual_username = row["username"]
-        if not row["encrypted_private_key"] and payload.public_key and payload.public_key.strip():
-            new_pub = payload.public_key.strip()
-            if new_pub != row["public_key"]:
+        clear_failed_logins(conn, actual_username)
+
+        if needs_rehash:
+            upgraded_hash = hash_password(payload.password)
+            with conn:
+                conn.execute(
+                    "UPDATE users SET password_hash = ? WHERE username = ?",
+                    (upgraded_hash, actual_username),
+                )
+
+        if not row["encrypted_private_key"] and payload.public_key:
+            if payload.public_key != row["public_key"]:
                 key_updated = True
                 with conn:
                     conn.execute(
                         "UPDATE users SET public_key = ? WHERE username = ?",
-                        (new_pub, actual_username),
+                        (payload.public_key, actual_username),
                     )
         token = create_session(conn, actual_username)
         updated = conn.execute(
             """
-            SELECT id, username, uid, public_key, encrypted_private_key, key_salt, key_iv, avatar, created_at
+            SELECT id, username, handle, display_name, public_key, encrypted_private_key,
+                   key_salt, key_iv, avatar, created_at
             FROM users WHERE username = ?
             """,
             (actual_username,),
         ).fetchone()
         fallback_cfg = build_client_fallback_config(conn, actual_username)
+        record_audit_event(conn, "login", actual_username, ip, "ok")
     finally:
         conn.close()
 
@@ -720,7 +1015,8 @@ def login_user(payload: LoginRequest, background_tasks: BackgroundTasks) -> dict
         "token": token,
         "id": updated["id"],
         "username": updated["username"],
-        "uid": updated["uid"],
+        "handle": updated["handle"] or updated["username"],
+        "display_name": updated["display_name"] or "",
         "public_key": updated["public_key"],
         "encrypted_private_key": updated["encrypted_private_key"],
         "key_salt": updated["key_salt"],
@@ -737,7 +1033,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT id, username, uid, public_key, avatar, created_at FROM users WHERE username = ?",
+            "SELECT id, username, handle, display_name, public_key, avatar, created_at FROM users WHERE username = ?",
             (current_user,),
         ).fetchone()
         if row is None:
@@ -749,7 +1045,8 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         "status": "ok",
         "id": row["id"],
         "username": row["username"],
-        "uid": row["uid"],
+        "handle": row["handle"] or row["username"],
+        "display_name": row["display_name"] or "",
         "public_key": row["public_key"],
         "avatar": row["avatar"],
         "created_at": row["created_at"],
@@ -758,8 +1055,9 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
 
 
 @app.get("/api/fallback/config")
-def get_fallback_config(authorization: Optional[str] = Header(default=None)) -> dict:
+def get_fallback_config(request: Request, authorization: Optional[str] = Header(default=None)) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("fallback_cfg", current_user, limit=30, window_seconds=60)
     conn = get_db_connection()
     try:
         return build_client_fallback_config(conn, current_user)
@@ -769,32 +1067,60 @@ def get_fallback_config(authorization: Optional[str] = Header(default=None)) -> 
 
 @app.post("/api/fallback/sync")
 async def sync_fallback_now(authorization: Optional[str] = Header(default=None)) -> dict:
-    require_auth_user(authorization)
+    current_user = require_auth_user(authorization)
+    rate_limiter.check("fallback_sync", current_user, limit=20, window_seconds=60)
     imported = await drain_fallback_into_sqlite(get_db_connection, manager, _serialize_message)
     await sync_directory_async(get_db_connection)
     return {"status": "ok", "imported": imported}
 
 
 @app.post("/api/logout")
-def logout_user(authorization: Optional[str] = Header(default=None)) -> dict:
+def logout_user(request: Request, authorization: Optional[str] = Header(default=None)) -> dict:
     if authorization and authorization.startswith("Bearer "):
         token = authorization.removeprefix("Bearer ").strip()
+        actor = get_username_for_token(token) or ""
         conn = get_db_connection()
         try:
             with conn:
                 conn.execute("DELETE FROM sessions WHERE token = ?", (session_token_hash(token),))
+            if actor:
+                record_audit_event(conn, "logout", actor, get_client_ip(request), "ok")
         finally:
             conn.close()
     return {"status": "ok"}
 
 
+@app.post("/api/auth/logout-all")
+def logout_all_sessions(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE username = ?",
+                (current_user,),
+            )
+            conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
+        record_audit_event(conn, "logout_all", current_user, get_client_ip(request), "ok")
+    finally:
+        conn.close()
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
+    return {"status": "ok"}
+
+
 @app.post("/api/keys/backup")
 def save_key_backup(
+    request: Request,
     payload: KeyBackupRequest,
     background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("key_backup", current_user, limit=15, window_seconds=300)
     conn = get_db_connection()
     try:
         with conn:
@@ -805,13 +1131,14 @@ def save_key_backup(
                 WHERE username = ?
                 """,
                 (
-                    payload.public_key.strip(),
-                    payload.encrypted_private_key.strip(),
-                    payload.key_salt.strip(),
-                    payload.key_iv.strip(),
+                    payload.public_key,
+                    payload.encrypted_private_key,
+                    payload.key_salt,
+                    payload.key_iv,
                     current_user,
                 ),
             )
+        record_audit_event(conn, "key_backup_update", current_user, get_client_ip(request), "ok")
     finally:
         conn.close()
     background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
@@ -820,11 +1147,13 @@ def save_key_backup(
 
 @app.put("/api/profile/avatar")
 def update_avatar(
+    request: Request,
     payload: AvatarRequest,
     background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("avatar", current_user, limit=15, window_seconds=300)
     conn = get_db_connection()
     try:
         with conn:
@@ -838,12 +1167,55 @@ def update_avatar(
     return {"status": "ok", "avatar": payload.avatar}
 
 
-@app.post("/api/profile/change-password")
-def change_password(
-    payload: ChangePasswordRequest,
+@app.put("/api/profile/handle")
+def update_handle_or_display_name(
+    request: Request,
+    payload: UpdateHandleRequest,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("profile_handle", current_user, limit=10, window_seconds=600)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT handle, display_name FROM users WHERE username = ?",
+            (current_user,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=401, detail="User not found")
+        new_handle = payload.handle if payload.handle is not None else (row["handle"] or current_user)
+        new_display = payload.display_name if payload.display_name is not None else (row["display_name"] or "")
+        if new_handle != (row["handle"] or current_user):
+            clash = conn.execute(
+                "SELECT 1 FROM users WHERE username != ? AND (LOWER(handle) = LOWER(?) OR LOWER(username) = LOWER(?))",
+                (current_user, new_handle, new_handle),
+            ).fetchone()
+            if clash is not None:
+                raise HTTPException(status_code=409, detail=f"@{new_handle} is already taken")
+        with conn:
+            conn.execute(
+                "UPDATE users SET handle = ?, uid = ?, display_name = ? WHERE username = ?",
+                (new_handle, new_handle, new_display, current_user),
+            )
+        record_audit_event(conn, "profile_update", current_user, ip, "ok", f"handle={new_handle}")
+    finally:
+        conn.close()
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
+    return {"status": "ok", "handle": new_handle, "display_name": new_display}
+
+
+@app.post("/api/profile/change-password")
+def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("change_pw", current_user, limit=8, window_seconds=600)
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -851,62 +1223,68 @@ def change_password(
             (current_user,),
         ).fetchone()
         if row is None or not verify_password(payload.current_password, row["password_hash"]):
+            record_audit_event(conn, "change_password", current_user, ip, "denied", "wrong_current")
             raise HTTPException(status_code=401, detail="Current password is incorrect")
 
         new_hash = hash_password(payload.new_password)
         with conn:
-            if payload.encrypted_private_key.strip():
+            if payload.encrypted_private_key:
                 conn.execute(
                     """
                     UPDATE users
-                    SET password_hash = ?, encrypted_private_key = ?, key_salt = ?, key_iv = ?
+                    SET password_hash = ?, encrypted_private_key = ?, key_salt = ?, key_iv = ?,
+                        token_version = COALESCE(token_version, 1) + 1
                     WHERE username = ?
                     """,
                     (
                         new_hash,
-                        payload.encrypted_private_key.strip(),
-                        payload.key_salt.strip(),
-                        payload.key_iv.strip(),
+                        payload.encrypted_private_key,
+                        payload.key_salt,
+                        payload.key_iv,
                         current_user,
                     ),
                 )
             else:
                 conn.execute(
-                    "UPDATE users SET password_hash = ? WHERE username = ?",
+                    """
+                    UPDATE users
+                    SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1
+                    WHERE username = ?
+                    """,
                     (new_hash, current_user),
                 )
+            conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
+        new_token = create_session(conn, current_user)
+        fallback_cfg = build_client_fallback_config(conn, current_user)
+        record_audit_event(conn, "change_password", current_user, ip, "ok")
     finally:
         conn.close()
-    return {"status": "ok"}
-
-
-class AddContactRequest(BaseModel):
-    uid: str
-
-    @field_validator("uid")
-    @classmethod
-    def validate_uid(cls, value: str) -> str:
-        cleaned = value.strip().lower()
-        if not cleaned:
-            raise ValueError("UID must not be empty")
-        return cleaned
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
+    return {"status": "ok", "token": new_token, "fallback": fallback_cfg}
 
 
 @app.post("/api/contacts/add")
-def add_contact_by_uid(
+def add_contact_by_handle(
+    request: Request,
     payload: AddContactRequest,
     background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("add_contact", current_user, limit=30, window_seconds=60)
+    target_handle = payload.resolve_handle()
     conn = get_db_connection()
     try:
         peer_row = conn.execute(
-            "SELECT username, uid, public_key, avatar, created_at FROM users WHERE UPPER(uid) = UPPER(?)",
-            (payload.uid,),
+            """
+            SELECT username, handle, display_name, public_key, avatar, created_at
+            FROM users
+            WHERE LOWER(handle) = LOWER(?) OR LOWER(username) = LOWER(?)
+            """,
+            (target_handle, target_handle),
         ).fetchone()
         if peer_row is None:
-            raise HTTPException(status_code=404, detail=f"No user found with UID '{payload.uid}'")
+            raise HTTPException(status_code=404, detail=f"No user found with @{target_handle}")
         peer_name = peer_row["username"]
         if peer_name == current_user:
             raise HTTPException(status_code=400, detail="You cannot add yourself")
@@ -927,7 +1305,8 @@ def add_contact_by_uid(
         "status": "ok",
         "user": {
             "username": peer_name,
-            "uid": peer_row["uid"],
+            "handle": peer_row["handle"] or peer_name,
+            "display_name": peer_row["display_name"] or "",
             "public_key": peer_row["public_key"],
             "avatar": peer_row["avatar"],
             "created_at": peer_row["created_at"],
@@ -942,12 +1321,13 @@ def search_users(
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
-    query = q.strip()
+    rate_limiter.check("search", current_user, limit=90, window_seconds=60)
+    query = q.strip().lstrip("@").lower()
 
     conn = get_db_connection()
     try:
         base_sql = """
-            SELECT DISTINCT u.username, u.avatar, u.created_at
+            SELECT DISTINCT u.username, u.handle, u.display_name, u.avatar, u.created_at
             FROM users u
             WHERE u.username != ?
               AND (
@@ -958,8 +1338,8 @@ def search_users(
         """
         if query:
             rows = conn.execute(
-                base_sql + " AND u.username LIKE ? ORDER BY u.username ASC LIMIT 50",
-                (current_user, current_user, current_user, current_user, f"%{query}%"),
+                base_sql + " AND (LOWER(u.username) LIKE ? OR LOWER(u.handle) LIKE ? OR LOWER(u.display_name) LIKE ?) ORDER BY u.handle ASC LIMIT 50",
+                (current_user, current_user, current_user, current_user, f"%{query}%", f"%{query}%", f"%{query}%"),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -973,6 +1353,8 @@ def search_users(
         "users": [
             {
                 "username": row["username"],
+                "handle": row["handle"] or row["username"],
+                "display_name": row["display_name"] or "",
                 "avatar": row["avatar"],
                 "created_at": row["created_at"],
                 "online": manager.is_online(row["username"]),
@@ -983,25 +1365,47 @@ def search_users(
 
 
 @app.get("/api/users/{username}/public-key")
-def get_public_key(username: str) -> dict:
-    cleaned = username.strip()
+def get_public_key(
+    request: Request,
+    username: str,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    rate_limiter.check("pub_key", current_user, limit=60, window_seconds=60)
+    cleaned = normalize_handle(username)
     if not cleaned:
         raise HTTPException(status_code=400, detail="Username must not be empty")
 
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT username, public_key, avatar, created_at FROM users WHERE username = ?",
-            (cleaned,),
+            """
+            SELECT username, handle, display_name, public_key, avatar, created_at
+            FROM users
+            WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)
+            """,
+            (cleaned, cleaned),
         ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"User '@{cleaned}' not found")
+        target = row["username"]
+        if not _is_pair_authorized(conn, current_user, target):
+            record_audit_event(
+                conn,
+                "idor_public_key",
+                current_user,
+                get_client_ip(request),
+                "denied",
+                f"target={target}",
+            )
+            raise HTTPException(status_code=403, detail="Add this user by @username before viewing their key")
     finally:
         conn.close()
 
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"User '{cleaned}' not found")
-
     return {
         "username": row["username"],
+        "handle": row["handle"] or row["username"],
+        "display_name": row["display_name"] or "",
         "public_key": row["public_key"],
         "avatar": row["avatar"],
         "created_at": row["created_at"],
@@ -1010,10 +1414,12 @@ def get_public_key(username: str) -> dict:
 
 @app.get("/api/messages/{message_id:int}/info")
 def get_message_info(
+    request: Request,
     message_id: int,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_info", current_user, limit=60, window_seconds=60)
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -1024,10 +1430,12 @@ def get_message_info(
             """,
             (message_id,),
         ).fetchone()
+        if row is None or current_user not in (row["sender"], row["recipient"]):
+            if row is not None:
+                record_audit_event(conn, "idor_msg_info", current_user, get_client_ip(request), "denied", f"id={message_id}")
+            raise HTTPException(status_code=404, detail="Message not found")
     finally:
         conn.close()
-    if row is None or current_user not in (row["sender"], row["recipient"]):
-        raise HTTPException(status_code=404, detail="Message not found")
     return {
         "id": row["id"],
         "sender": row["sender"],
@@ -1045,17 +1453,24 @@ def get_message_info(
 
 @app.get("/api/messages/{user1}/{user2}")
 def get_message_history(
+    request: Request,
     user1: str,
     user2: str,
     after_id: int = Query(default=0, ge=0),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
-    u1 = user1.strip()
-    u2 = user2.strip()
+    rate_limiter.check("msg_hist", current_user, limit=120, window_seconds=60)
+    u1 = normalize_handle(user1)
+    u2 = normalize_handle(user2)
     if not u1 or not u2:
         raise HTTPException(status_code=400, detail="Both usernames must be non-empty")
     if current_user not in (u1, u2):
+        conn = get_db_connection()
+        try:
+            record_audit_event(conn, "idor_history", current_user, get_client_ip(request), "denied", f"{u1}:{u2}")
+        finally:
+            conn.close()
         raise HTTPException(status_code=403, detail="Not authorized to read this conversation")
 
     conn = get_db_connection()
@@ -1098,9 +1513,13 @@ async def _store_and_dispatch_message(
     client_msg_id: Optional[str] = None,
 ) -> dict:
     """Validates, stores (deduplicated by client_msg_id), and fans out a message over WebSockets."""
-    cleaned_recipient = recipient.strip()
-    cleaned_cipher = ciphertext.strip()
-    cleaned_iv = iv.strip()
+    cleaned_recipient = normalize_handle(recipient)
+    try:
+        cleaned_cipher = validate_base64_blob(ciphertext, min_bytes=16, max_bytes=6_291_456, field_name="ciphertext")
+        cleaned_iv = validate_base64_blob(iv, min_bytes=12, max_bytes=12, field_name="iv")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     is_media_flag = bool(is_media) or len(cleaned_cipher) > 8192
 
     if reply_to_id is not None:
@@ -1109,25 +1528,24 @@ async def _store_and_dispatch_message(
         except Exception:
             reply_to_id = None
 
-    if not cleaned_recipient or not cleaned_cipher or not cleaned_iv:
-        raise HTTPException(status_code=400, detail="Missing recipient, ciphertext, or iv")
+    if not cleaned_recipient:
+        raise HTTPException(status_code=400, detail="Missing recipient")
 
     if len(cleaned_cipher) > MAX_CIPHERTEXT_CHARS:
         raise HTTPException(status_code=413, detail="Payload too large (max 8 MB encrypted)")
 
     conn = get_db_connection()
     try:
-        allowed = conn.execute(
-            """
-            SELECT 1 FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)
-            UNION
-            SELECT 1 FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
-            LIMIT 1
-            """,
-            (sender, cleaned_recipient, cleaned_recipient, sender, sender, cleaned_recipient, cleaned_recipient, sender),
+        rec_row = conn.execute(
+            "SELECT username FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (cleaned_recipient, cleaned_recipient),
         ).fetchone()
-        if allowed is None and cleaned_recipient != sender:
-            raise HTTPException(status_code=403, detail="Add this user by their UID before messaging")
+        if rec_row is None:
+            raise HTTPException(status_code=404, detail="Recipient not found")
+        target_username = rec_row["username"]
+
+        if not _is_pair_authorized(conn, sender, target_username):
+            raise HTTPException(status_code=403, detail="Add this user by @username before messaging")
         if not enforce_storage_limits(conn):
             raise HTTPException(status_code=507, detail="Server storage limit (10 GB) reached")
 
@@ -1135,11 +1553,11 @@ async def _store_and_dispatch_message(
         with conn:
             conn.execute(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
-                (sender, cleaned_recipient),
+                (sender, target_username),
             )
             conn.execute(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
-                (cleaned_recipient, sender),
+                (target_username, sender),
             )
             cursor = conn.execute(
                 """
@@ -1148,7 +1566,7 @@ async def _store_and_dispatch_message(
                 """,
                 (
                     sender,
-                    cleaned_recipient,
+                    target_username,
                     cleaned_cipher,
                     cleaned_iv,
                     1 if is_media_flag else 0,
@@ -1179,8 +1597,8 @@ async def _store_and_dispatch_message(
         **_serialize_message(row),
     }
 
-    if cleaned_recipient != sender:
-        await manager.send_personal_json(cleaned_recipient, outbound)
+    if target_username != sender:
+        await manager.send_personal_json(target_username, outbound)
 
     await manager.send_personal_json(
         sender,
@@ -1197,8 +1615,8 @@ async def send_message_http(
     payload: SendMessageRequest,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
-    """REST send endpoint so clients never drop messages while reconnecting a WebSocket."""
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_send", current_user, limit=120, window_seconds=60)
     outbound = await _store_and_dispatch_message(
         sender=current_user,
         recipient=payload.recipient,
@@ -1211,13 +1629,13 @@ async def send_message_http(
     return {"status": "ok", "message": outbound}
 
 
-@app.post("/api/messages/{message_id}/ack-delivered")
+@app.post("/api/messages/{message_id:int}/ack-delivered")
 async def ack_media_delivered(
     message_id: int,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
-    """Marks message delivered and deletes temporary store-and-forward media once recipient downloads it."""
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_ack", current_user, limit=180, window_seconds=60)
     sender_to_notify = None
     now_str = None
     conn = get_db_connection()
@@ -1256,6 +1674,7 @@ async def mark_messages_seen(
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_seen", current_user, limit=180, window_seconds=60)
     conn = get_db_connection()
     try:
         ids, now_str = _mark_seen_in_db(conn, current_user, payload.peer)
@@ -1269,13 +1688,14 @@ async def mark_messages_seen(
     return {"status": "ok", "ids": ids, "seen_at": now_str}
 
 
-@app.post("/api/messages/{message_id}/react")
+@app.post("/api/messages/{message_id:int}/react")
 async def react_to_message(
     message_id: int,
     payload: ReactRequest,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_react", current_user, limit=120, window_seconds=60)
     conn = get_db_connection()
     try:
         res = _toggle_reaction_in_db(conn, message_id, current_user, payload.emoji)
@@ -1290,12 +1710,13 @@ async def react_to_message(
     return {"status": "ok", **event}
 
 
-@app.post("/api/messages/{message_id}/pin")
+@app.post("/api/messages/{message_id:int}/pin")
 async def pin_message(
     message_id: int,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_pin", current_user, limit=60, window_seconds=60)
     conn = get_db_connection()
     try:
         res = _toggle_pin_in_db(conn, message_id, current_user)
@@ -1310,13 +1731,15 @@ async def pin_message(
     return {"status": "ok", **event}
 
 
-@app.put("/api/messages/{message_id}")
+@app.put("/api/messages/{message_id:int}")
 async def edit_message(
+    request: Request,
     message_id: int,
     payload: EditMessageRequest,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_edit", current_user, limit=60, window_seconds=60)
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -1326,12 +1749,13 @@ async def edit_message(
         if row is None:
             raise HTTPException(status_code=404, detail="Message not found")
         if row["sender"] != current_user:
+            record_audit_event(conn, "idor_edit", current_user, get_client_ip(request), "denied", f"id={message_id}")
             raise HTTPException(status_code=403, detail="You can only edit your own messages")
 
         with conn:
             conn.execute(
                 "UPDATE messages SET ciphertext = ?, iv = ?, edited = 1 WHERE id = ?",
-                (payload.ciphertext.strip(), payload.iv.strip(), message_id),
+                (payload.ciphertext, payload.iv, message_id),
             )
         recipient = row["recipient"]
     finally:
@@ -1342,8 +1766,8 @@ async def edit_message(
         "id": message_id,
         "sender": current_user,
         "recipient": recipient,
-        "ciphertext": payload.ciphertext.strip(),
-        "iv": payload.iv.strip(),
+        "ciphertext": payload.ciphertext,
+        "iv": payload.iv,
         "edited": True,
     }
     if recipient != current_user:
@@ -1352,12 +1776,14 @@ async def edit_message(
     return {"status": "ok", **event}
 
 
-@app.delete("/api/messages/{message_id}")
+@app.delete("/api/messages/{message_id:int}")
 async def delete_message(
+    request: Request,
     message_id: int,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_del", current_user, limit=60, window_seconds=60)
     conn = get_db_connection()
     try:
         row = conn.execute(
@@ -1367,6 +1793,7 @@ async def delete_message(
         if row is None:
             raise HTTPException(status_code=404, detail="Message not found")
         if row["sender"] != current_user:
+            record_audit_event(conn, "idor_delete", current_user, get_client_ip(request), "denied", f"id={message_id}")
             raise HTTPException(status_code=403, detail="You can only delete your own messages")
 
         with conn:
@@ -1387,33 +1814,6 @@ async def delete_message(
     return {"status": "ok", "id": message_id}
 
 
-@app.post("/api/logs")
-def submit_client_log(
-    payload: ClientLogRequest, authorization: Optional[str] = Header(default=None)
-) -> dict:
-    username = require_auth_user(authorization)
-    conn = get_db_connection()
-    try:
-        with conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO client_logs (username, level, event, details, user_agent)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    username,
-                    payload.level[:16],
-                    payload.event[:128],
-                    (payload.details or "")[:4000],
-                    (payload.user_agent or "")[:256],
-                ),
-            )
-            log_id = cursor.lastrowid
-    finally:
-        conn.close()
-    return {"status": "ok", "id": log_id}
-
-
 @app.websocket("/ws/{username}")
 async def websocket_endpoint(
     websocket: WebSocket,
@@ -1421,7 +1821,7 @@ async def websocket_endpoint(
     token: Optional[str] = Query(default=None),
     mode: str = Query(default="foreground"),
 ) -> None:
-    cleaned_user = username.strip()
+    cleaned_user = normalize_handle(username)
     auth_user = get_username_for_token(token)
     if not cleaned_user or auth_user != cleaned_user:
         await websocket.close(code=1008, reason="Unauthorized WebSocket connection")
@@ -1436,6 +1836,10 @@ async def websocket_endpoint(
                 data = json.loads(raw_text)
             except json.JSONDecodeError:
                 await websocket.send_json({"type": "error", "detail": "Invalid JSON payload"})
+                continue
+
+            if not isinstance(data, dict):
+                await websocket.send_json({"type": "error", "detail": "Invalid JSON frame"})
                 continue
 
             if data.get("type") == "ping":
@@ -1476,7 +1880,7 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "seen_ack":
-                peer = str(data.get("peer", "")).strip()
+                peer = normalize_handle(str(data.get("peer", "")))
                 if peer:
                     conn = get_db_connection()
                     try:
@@ -1522,7 +1926,7 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "typing":
-                peer = str(data.get("recipient", "")).strip()
+                peer = normalize_handle(str(data.get("recipient", "")))
                 if peer and peer != cleaned_user:
                     await manager.send_personal_json(
                         peer,
@@ -1535,6 +1939,7 @@ async def websocket_endpoint(
                 continue
 
             try:
+                rate_limiter.check("ws_send", cleaned_user, limit=120, window_seconds=60)
                 await _store_and_dispatch_message(
                     sender=cleaned_user,
                     recipient=str(data.get("recipient", "")),
@@ -1608,6 +2013,13 @@ def download_latest_apk():
 
 
 if FRONTEND_DIR.exists():
+    @app.get("/privacy", include_in_schema=False)
+    def serve_privacy():
+        privacy_file = FRONTEND_DIR / "privacy.html"
+        if not privacy_file.exists():
+            raise HTTPException(status_code=404, detail="Privacy policy not found")
+        return FileResponse(privacy_file)
+
     @app.get("/", include_in_schema=False)
     def serve_index():
         return FileResponse(FRONTEND_DIR / "index.html")

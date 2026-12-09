@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>safeMess — Privacy Policy</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+      line-height: 1.6;
+      background: #fafafa;
+      color: #18181b;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #111113; color: #f4f4f5; }
+      section { border-color: #27272a !important; background: #18181b !important; }
+      code { background: #27272a !important; }
+    }
+    h1 { margin-bottom: 4px; font-size: 28px; }
+    .meta { color: #71717a; font-size: 14px; margin-bottom: 24px; }
+    section {
+      border: 1px solid #e4e4e7;
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 { margin-top: 0; font-size: 18px; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    code { background: #f4f4f5; padding: 2px 6px; border-radius: 5px; font-size: 13px; }
+    a { color: #2563eb; }
+  </style>
+</head>
+<body>
+  <h1>safeMess Privacy Policy</h1>
+  <p class="meta">Effective Date: December 10, 2026 &middot; Contact: <a href="mailto:divyanshlabs.support@gmail.com">divyanshlabs.support@gmail.com</a></p>
+
+  <section>
+    <h2>1. Zero-Knowledge End-to-End Encryption</h2>
+    <p>safeMess encrypts 1-on-1 messages, photos, and file attachments on your device using ECDH <code>P-256</code> key exchange and <code>AES-256-GCM</code> before anything leaves your browser or phone. Neither safeMess servers nor fallback relays ever receive your plaintext messages, shared chat secrets, plaintext passwords, or unencrypted private keys.</p>
+  </section>
+
+  <section>
+    <h2>2. Data We Store</h2>
+    <ul>
+      <li><strong>Account Identity:</strong> Your chosen <code>@username</code> handle, optional Display Name, optional avatar image, cryptographic public key, Argon2id password verifier, and a client-wrapped (PBKDF2 + AES-GCM) encrypted private key backup.</li>
+      <li><strong>Contacts &amp; Encrypted Payloads:</strong> Your mutual contact list and encrypted ciphertext/IV records necessary to route messages across devices. Media attachments are encrypted end-to-end and deleted from server storage once delivered or after 14 days.</li>
+      <li><strong>Optional Google Sign-In:</strong> If you sign up or link Google Sign-In, we store only an opaque Supabase Auth subject identifier mapped to your account. We do not access Gmail, Drive, or Google Contacts.</li>
+      <li><strong>Security Audit Logs:</strong> Minimal security records (IP address, timestamp, login outcome, rate-limit/lockout events) retained up to 90 days solely to protect accounts against brute-force attacks and unauthorized access.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>3. Service Providers &amp; Storage</h2>
+    <ul>
+      <li><strong>Primary Server &amp; Cloudflare Tunnel:</strong> Messages and profiles are hosted on the primary safeMess backend routed over TLS (`https://safemess.d1vy.in`).</li>
+      <li><strong>Supabase:</strong> Provides optional Google OAuth authentication and a temporary zero-knowledge encrypted relay when the primary server is suspended; queued relay payloads are drained back to primary storage and removed.</li>
+      <li><strong>No Ads or Trackers:</strong> safeMess includes zero third-party advertising SDKs, analytics trackers, or behavioral profiling.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. Android Permissions &amp; Device Storage</h2>
+    <ul>
+      <li><strong>INTERNET &amp; ACCESS_NETWORK_STATE:</strong> Connect over HTTPS/WSS to deliver encrypted messages and recover automatically when connectivity changes.</li>
+      <li><strong>POST_NOTIFICATIONS:</strong> Display notifications for newly arrived encrypted messages.</li>
+      <li><strong>FOREGROUND_SERVICE / FOREGROUND_SERVICE_DATA_SYNC:</strong> Maintain reliable background delivery of encrypted message alerts when enabled in Settings.</li>
+      <li><strong>Local Key Protection:</strong> Private keys and session tokens are encrypted at rest on Android using Android Keystore AES-256-GCM with device backups disabled (`allowBackup=false`).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>5. Account Deletion &amp; Support</h2>
+    <p>You may unlink Google Sign-In or log out of all devices directly in Settings at any time. To request permanent deletion of your account or ask any privacy question, email <a href="mailto:divyanshlabs.support@gmail.com">divyanshlabs.support@gmail.com</a>.</p>
+  </section>
+</body>
+</html>

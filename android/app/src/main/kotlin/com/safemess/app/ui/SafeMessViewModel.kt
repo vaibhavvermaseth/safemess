@@ -30,6 +30,7 @@ import com.safemess.app.MainActivity
 import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
+import com.safemess.app.crypto.SecurePrefs
 import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.ApiHttpException
 import com.safemess.app.network.AppVersionInfo
@@ -114,12 +115,6 @@ data class SafeMessUiState(
     val wsConnected: Boolean = false,
     val showConnectionBanner: Boolean = false,
     val isFallbackActive: Boolean = false,
-    val transportChannel: String = "Connecting...",
-    val lastSendRoute: String = "—",
-    val lastHealthCheck: String = "—",
-    val fallbackReady: Boolean = false,
-    val fallbackRelayHost: String = "",
-    val showTransportSheet: Boolean = false,
     val googleEnabled: Boolean = false,
     val googleLinked: Boolean = false,
     val pendingGoogleSignup: GoogleAuthOutcome.SignupRequired? = null,
@@ -128,7 +123,8 @@ data class SafeMessUiState(
     val notificationsEnabled: Boolean = true,
     val statusMessage: String? = null,
     val isError: Boolean = false,
-    val myUid: String = "",
+    val myHandle: String = "",
+    val displayName: String = "",
     val myFingerprint: String = "",
     val peerUsername: String = "",
     val peerAvatar: String = "",
@@ -150,7 +146,7 @@ data class SafeMessUiState(
 
 class SafeMessViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs = application.getSharedPreferences("safemess_prefs", Context.MODE_PRIVATE)
+    private val prefs = SecurePrefs(application, "safemess_prefs")
     private val crypto = E2eeCryptoManager(application)
     private val api = SafeMessApi()
 
@@ -161,10 +157,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             }.getOrDefault(ThemeMode.SYSTEM),
             serverUrl = run {
                 val saved = prefs.getString("server_url", null)?.trim()
+                val cleartextDisallowed = !BuildConfig.DEBUG && saved?.startsWith("http://") == true
                 if (saved.isNullOrBlank() ||
+                    cleartextDisallowed ||
                     saved.trimEnd('/') == LEGACY_SERVER_URL ||
-                    saved.contains("trycloudflare.com") ||
-                    saved == "http://10.0.2.2:8000"
+                    saved.contains("trycloudflare.com")
                 ) {
                     prefs.edit().putString("server_url", DEFAULT_SERVER_URL).apply()
                     DEFAULT_SERVER_URL
@@ -203,15 +200,23 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     companion object {
         private const val NOTIF_CHANNEL_ID = "safemess_messages"
         private const val CONNECTION_BANNER_DELAY_MS = 15_000L
+        private val HANDLE_REGEX = Regex("^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$")
+
+        fun normalizeHandle(raw: String): String =
+            raw.trim().trimStart('@').lowercase()
+
+        fun isValidHandle(handle: String): Boolean =
+            HANDLE_REGEX.matches(handle) && !handle.contains("..")
     }
 
     init {
         createNotificationChannel()
         registerNetworkCallback()
-        flushPendingCrashLog()
         restoreSavedSession()
         restorePendingGoogleOAuth()
-        checkForUpdates(manual = false)
+        if (BuildConfig.ENABLE_IN_APP_OTA) {
+            checkForUpdates(manual = false)
+        }
     }
 
     private fun registerNetworkCallback() {
@@ -251,60 +256,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun nowShortTime(): String =
-        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-
     private fun markServerContacted() {
         unreachableBannerJob?.cancel()
         unreachableBannerJob = null
-        _uiState.update {
-            it.copy(
-                showConnectionBanner = false,
-                lastHealthCheck = "Instabox reachable · ${nowShortTime()}"
-            )
-        }
-    }
-
-    private fun recordSendRoute(route: String) {
-        val label = "$route · ${nowShortTime()}"
-        _uiState.update { it.copy(lastSendRoute = label) }
-    }
-
-    fun openTransportInfo() {
-        _uiState.update { it.copy(showTransportSheet = true) }
-    }
-
-    fun dismissTransportInfo() {
-        _uiState.update { it.copy(showTransportSheet = false) }
-    }
-
-    fun probeTransportHealth() {
-        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        if (serverUrl.isBlank()) return
-        viewModelScope.launch {
-            val healthy = api.isServerHealthy(serverUrl)
-            val stamp = nowShortTime()
-            if (healthy) {
-                _uiState.update {
-                    it.copy(
-                        lastHealthCheck = "Instabox HTTP 200 OK · $stamp",
-                        showConnectionBanner = false
-                    )
-                }
-                if (_uiState.value.isFallbackActive) {
-                    recoverToPrimaryInstabox()
-                } else if (authToken.isNotBlank() && !_uiState.value.wsConnected) {
-                    connectWs(serverUrl, _uiState.value.username, authToken, force = true)
-                }
-            } else {
-                _uiState.update {
-                    it.copy(lastHealthCheck = "Instabox unreachable · $stamp")
-                }
-                if (!_uiState.value.isFallbackActive && authToken.isNotBlank()) {
-                    startSupabaseFallback()
-                }
-            }
-        }
+        _uiState.update { it.copy(showConnectionBanner = false) }
     }
 
     fun retryConnection() {
@@ -329,33 +284,17 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         if (cfg != null && cfg.enabled) {
             fallbackConfig = cfg
             prefs.edit().putString("fallback_config", cfg.toJsonString()).apply()
-            val relayHost = runCatching { Uri.parse(cfg.supabaseUrl).host.orEmpty() }.getOrDefault("")
-            _uiState.update { it.copy(fallbackReady = true, fallbackRelayHost = relayHost) }
         }
     }
 
     private fun loadStoredFallbackConfig(): FallbackConfig? {
-        return (fallbackConfig ?: FallbackConfig.fromJsonString(prefs.getString("fallback_config", null))?.also {
+        return fallbackConfig ?: FallbackConfig.fromJsonString(prefs.getString("fallback_config", null))?.also {
             fallbackConfig = it
-        })?.also { cfg ->
-            val relayHost = runCatching { Uri.parse(cfg.supabaseUrl).host.orEmpty() }.getOrDefault("")
-            if (!_uiState.value.fallbackReady || _uiState.value.fallbackRelayHost != relayHost) {
-                _uiState.update { it.copy(fallbackReady = true, fallbackRelayHost = relayHost) }
-            }
-        }
-    }
-
-    private fun flushPendingCrashLog() {
-        val crash = prefs.getString("pending_crash_log", null) ?: return
-        prefs.edit().remove("pending_crash_log").apply()
-        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        val token = prefs.getString("auth_token", null) ?: return
-        viewModelScope.launch {
-            api.sendDiagnosticLog(serverUrl, token, "error", "Android Uncaught Crash", crash)
         }
     }
 
     fun checkForUpdates(manual: Boolean = true) {
+        if (!BuildConfig.ENABLE_IN_APP_OTA) return
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (!serverUrl.startsWith("http")) return
 
@@ -379,6 +318,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun downloadAndInstallUpdate() {
+        if (!BuildConfig.ENABLE_IN_APP_OTA) return
         val update = _uiState.value.availableUpdate ?: return
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         val app = getApplication<Application>()
@@ -532,7 +472,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (savedToken.isBlank() || savedUser.isBlank()) return
 
-        val savedUid = prefs.getString("auth_uid", "") ?: ""
+        val savedHandle = prefs.getString("auth_handle", savedUser) ?: savedUser
+        val savedDisplayName = prefs.getString("auth_display_name", "") ?: ""
         loadStoredFallbackConfig()
         val localId = runCatching { crypto.ensureUserKeyPair(savedUser) }.getOrNull()
         if (localId != null) {
@@ -543,7 +484,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     screen = AppScreen.PEOPLE,
                     username = savedUser,
-                    myUid = savedUid,
+                    myHandle = savedHandle,
+                    displayName = savedDisplayName,
                     myFingerprint = localId.fingerprint
                 )
             }
@@ -555,7 +497,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             try {
                 val me = api.getSessionMe(serverUrl, savedToken)
                 if (me == null) {
-                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").remove("fallback_config").apply()
+                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_handle").remove("auth_display_name").remove("auth_uid").remove("fallback_config").apply()
                     fallbackConfig = null
                     stopSupabaseFallback(clearState = true)
                     val prev = webSocket
@@ -577,13 +519,18 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 identity = id
                 authToken = savedToken
                 persistFallbackConfig(me.fallback)
-                if (me.uid.isNotBlank()) prefs.edit().putString("auth_uid", me.uid).apply()
+                val resolvedHandle = me.handle.ifBlank { me.username }
+                prefs.edit()
+                    .putString("auth_handle", resolvedHandle)
+                    .putString("auth_display_name", me.displayName)
+                    .apply()
 
                 _uiState.update {
                     it.copy(
                         screen = AppScreen.PEOPLE,
                         username = me.username,
-                        myUid = me.uid.ifBlank { it.myUid },
+                        myHandle = resolvedHandle,
+                        displayName = me.displayName,
                         avatar = me.avatar,
                         myFingerprint = id.fingerprint
                     )
@@ -603,9 +550,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateServerUrl(url: String) {
-        val cleaned = url.trim().trimEnd('/')
-        prefs.edit().putString("server_url", cleaned.ifBlank { DEFAULT_SERVER_URL }).apply()
-        _uiState.update { it.copy(serverUrl = cleaned.ifBlank { DEFAULT_SERVER_URL }) }
+        val raw = url.trim().trimEnd('/')
+        val resolved = when {
+            raw.isBlank() -> DEFAULT_SERVER_URL
+            raw.startsWith("https://") -> raw
+            BuildConfig.DEBUG && raw.startsWith("http://") -> raw
+            !raw.contains("://") -> "https://$raw"
+            else -> {
+                setError("Release builds require an https:// server URL.")
+                return
+            }
+        }
+        prefs.edit().putString("server_url", resolved).apply()
+        _uiState.update { it.copy(serverUrl = resolved) }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -641,10 +598,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         sharedSecret = null
         persistFallbackConfig(result.fallback)
 
+        val resolvedHandle = result.handle.ifBlank { result.username }
         prefs.edit()
             .putString("auth_token", result.token)
             .putString("auth_username", result.username)
-            .putString("auth_uid", result.uid)
+            .putString("auth_handle", resolvedHandle)
+            .putString("auth_display_name", result.displayName)
+            .remove("auth_uid")
             .apply()
 
         _uiState.update {
@@ -652,7 +612,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 screen = AppScreen.PEOPLE,
                 serverUrl = serverUrl,
                 username = result.username,
-                myUid = result.uid,
+                myHandle = resolvedHandle,
+                displayName = result.displayName,
                 avatar = result.avatar,
                 myFingerprint = resolvedIdentity.fingerprint,
                 pendingGoogleSignup = null,
@@ -661,14 +622,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 statusMessage = statusLabel
             )
         }
-
-        api.sendDiagnosticLog(
-            serverUrl,
-            result.token,
-            "info",
-            "Android Auth OK",
-            "syncedKey=true"
-        )
 
         refreshGoogleLinkStatus()
         connectWs(serverUrl, result.username, result.token)
@@ -849,14 +802,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun completeGoogleSignup(usernameInput: String, password: String) {
         val pending = _uiState.value.pendingGoogleSignup ?: return
-        val username = usernameInput.trim()
+        val username = normalizeHandle(usernameInput)
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        if (username.isEmpty()) {
-            setError("Please enter a username.")
+        if (!isValidHandle(username)) {
+            setError("Username must be 3-30 chars (lowercase letters, numbers, . or _).")
             return
         }
-        if (password.length < 4) {
-            setError("Password must be at least 4 characters.")
+        if (password.length < 8) {
+            setError("Password must be at least 8 characters.")
             return
         }
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
@@ -884,8 +837,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun unlockGoogleKeys(password: String) {
         val pending = _uiState.value.pendingGoogleKeyUnlock ?: return
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        if (password.length < 4) {
-            setError("Password must be at least 4 characters.")
+        if (password.length < 8) {
+            setError("Password must be at least 8 characters.")
             return
         }
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
@@ -955,19 +908,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun authenticate(usernameInput: String, password: String, isRegister: Boolean) {
-        val username = usernameInput.trim()
+        val username = normalizeHandle(usernameInput)
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
 
-        if (username.isEmpty()) {
-            setError("Please enter a username.")
+        if (!isValidHandle(username)) {
+            setError("Username must be 3-30 chars (lowercase letters, numbers, . or _).")
             return
         }
-        if (password.length < 4) {
-            setError("Password must be at least 4 characters.")
+        if (password.length < 8) {
+            setError("Password must be at least 8 characters.")
             return
         }
-        if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
-            setError("Server URL must start with https:// or http://")
+        if (if (BuildConfig.DEBUG) (!serverUrl.startsWith("https://") && !serverUrl.startsWith("http://")) else !serverUrl.startsWith("https://")) {
+            setError("Server URL must start with https://")
             return
         }
 
@@ -1067,15 +1020,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun changePassword(currentPassword: String, newPassword: String) {
         val id = identity ?: return
         val state = _uiState.value
-        if (currentPassword.isEmpty() || newPassword.length < 4) {
-            setError("New password must be at least 4 characters.")
+        if (currentPassword.isEmpty() || newPassword.length < 8) {
+            setError("New password must be at least 8 characters.")
             return
         }
 
         viewModelScope.launch {
             try {
                 val wrapped = crypto.wrapPrivateKey(id.keyPair.private, newPassword)
-                api.changePassword(
+                val (newTok, newFb) = api.changePassword(
                     state.serverUrl,
                     authToken,
                     currentPassword,
@@ -1084,11 +1037,68 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     wrapped.keySalt,
                     wrapped.keyIv
                 )
+                if (!newTok.isNullOrBlank()) {
+                    authToken = newTok
+                    prefs.edit().putString("auth_token", newTok).apply()
+                }
+                if (newFb != null) persistFallbackConfig(newFb)
                 _uiState.update {
                     it.copy(statusMessage = "Password updated & key backup re-wrapped!", isError = false)
                 }
             } catch (e: Exception) {
                 setError(e.message ?: "Password change failed")
+            }
+        }
+    }
+
+    fun updateHandleProfile(handleInput: String, displayNameInput: String) {
+        if (authToken.isBlank()) return
+        val state = _uiState.value
+        val cleanedHandle = normalizeHandle(handleInput)
+        if (cleanedHandle.isNotBlank() && !isValidHandle(cleanedHandle)) {
+            setError("Handle must be 3-30 chars (lowercase letters, numbers, . or _).")
+            return
+        }
+        val cleanedDisplay = displayNameInput.trim()
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                val (savedHandle, savedDisplay) = api.updateHandleProfile(
+                    state.serverUrl,
+                    authToken,
+                    cleanedHandle.ifBlank { null },
+                    cleanedDisplay
+                )
+                val finalHandle = savedHandle.ifBlank { state.myHandle }
+                prefs.edit()
+                    .putString("auth_handle", finalHandle)
+                    .putString("auth_display_name", savedDisplay)
+                    .apply()
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        myHandle = finalHandle,
+                        displayName = savedDisplay,
+                        statusMessage = "Profile updated (@$finalHandle)",
+                        isError = false
+                    )
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not update profile")
+            }
+        }
+    }
+
+    fun logoutAllSessions() {
+        val state = _uiState.value
+        val oldToken = authToken
+        viewModelScope.launch {
+            if (oldToken.isNotBlank()) {
+                runCatching { api.logoutAllSessions(state.serverUrl, oldToken) }
+            }
+            logout()
+            _uiState.update {
+                it.copy(statusMessage = "Signed out of all devices.", isError = false)
             }
         }
     }
@@ -1102,7 +1112,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         supabaseWs = null
         prev?.close(1000, "Returned to primary")
         if (clearState) {
-            _uiState.update { it.copy(isFallbackActive = false, transportChannel = "Connecting to Instabox...") }
+            _uiState.update { it.copy(isFallbackActive = false) }
         }
     }
 
@@ -1116,9 +1126,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 isFallbackActive = true,
-                showConnectionBanner = false,
-                transportChannel = "Supabase Realtime + Relay",
-                lastHealthCheck = "Instabox unreachable · Fallback active"
+                showConnectionBanner = false
             )
         }
 
@@ -1228,8 +1236,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update {
                         it.copy(
                             wsConnected = true,
-                            showConnectionBanner = false,
-                            transportChannel = "Instabox WebSocket"
+                            showConnectionBanner = false
                         )
                     }
                     syncActiveConversationQuietly()
@@ -1248,10 +1255,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     isWsConnecting = false
                     activeWsParams = null
                     _uiState.update {
-                        it.copy(
-                            wsConnected = false,
-                            transportChannel = if (it.isFallbackActive) "Supabase Realtime + Relay" else "Instabox Reconnecting..."
-                        )
+                        it.copy(wsConnected = false)
                     }
 
                     val expectedReasons = setOf(
@@ -1276,10 +1280,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                                 connectWs(serverUrl, username, authToken)
                             }
                         }
-                    }
-
-                    if (reason !in expectedReasons) {
-                        api.sendDiagnosticLog(serverUrl, token, "warn", "Android WS Disconnected", reason)
                     }
                 }
             }
@@ -1601,23 +1601,27 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }.toMap()
     }
 
-    fun addContactByUid(uidInput: String) {
-        val cleaned = uidInput.trim().lowercase()
+    fun addContactByHandle(handleInput: String) {
+        val cleaned = normalizeHandle(handleInput)
         if (cleaned.isBlank() || authToken.isBlank()) return
+        if (!isValidHandle(cleaned)) {
+            setError("Enter a valid @username (3-30 chars, a-z, 0-9, ., _).")
+            return
+        }
         val state = _uiState.value
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
         viewModelScope.launch {
             try {
                 val added = if (state.isFallbackActive) {
                     val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable")
-                    api.relayAddContactByUid(cfg, cleaned)
+                    api.relayAddContactByHandle(cfg, cleaned)
                 } else {
                     try {
-                        api.addContactByUid(state.serverUrl, authToken, cleaned)
+                        api.addContactByHandle(state.serverUrl, authToken, cleaned)
                     } catch (e: Exception) {
                         if (!api.isServerHealthy(state.serverUrl) && startSupabaseFallback()) {
                             val cfg = loadStoredFallbackConfig()!!
-                            api.relayAddContactByUid(cfg, cleaned)
+                            api.relayAddContactByHandle(cfg, cleaned)
                         } else {
                             throw e
                         }
@@ -1626,7 +1630,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 refreshUsers(silent = true)
                 openConversation(added.username)
             } catch (e: Exception) {
-                setError(e.message ?: "Could not add UID")
+                setError(e.message ?: "Could not add @username")
             }
         }
     }
@@ -1680,7 +1684,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable")
                     api.relayPeerProfile(cfg, peerUsername)
                 } else {
-                    api.getPeerProfile(state.serverUrl, peerUsername)
+                    api.getPeerProfile(state.serverUrl, authToken, peerUsername)
                 }
                 val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
                 val peerFp = crypto.computeFingerprint(peer.publicKey)
@@ -1986,7 +1990,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 val sent = ws.send(payload.toString())
                 if (sent) {
-                    recordSendRoute("Instabox WS")
                     val localBubble = ChatBubble(
                         id = 0L,
                         localKey = "local_${System.nanoTime()}",
@@ -2029,10 +2032,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         clientMsgId = clientMsgId
                     )
                     markServerContacted()
-                    recordSendRoute("Instabox HTTPS")
-                    _uiState.update { cur ->
-                        cur.copy(transportChannel = if (cur.wsConnected) "Instabox WebSocket" else "Instabox HTTPS")
-                    }
                     val localBubble = ChatBubble(
                         id = sentMsg.id,
                         localKey = "srv_${sentMsg.id}_${encrypted.iv}",
@@ -2077,7 +2076,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     replyToId = replyId,
                     clientMsgId = clientMsgId
                 )
-                recordSendRoute("Supabase Relay")
                 val localBubble = ChatBubble(
                     id = sentMsg.id,
                     localKey = "fb_${sentMsg.id}_${encrypted.iv}",
@@ -2234,9 +2232,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }.toString()
                 ) == true
 
-                if (sentOverPrimary) {
-                    recordSendRoute("Instabox WS")
-                } else {
+                if (!sentOverPrimary) {
                     if (!state.isFallbackActive) {
                         connectWs(state.serverUrl, state.username, authToken)
                         var httpSent: WireMessage? = null
@@ -2258,7 +2254,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                         if (httpSent != null) {
                             markServerContacted()
-                            recordSendRoute("Instabox HTTPS")
                             msgId = httpSent.id
                             if (httpSent.timestamp.isNotBlank()) timestampStr = httpSent.timestamp
                         }
@@ -2277,7 +2272,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             replyToId = null,
                             clientMsgId = clientMsgId
                         )
-                        recordSendRoute("Supabase Relay")
                         msgId = sentMsg.id
                         if (sentMsg.timestamp.isNotBlank()) timestampStr = sentMsg.timestamp
                     }
@@ -2302,7 +2296,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun saveAttachmentToDownloads(bubble: ChatBubble) {
         val b64 = bubble.mediaBase64 ?: return
-        val name = bubble.fileName ?: "safemess-file"
+        val rawName = bubble.fileName ?: "safemess-file"
+        val name = rawName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trimStart('.')
+            .ifBlank { "safemess-file" }
         val mime = bubble.mimeType ?: "application/octet-stream"
 
         viewModelScope.launch {
@@ -2575,7 +2575,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         app.stopService(Intent(app, SafeMessNotificationService::class.java))
         val oldToken = authToken
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").remove("fallback_config").apply()
+        prefs.edit().remove("auth_token").remove("auth_username").remove("auth_handle").remove("auth_display_name").remove("auth_uid").remove("fallback_config").apply()
         fallbackConfig = null
         if (oldToken.isNotBlank()) {
             viewModelScope.launch { api.logoutSession(serverUrl, oldToken) }

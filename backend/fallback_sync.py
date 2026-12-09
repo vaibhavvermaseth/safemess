@@ -5,10 +5,10 @@ import os
 import secrets
 import time
 from contextlib import closing
+import http.client
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
 try:
     from cryptography.hazmat.primitives import hashes, serialization
@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - optional in bare local dev
 
 KEY_ID = "instabox-v1"
 DEFAULT_KEY_PATH = "/etc/safemess-fallback.pem"
-USER_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+USER_TOKEN_TTL_SECONDS = 7 * 24 * 3600
 SERVER_TOKEN_TTL_SECONDS = 300
 
 
@@ -89,11 +89,19 @@ def build_client_fallback_config(conn, username: str) -> dict[str, Any]:
     url, key = _supabase_settings()
     if not url or not key:
         return {"enabled": False}
-    row = conn.execute("SELECT uid, inbox_key FROM users WHERE username = ?", (username,)).fetchone()
+    row = conn.execute(
+        "SELECT handle, inbox_key, token_version FROM users WHERE username = ?",
+        (username,),
+    ).fetchone()
     if row is None:
         return {"enabled": False}
     inbox_key = row["inbox_key"] or ensure_inbox_key(conn, username)
-    token = sign_es256_token({"role": "user", "u": username, "uid": row["uid"] or ""}, USER_TOKEN_TTL_SECONDS)
+    handle = (row["handle"] or username).lower()
+    token_ver = int(row["token_version"] or 1)
+    token = sign_es256_token(
+        {"role": "user", "u": username, "h": handle, "tv": token_ver},
+        USER_TOKEN_TTL_SECONDS,
+    )
     if not token:
         return {"enabled": False}
     return {
@@ -113,21 +121,34 @@ def _call_relay_as_server(payload: dict[str, Any], timeout: int = 12) -> Optiona
     token = sign_es256_token({"role": "server"}, SERVER_TOKEN_TTL_SECONDS)
     if not token:
         return None
-    req = Request(
-        f"{url}/functions/v1/safemess-relay",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "x-safemess-token": token,
-        },
-        method="POST",
-    )
+    parsed = urlsplit(f"{url}/functions/v1/safemess-relay")
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    path = parsed.path or "/functions/v1/safemess-relay"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
     try:
-        with urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except (URLError, TimeoutError, ValueError, OSError):
+        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout)
+        try:
+            conn.request(
+                "POST",
+                path,
+                body=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "apikey": key,
+                    "Authorization": f"Bearer {key}",
+                    "x-safemess-token": token,
+                },
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            if resp.status >= 400:
+                return None
+            return json.loads(raw)
+        finally:
+            conn.close()
+    except (http.client.HTTPException, TimeoutError, ValueError, OSError):
         return None
 
 
@@ -137,15 +158,19 @@ def sync_directory_to_supabase_sync(connect: Callable) -> bool:
     with closing(connect()) as conn:
         users = []
         for r in conn.execute(
-            "SELECT username, uid, public_key, avatar, inbox_key FROM users"
+            "SELECT username, handle, display_name, public_key, avatar, inbox_key, token_version FROM users"
         ).fetchall():
             inbox_key = r["inbox_key"] or ensure_inbox_key(conn, r["username"])
+            handle = (r["handle"] or r["username"]).lower()
             users.append({
                 "username": r["username"],
-                "uid": (r["uid"] or "").lower(),
+                "uid": handle,
+                "handle": handle,
+                "display_name": r["display_name"] or "",
                 "public_key": r["public_key"],
                 "avatar": r["avatar"] or "",
                 "inbox_key": inbox_key,
+                "token_version": int(r["token_version"] or 1),
             })
         contact_pairs: set[tuple[str, str]] = set()
         for r in conn.execute("SELECT owner, peer FROM contacts").fetchall():

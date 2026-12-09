@@ -63,7 +63,8 @@ data class AuthResult(
     val keySalt: String = "",
     val keyIv: String = "",
     val avatar: String = "",
-    val uid: String = "",
+    val handle: String = "",
+    val displayName: String = "",
     val fallback: FallbackConfig? = null
 )
 
@@ -80,13 +81,17 @@ sealed interface GooglePollStep {
 data class UserSummary(
     val username: String,
     val online: Boolean,
-    val avatar: String = ""
+    val avatar: String = "",
+    val handle: String = "",
+    val displayName: String = ""
 )
 
 data class PeerProfile(
     val username: String,
     val publicKey: String,
-    val avatar: String = ""
+    val avatar: String = "",
+    val handle: String = "",
+    val displayName: String = ""
 )
 
 data class WireMessage(
@@ -354,7 +359,8 @@ class SafeMessApi {
                 keySalt = parsed.optString("key_salt", ""),
                 keyIv = parsed.optString("key_iv", ""),
                 avatar = parsed.optString("avatar", ""),
-                uid = parsed.optString("uid", ""),
+                handle = parsed.optString("handle", parsed.getString("username")),
+                displayName = parsed.optString("display_name", ""),
                 fallback = FallbackConfig.fromJson(parsed.optJSONObject("fallback"))
     )
 
@@ -405,7 +411,9 @@ class SafeMessApi {
                         UserSummary(
                             username = obj.getString("username"),
                             online = obj.optBoolean("online", false),
-                            avatar = obj.optString("avatar", "")
+                            avatar = obj.optString("avatar", ""),
+                            handle = obj.optString("handle", obj.getString("username")),
+                            displayName = obj.optString("display_name", "")
                         )
                     )
                 }
@@ -413,9 +421,13 @@ class SafeMessApi {
         }
     }
 
-    suspend fun getPeerProfile(baseUrl: String, username: String): PeerProfile = withContext(Dispatchers.IO) {
+    suspend fun getPeerProfile(baseUrl: String, token: String, username: String): PeerProfile = withContext(Dispatchers.IO) {
         val url = "${normalizeBaseUrl(baseUrl)}/api/users/${encodePath(username)}/public-key"
-        val request = Request.Builder().url(url).get().build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
@@ -425,8 +437,45 @@ class SafeMessApi {
             PeerProfile(
                 username = obj.getString("username"),
                 publicKey = obj.getString("public_key"),
-                avatar = obj.optString("avatar", "")
+                avatar = obj.optString("avatar", ""),
+                handle = obj.optString("handle", obj.getString("username")),
+                displayName = obj.optString("display_name", "")
             )
+        }
+    }
+
+    suspend fun checkUsernameAvailability(baseUrl: String, username: String): Pair<Boolean, String?> =
+        withContext(Dispatchers.IO) {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/users/check-username?username=${encodeQuery(username)}"
+            val request = Request.Builder().url(url).get().build()
+            client.newCall(request).execute().use { res ->
+                val obj = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull() ?: JSONObject()
+                obj.optBoolean("available", false) to obj.optString("reason").takeIf { it.isNotBlank() }
+            }
+        }
+
+    suspend fun updateHandleProfile(
+        baseUrl: String,
+        token: String,
+        handle: String?,
+        displayName: String?
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            if (!handle.isNullOrBlank()) put("handle", handle)
+            if (displayName != null) put("display_name", displayName)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/profile/handle")
+            .header("Authorization", "Bearer $token")
+            .put(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj.optString("detail").ifBlank { "Profile update failed (${res.code})" })
+            }
+            obj.optString("handle", "") to obj.optString("display_name", "")
         }
     }
 
@@ -530,7 +579,8 @@ class SafeMessApi {
                 token = token,
                 publicKey = obj.getString("public_key"),
                 avatar = obj.optString("avatar", ""),
-                uid = obj.optString("uid", ""),
+                handle = obj.optString("handle", obj.getString("username")),
+                displayName = obj.optString("display_name", ""),
                 fallback = FallbackConfig.fromJson(obj.optJSONObject("fallback"))
             )
         }
@@ -590,20 +640,25 @@ class SafeMessApi {
                     UserSummary(
                         username = u.getString("username"),
                         online = false,
-                        avatar = u.optString("avatar", "")
+                        avatar = u.optString("avatar", ""),
+                        handle = u.optString("handle", u.getString("username")),
+                        displayName = u.optString("display_name", "")
                     )
                 )
             }
         }
     }
 
-    suspend fun relayAddContactByUid(cfg: FallbackConfig, uid: String): UserSummary {
-        val obj = callRelay(cfg, "add_contact_by_uid", JSONObject().put("uid", uid.trim().lowercase()))
+    suspend fun relayAddContactByHandle(cfg: FallbackConfig, handle: String): UserSummary {
+        val cleaned = handle.trim().removePrefix("@").lowercase()
+        val obj = callRelay(cfg, "add_contact_by_username", JSONObject().put("username", cleaned))
         val u = obj.getJSONObject("user")
         return UserSummary(
             username = u.getString("username"),
             online = false,
-            avatar = u.optString("avatar", "")
+            avatar = u.optString("avatar", ""),
+            handle = u.optString("handle", u.getString("username")),
+            displayName = u.optString("display_name", "")
         )
     }
 
@@ -612,7 +667,9 @@ class SafeMessApi {
         return PeerProfile(
             username = obj.getString("username"),
             publicKey = obj.getString("public_key"),
-            avatar = obj.optString("avatar", "")
+            avatar = obj.optString("avatar", ""),
+            handle = obj.optString("handle", obj.getString("username")),
+            displayName = obj.optString("display_name", "")
         )
     }
 
@@ -722,6 +779,17 @@ class SafeMessApi {
         }
     }
 
+    suspend fun logoutAllSessions(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/auth/logout-all")
+            .header("Authorization", "Bearer $token")
+            .post("".toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Logout all failed (${res.code})")
+        }
+    }
+
     suspend fun updateAvatar(baseUrl: String, token: String, avatarDataUrl: String) = withContext(Dispatchers.IO) {
         val bodyJson = JSONObject().apply { put("avatar", avatarDataUrl) }
         val request = Request.Builder()
@@ -742,7 +810,7 @@ class SafeMessApi {
         encryptedPrivateKey: String,
         keySalt: String,
         keyIv: String
-    ) = withContext(Dispatchers.IO) {
+    ): Pair<String?, FallbackConfig?> = withContext(Dispatchers.IO) {
         val bodyJson = JSONObject().apply {
             put("current_password", currentPassword)
             put("new_password", newPassword)
@@ -756,10 +824,15 @@ class SafeMessApi {
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
         client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
             if (!res.isSuccessful) {
-                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                val detail = obj?.optString("detail")
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Password change failed")
             }
+            val newTok = obj?.optString("token")?.takeIf { it.isNotBlank() }
+            val newFb = FallbackConfig.fromJson(obj?.optJSONObject("fallback"))
+            newTok to newFb
         }
     }
 
@@ -925,12 +998,13 @@ class SafeMessApi {
         }
     }
 
-    suspend fun addContactByUid(
+    suspend fun addContactByHandle(
         baseUrl: String,
         token: String,
-        uid: String
+        handle: String
     ): UserSummary = withContext(Dispatchers.IO) {
-        val bodyJson = JSONObject().apply { put("uid", uid.trim().lowercase()) }
+        val cleaned = handle.trim().removePrefix("@").lowercase()
+        val bodyJson = JSONObject().apply { put("username", cleaned) }
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}/api/contacts/add")
             .header("Authorization", "Bearer $token")
@@ -940,14 +1014,16 @@ class SafeMessApi {
             val text = res.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrNull()
             if (!res.isSuccessful) {
-                val detail = obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "UID not found (${res.code})"
+                val detail = obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "Username not found (${res.code})"
                 throw IllegalStateException(detail)
             }
             val u = obj?.getJSONObject("user") ?: throw IllegalStateException("Invalid response")
             UserSummary(
                 username = u.getString("username"),
                 online = u.optBoolean("online", false),
-                avatar = u.optString("avatar", "")
+                avatar = u.optString("avatar", ""),
+                handle = u.optString("handle", u.getString("username")),
+                displayName = u.optString("display_name", "")
             )
         }
     }
@@ -988,29 +1064,6 @@ class SafeMessApi {
                     add(parseWireMessage(arr.getJSONObject(i)))
                 }
             }
-        }
-    }
-
-    suspend fun sendDiagnosticLog(
-        baseUrl: String,
-        token: String,
-        level: String,
-        event: String,
-        details: String
-    ) = withContext(Dispatchers.IO) {
-        runCatching {
-            val json = JSONObject().apply {
-                put("level", level)
-                put("event", event)
-                put("details", details)
-                put("user_agent", "safeMess-Android/${Build.VERSION.RELEASE}")
-            }
-            val request = Request.Builder()
-                .url("${normalizeBaseUrl(baseUrl)}/api/logs")
-                .header("Authorization", "Bearer $token")
-                .post(json.toString().toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(request).execute().close()
         }
     }
 

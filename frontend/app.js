@@ -17,7 +17,8 @@
 
   const state = {
     username: "",
-    uid: "",
+    handle: "",
+    displayName: "",
     avatar: "",
     token: "",
     recipient: "",
@@ -39,10 +40,7 @@
     typingTimer: null,
     peerTypingTimer: null,
     notificationsEnabled: localStorage.getItem("safemess_notifications") === "true",
-    debugEntries: [],
     transportMode: "primary",
-    lastSendRoute: "—",
-    lastHealthCheck: "—",
     fallbackConfig: null,
     supabaseWs: null,
     supabaseHeartbeatTimer: null,
@@ -66,9 +64,9 @@
   const themeToggleBtn = document.getElementById("themeToggleBtn");
 
   const sidebarPane = document.getElementById("sidebarPane");
-  const myUidChip = document.getElementById("myUidChip");
-  const addUidInput = document.getElementById("addUidInput");
-  const addUidBtn = document.getElementById("addUidBtn");
+  const myHandleChip = document.getElementById("myHandleChip");
+  const addHandleInput = document.getElementById("addHandleInput");
+  const addHandleBtn = document.getElementById("addHandleBtn");
   const userSearchInput = document.getElementById("userSearchInput");
   const refreshUsersBtn = document.getElementById("refreshUsersBtn");
   const userResultsList = document.getElementById("userResultsList");
@@ -79,9 +77,6 @@
   const peerStatusDot = document.getElementById("peerStatusDot");
   const activePeerLabel = document.getElementById("activePeerLabel");
   const peerSubStatus = document.getElementById("peerSubStatus");
-  const transportPill = document.getElementById("transportPill");
-  const transportPillDot = document.getElementById("transportPillDot");
-  const transportPillLabel = document.getElementById("transportPillLabel");
   const sharedSecretPill = document.getElementById("sharedSecretPill");
   const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
   const toggleDrawerBtn = document.getElementById("toggleDrawerBtn");
@@ -116,15 +111,11 @@
   const pinnedListEl = document.getElementById("pinnedListEl");
   const sharedFilesCountEl = document.getElementById("sharedFilesCountEl");
   const sharedFilesListEl = document.getElementById("sharedFilesListEl");
-  const drawerBackendEl = document.getElementById("drawerBackendEl");
-  const drawerLastSendEl = document.getElementById("drawerLastSendEl");
-  const drawerFallbackEl = document.getElementById("drawerFallbackEl");
   const myFingerprintEl = document.getElementById("myFingerprintEl");
   const peerFingerprintEl = document.getElementById("peerFingerprintEl");
   const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
   const notificationsToggle = document.getElementById("notificationsToggle");
   const darkModeToggle = document.getElementById("darkModeToggle");
-  const openDiagnosticsBtn = document.getElementById("openDiagnosticsBtn");
 
   const settingsBackdrop = document.getElementById("settingsBackdrop");
   const closeSettingsBtn = document.getElementById("closeSettingsBtn");
@@ -132,9 +123,13 @@
   const avatarFileInput = document.getElementById("avatarFileInput");
   const changeAvatarBtn = document.getElementById("changeAvatarBtn");
   const shareLinkBtn = document.getElementById("shareLinkBtn");
+  const handleProfileForm = document.getElementById("handleProfileForm");
+  const handleEditInput = document.getElementById("handleEditInput");
+  const displayNameEditInput = document.getElementById("displayNameEditInput");
   const changePasswordForm = document.getElementById("changePasswordForm");
   const currentPwInput = document.getElementById("currentPwInput");
   const newPwInput = document.getElementById("newPwInput");
+  const logoutAllBtn = document.getElementById("logoutAllBtn");
   const logoutBtn = document.getElementById("logoutBtn");
   const googleLinkSection = document.getElementById("googleLinkSection");
   const googleLinkStatus = document.getElementById("googleLinkStatus");
@@ -160,15 +155,6 @@
   const msgSheetBackdrop = document.getElementById("msgSheetBackdrop");
   const msgSheetReactions = document.getElementById("msgSheetReactions");
   const msgSheetActions = document.getElementById("msgSheetActions");
-
-  const diagBackdrop = document.getElementById("diagBackdrop");
-  const closeDiagBtn = document.getElementById("closeDiagBtn");
-  const transportDiagSummary = document.getElementById("transportDiagSummary");
-  const probeHealthBtn = document.getElementById("probeHealthBtn");
-  const logSyncStatus = document.getElementById("logSyncStatus");
-  const debugPayloadLog = document.getElementById("debugPayloadLog");
-  const copyGeminiLogsBtn = document.getElementById("copyGeminiLogsBtn");
-  const clearDebugLogBtn = document.getElementById("clearDebugLogBtn");
 
   const toastEl = document.getElementById("toastEl");
   const toastText = document.getElementById("toastText");
@@ -284,33 +270,38 @@
   applyTheme(savedTheme ? savedTheme === "dark" : prefersDark);
   notificationsToggle.checked = state.notificationsEnabled;
 
-  async function syncDiagnosticLog(level, event, details) {
-    if (!state.token) return;
-    try {
-      const detailStr = typeof details === "string" ? details : JSON.stringify(details);
-      const res = await fetch(`${state.backendUrl}/api/logs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + state.token },
-        body: JSON.stringify({
-          level,
-          event,
-          details: detailStr,
-          user_agent: navigator.userAgent,
-        }),
-      });
-      if (res.ok) logSyncStatus.textContent = `Synced (${new Date().toLocaleTimeString()})`;
-    } catch {
-      logSyncStatus.textContent = "Offline";
-    }
+  function normalizeHandle(raw) {
+    return String(raw || "").trim().replace(/^@+/, "").toLowerCase();
   }
 
-  function appendDebugLog(label, payload, { sync = true, level = "info" } = {}) {
-    const timestamp = new Date().toLocaleTimeString();
-    const formatted = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
-    state.debugEntries.unshift(`[${timestamp}] ${label}\n${formatted}`);
-    if (state.debugEntries.length > 40) state.debugEntries.pop();
-    debugPayloadLog.textContent = state.debugEntries.join("\n\n");
-    if (sync) syncDiagnosticLog(level, label, payload);
+  function isValidHandle(handle) {
+    return /^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$/.test(handle) && !handle.includes("..");
+  }
+
+  function sanitizeBase64Payload(b64) {
+    const clean = String(b64 || "").replace(/\s+/g, "");
+    return /^[A-Za-z0-9+/=]+$/.test(clean) ? clean : "";
+  }
+
+  function safeImageDataUrl(mime, b64) {
+    const allowed = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
+    const safeMime = allowed.has(String(mime || "").toLowerCase()) ? String(mime).toLowerCase() : "image/jpeg";
+    const cleanB64 = sanitizeBase64Payload(b64);
+    return cleanB64 ? `data:${safeMime};base64,${cleanB64}` : "";
+  }
+
+  function safeAttachmentDataUrl(mime, b64) {
+    const m = String(mime || "").toLowerCase().trim();
+    const unsafe = m.includes("html") || m.includes("svg") || m.includes("javascript") || m.includes("xml");
+    const safeMime = (!m || unsafe) ? "application/octet-stream" : (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(m) ? m : "application/octet-stream");
+    const cleanB64 = sanitizeBase64Payload(b64);
+    return cleanB64 ? `data:${safeMime};base64,${cleanB64}` : "";
+  }
+
+  function safeDownloadName(name, fallback = "download") {
+    const base = String(name || "").split(/[\\/]/).pop() || fallback;
+    const cleaned = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+    return cleaned || fallback;
   }
 
   function maybeNotify(sender, text) {
@@ -578,66 +569,22 @@
     if (authenticated) {
       authView.classList.add("hidden");
       workspaceView.classList.remove("hidden");
-      settingsUsername.textContent = state.username;
-      myUidChip.textContent = state.uid ? `UID: ${state.uid}` : "UID: —";
+      settingsUsername.textContent = state.handle ? `@${state.handle}` : `@${state.username}`;
+      myHandleChip.textContent = state.handle ? `@${state.handle}` : `@${state.username}`;
+      if (handleEditInput) handleEditInput.value = state.handle || state.username || "";
+      if (displayNameEditInput) displayNameEditInput.value = state.displayName || "";
       setSqAvatar(railAvatarText, state.username, state.avatar);
-      wsStatusBadge.textContent = state.username;
+      wsStatusBadge.textContent = state.handle ? `@${state.handle}` : state.username;
       wsDot.style.background = "var(--accent)";
-      updateTransportTelemetry();
     } else {
       authView.classList.remove("hidden");
       workspaceView.classList.add("hidden");
       settingsBackdrop.classList.add("hidden");
-      myUidChip.textContent = "UID: —";
+      myHandleChip.textContent = "@—";
+      if (handleEditInput) handleEditInput.value = "";
+      if (displayNameEditInput) displayNameEditInput.value = "";
       wsStatusBadge.textContent = "Offline";
       wsDot.style.background = "var(--danger)";
-      updateTransportTelemetry();
-    }
-  }
-
-  function updateTransportTelemetry() {
-    const isSupa = state.transportMode === "supabase";
-    const wsOpen = Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
-    const supaOpen = Boolean(state.supabaseWs && state.supabaseWs.readyState === WebSocket.OPEN);
-    const activeBackend = isSupa ? "Supabase (Backup Relay)" : "Instabox (Primary Server)";
-    const socketState = isSupa
-      ? (supaOpen ? "Supabase Realtime Open" : "Supabase Connecting...")
-      : (wsOpen ? "Instabox WebSocket Open" : "Instabox Reconnecting...");
-    const fbCfg = state.fallbackConfig || loadStoredFallbackConfig();
-    const fbReady = Boolean(fbCfg && fbCfg.enabled);
-    const relayHost = fbCfg?.supabase_url ? (() => { try { return new URL(fbCfg.supabase_url).host; } catch { return "—"; } })() : "—";
-
-    if (transportPill) {
-      transportPill.classList.toggle("fallback", isSupa);
-      transportPill.classList.toggle("primary", !isSupa && wsOpen);
-    }
-    if (transportPillLabel) {
-      transportPillLabel.textContent = isSupa ? "Supabase" : (wsOpen ? "Instabox WS" : "Instabox");
-    }
-    if (transportPillDot) {
-      transportPillDot.style.background = isSupa ? "#f59e0b" : (wsOpen ? "var(--accent)" : "var(--danger)");
-    }
-    if (drawerBackendEl) drawerBackendEl.textContent = isSupa ? "Supabase Relay" : (wsOpen ? "Instabox (WS)" : "Instabox (HTTP/Idle)");
-    if (drawerLastSendEl) drawerLastSendEl.textContent = state.lastSendRoute || "—";
-    if (drawerFallbackEl) drawerFallbackEl.textContent = fbReady ? "Ready (ES256)" : "No";
-    if (transportDiagSummary) {
-      transportDiagSummary.innerHTML = "";
-      const rows = [
-        ["Active Backend", activeBackend],
-        ["Realtime Socket", socketState],
-        ["Last Send Route", state.lastSendRoute || "—"],
-        ["Last Health Probe", state.lastHealthCheck || "—"],
-        ["Fallback Ready", fbReady ? "Yes (ES256 token cached)" : "No"],
-        ["Primary Server", state.backendUrl || "—"],
-        ["Supabase Host", relayHost],
-      ];
-      for (const [k, v] of rows) {
-        const labelEl = document.createElement("span");
-        labelEl.textContent = k;
-        const valEl = document.createElement("code");
-        valEl.textContent = v;
-        transportDiagSummary.append(labelEl, valEl);
-      }
     }
   }
 
@@ -819,11 +766,14 @@
         lastDate = dateHeading;
         const div = document.createElement("div");
         div.className = "date-divider";
-        div.innerHTML = `
-          <div class="date-divider-line"></div>
-          <span class="date-divider-pill">${dateHeading}</span>
-          <div class="date-divider-line"></div>
-        `;
+        const l1 = document.createElement("div");
+        l1.className = "date-divider-line";
+        const pill = document.createElement("span");
+        pill.className = "date-divider-pill";
+        pill.textContent = dateHeading;
+        const l2 = document.createElement("div");
+        l2.className = "date-divider-line";
+        div.append(l1, pill, l2);
         streamInner.appendChild(div);
       }
 
@@ -977,35 +927,38 @@
     }
 
     if (media && media.kind === "image") {
-      const dataUrl = `data:${media.mime || "image/jpeg"};base64,${media.data}`;
+      const dataUrl = safeImageDataUrl(media.mime, media.data);
       const img = document.createElement("img");
-      img.src = dataUrl;
-      img.alt = media.name || "Photo";
+      if (dataUrl) img.src = dataUrl;
+      img.alt = safeDownloadName(media.name, "Photo");
       img.className = "chat-media-img";
       img.addEventListener("click", () => {
+        if (!dataUrl) return;
         const a = document.createElement("a");
         a.href = dataUrl;
-        a.download = media.name || "safemess-photo.jpg";
+        a.download = safeDownloadName(media.name, "safemess-photo.jpg");
         a.click();
       });
       bodyCol.appendChild(img);
     } else if (media && media.kind === "file") {
-      const dataUrl = `data:${media.mime || "application/octet-stream"};base64,${media.data}`;
+      const dataUrl = safeAttachmentDataUrl(media.mime, media.data);
       const card = document.createElement("div");
       card.className = "attach-card";
-      card.innerHTML = `
-        <div class="min-w-0">
-          <div class="mono-label truncate-text"></div>
-          <div class="mono-muted"></div>
-        </div>
-      `;
-      card.querySelector(".mono-label").textContent = "📄 " + (media.name || "Document");
-      card.querySelector(".mono-muted").textContent = formatBytes(media.size || 0);
+      const metaWrap = document.createElement("div");
+      metaWrap.className = "min-w-0";
+      const titleEl = document.createElement("div");
+      titleEl.className = "mono-label truncate-text";
+      titleEl.textContent = "📄 " + safeDownloadName(media.name, "Document");
+      const sizeEl = document.createElement("div");
+      sizeEl.className = "mono-muted";
+      sizeEl.textContent = formatBytes(media.size || 0);
+      metaWrap.append(titleEl, sizeEl);
+      card.appendChild(metaWrap);
       const dl = document.createElement("a");
       dl.className = "btn-secondary";
       dl.style.textDecoration = "none";
-      dl.href = dataUrl;
-      dl.download = media.name || "document";
+      if (dataUrl) dl.href = dataUrl;
+      dl.download = safeDownloadName(media.name, "document");
       dl.textContent = "Save";
       card.appendChild(dl);
       bodyCol.appendChild(card);
@@ -1114,14 +1067,25 @@
         if (res.ok) info = await res.json();
       } catch {}
     }
-    msgInfoBody.innerHTML = `
-      <div class="info-row"><span>Encryption</span><span>AES-256-GCM (E2EE)</span></div>
-      <div class="info-row"><span>Sent</span><span>${info.sent_at || "—"}</span></div>
-      <div class="info-row"><span>Delivered (✓✓)</span><span>${info.delivered_at || "Pending"}</span></div>
-      <div class="info-row"><span>Seen (✓✓)</span><span>${info.seen_at || "Not seen yet"}</span></div>
-      <div class="info-row"><span>Edited</span><span>${info.edited ? "Yes" : "No"}</span></div>
-      <div class="info-row"><span>Pinned</span><span>${info.pinned ? "Yes" : "No"}</span></div>
-    `;
+    msgInfoBody.innerHTML = "";
+    const rows = [
+      ["Encryption", "AES-256-GCM (E2EE)"],
+      ["Sent", info.sent_at || "—"],
+      ["Delivered (✓✓)", info.delivered_at || "Pending"],
+      ["Seen (✓✓)", info.seen_at || "Not seen yet"],
+      ["Edited", info.edited ? "Yes" : "No"],
+      ["Pinned", info.pinned ? "Yes" : "No"],
+    ];
+    for (const [k, v] of rows) {
+      const row = document.createElement("div");
+      row.className = "info-row";
+      const kSpan = document.createElement("span");
+      kSpan.textContent = k;
+      const vSpan = document.createElement("span");
+      vSpan.textContent = String(v);
+      row.append(kSpan, vSpan);
+      msgInfoBody.appendChild(row);
+    }
     msgInfoBackdrop.classList.remove("hidden");
   }
 
@@ -1222,7 +1186,8 @@
       setSqAvatar(av, user.username, user.avatar);
       const nameSpan = document.createElement("span");
       nameSpan.className = "user-name-txt";
-      nameSpan.textContent = user.username;
+      const h = user.handle || user.username;
+      nameSpan.textContent = user.display_name ? `${user.display_name} (@${h})` : `@${h}`;
       left.appendChild(av);
       left.appendChild(nameSpan);
 
@@ -1257,7 +1222,8 @@
 
   async function finalizeLoginSuccess(data, resolvedKeys, statusLabel) {
     state.username = data.username;
-    state.uid = data.uid || "";
+    state.handle = data.handle || data.username;
+    state.displayName = data.display_name || "";
     state.avatar = data.avatar || "";
     state.token = data.token;
     state.keyPair = resolvedKeys.keyPair;
@@ -1265,7 +1231,12 @@
     state.publicKeyFingerprint = await computeFingerprint(resolvedKeys.publicKeyBase64);
     persistFallbackConfig(data.fallback);
 
-    localStorage.setItem("safemess_session", JSON.stringify({ username: state.username, token: state.token }));
+    localStorage.setItem("safemess_session", JSON.stringify({
+      username: state.username,
+      handle: state.handle,
+      display_name: state.displayName,
+      token: state.token,
+    }));
     setAuthenticatedUI(true);
     updateDebugCryptoPanel();
     refreshGoogleLinkStatus();
@@ -1406,11 +1377,13 @@
 
   async function authenticate(mode) {
     hideBanner();
-    const username = usernameInput.value.trim();
+    const username = normalizeHandle(usernameInput.value);
     const password = passwordInput.value;
     if (mode !== "google") {
-      if (!username) return showBanner("Please enter a username.", "error");
-      if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
+      if (!isValidHandle(username)) {
+        return showBanner("Username must be 3-30 chars (lowercase letters, numbers, . or _).", "error");
+      }
+      if (password.length < 8) return showBanner("Password must be at least 8 characters.", "error");
     }
 
     const googleButton = document.getElementById("googleLoginBtn");
@@ -1508,6 +1481,8 @@
       state.ws = null;
     }
     state.username = "";
+    state.handle = "";
+    state.displayName = "";
     state.avatar = "";
     state.token = "";
     state.fallbackConfig = null;
@@ -1562,8 +1537,8 @@
     e.preventDefault();
     const currentPassword = currentPwInput.value;
     const newPassword = newPwInput.value;
-    if (!currentPassword || newPassword.length < 4) {
-      return showBanner("Enter current password and a new password (min 4 chars).", "error");
+    if (!currentPassword || newPassword.length < 8) {
+      return showBanner("Enter current password and a new password (min 8 chars).", "error");
     }
     try {
       const wrapped = await wrapPrivateKey(state.keyPair.privateKey, newPassword);
@@ -1576,6 +1551,17 @@
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || "Password change failed");
       }
+      const data = await res.json().catch(() => ({}));
+      if (data.token) {
+        state.token = data.token;
+        localStorage.setItem("safemess_session", JSON.stringify({
+          username: state.username,
+          handle: state.handle,
+          display_name: state.displayName,
+          token: state.token,
+        }));
+      }
+      if (data.fallback) persistFallbackConfig(data.fallback);
       currentPwInput.value = "";
       newPwInput.value = "";
       settingsBackdrop.classList.add("hidden");
@@ -1681,10 +1667,8 @@
     state.transportMode = "supabase";
     clearTimeout(wsUnreachableTimer);
     wsUnreachableTimer = null;
-    wsStatusBadge.textContent = `${state.username} · Supabase`;
+    wsStatusBadge.textContent = `${state.handle ? "@" + state.handle : state.username} · Relay`;
     wsDot.style.background = "#f59e0b";
-    state.lastHealthCheck = `Instabox unreachable · ${new Date().toLocaleTimeString()}`;
-    updateTransportTelemetry();
 
     if (state.supabaseWs) {
       state.supabaseWs.onclose = null;
@@ -1836,10 +1820,8 @@
         return;
       }
       state.transportMode = "primary";
-      wsStatusBadge.textContent = `${state.username} · Instabox`;
+      wsStatusBadge.textContent = state.handle ? `@${state.handle}` : state.username;
       wsDot.style.background = "var(--accent)";
-      state.lastHealthCheck = `Instabox WS Open · ${new Date().toLocaleTimeString()}`;
-      updateTransportTelemetry();
       wsPingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
       }, 20000);
@@ -1858,7 +1840,6 @@
           if (msg.timestamp) pending.timestamp = msg.timestamp;
           renderMessages();
         }
-        appendDebugLog("WS Ack", { id: msg.id, iv: msg.iv });
         return;
       }
 
@@ -1942,7 +1923,6 @@
       }
 
       if (msg.type === "message") {
-        appendDebugLog("WS Received", msg);
         if (msg.sender !== state.recipient) {
           maybeNotify(msg.sender, "Sent you an encrypted message");
           showToast(`New message from ${msg.sender}`);
@@ -2048,7 +2028,9 @@
         serverMessages = histData.messages || [];
       } else {
         try {
-          const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`);
+          const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`, {
+            headers: { Authorization: `Bearer ${state.token}` },
+          });
           if (!keyRes.ok) {
             if (keyRes.status >= 500 && startSupabaseFallback()) return selectRecipientAndLoadChat(recipient);
             throw new Error(`Could not find user '${recipient}'`);
@@ -2164,7 +2146,6 @@
   }
 
   async function sendEncryptedPayload({ recipient, ciphertext, iv, isMedia = false, replyToId = null, clientMsgId }) {
-    const stamp = () => new Date().toLocaleTimeString();
     if (state.transportMode === "supabase") {
       const res = await callSupabaseRelay("send", {
         recipient,
@@ -2174,8 +2155,6 @@
         reply_to_id: replyToId,
         client_msg_id: clientMsgId,
       });
-      state.lastSendRoute = `Supabase Relay · ${stamp()}`;
-      updateTransportTelemetry();
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
@@ -2193,9 +2172,6 @@
         client_msg_id: clientMsgId,
       };
       state.ws.send(JSON.stringify(wirePayload));
-      appendDebugLog("WS Sent", wirePayload);
-      state.lastSendRoute = `Instabox WS · ${stamp()}`;
-      updateTransportTelemetry();
       return {
         id: `local_${Date.now()}`,
         timestamp: new Date().toISOString().slice(0, 19),
@@ -2221,8 +2197,6 @@
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.message) {
-        state.lastSendRoute = `Instabox HTTPS · ${stamp()}`;
-        updateTransportTelemetry();
         return {
           id: data.message.id || `srv_${Date.now()}`,
           timestamp: data.message.timestamp || new Date().toISOString().slice(0, 19),
@@ -2246,8 +2220,6 @@
         reply_to_id: replyToId,
         client_msg_id: clientMsgId,
       });
-      state.lastSendRoute = `Supabase Relay · ${stamp()}`;
-      updateTransportTelemetry();
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
@@ -2446,12 +2418,14 @@
     const pending = state.pendingGoogleFlow;
     if (!pending) return;
     const password = googleFlowPassword.value;
-    if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
+    if (password.length < 8) return showBanner("Password must be at least 8 characters.", "error");
     googleFlowSubmitBtn.disabled = true;
     try {
       if (pending.mode === "signup") {
-        const username = googleFlowUsername.value.trim();
-        if (!username) return showBanner("Please choose a username.", "error");
+        const username = normalizeHandle(googleFlowUsername.value);
+        if (!isValidHandle(username)) {
+          return showBanner("Username must be 3-30 chars (lowercase letters, numbers, . or _).", "error");
+        }
         const resolvedKeys = await ensureUserKeyPair(username);
         const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
         const res = await fetch(`${state.backendUrl}/api/oauth/google/signup`, {
@@ -2492,42 +2466,47 @@
     }
   });
 
-  myUidChip.addEventListener("click", async () => {
-    if (!state.uid) return;
-    await navigator.clipboard.writeText(state.uid).catch(() => {});
-    showToast(`Copied your UID: ${state.uid}`);
+  myHandleChip.addEventListener("click", async () => {
+    const h = state.handle || state.username;
+    if (!h) return;
+    await navigator.clipboard.writeText(`@${h}`).catch(() => {});
+    showToast(`Copied your handle: @${h}`);
   });
 
-  async function handleAddByUid() {
-    const uid = addUidInput.value.trim().toLowerCase();
-    if (!uid || !state.token) return;
+  async function handleAddByHandle() {
+    const handle = normalizeHandle(addHandleInput.value);
+    if (!handle || !state.token) return;
+    if (!isValidHandle(handle)) {
+      showBanner("Enter a valid @username (3-30 chars, a-z, 0-9, ., _).", "error");
+      return;
+    }
     try {
       let data;
       if (state.transportMode === "supabase") {
-        data = await callSupabaseRelay("add_contact_by_uid", { uid });
+        data = await callSupabaseRelay("add_contact_by_username", { username: handle });
       } else {
         const res = await fetch(`${state.backendUrl}/api/contacts/add`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
-          body: JSON.stringify({ uid }),
+          body: JSON.stringify({ username: handle }),
         });
         if (res.status >= 500 && startSupabaseFallback()) {
-          data = await callSupabaseRelay("add_contact_by_uid", { uid });
+          data = await callSupabaseRelay("add_contact_by_username", { username: handle });
         } else {
           data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Could not add UID");
+          if (!res.ok) throw new Error(data.detail || "Could not add @username");
         }
       }
-      addUidInput.value = "";
+      addHandleInput.value = "";
       await searchUsers();
       await selectRecipientAndLoadChat(data.user.username);
-      showToast(`Added ${data.user.username}`);
+      showToast(`Added @${data.user.handle || data.user.username}`);
     } catch (err) {
       showBanner(err.message, "error");
     }
   }
-  addUidBtn.addEventListener("click", handleAddByUid);
-  addUidInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); handleAddByUid(); } });
+  addHandleBtn.addEventListener("click", handleAddByHandle);
+  addHandleInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); handleAddByHandle(); } });
 
   userSearchInput.addEventListener("input", () => {
     clearTimeout(state.searchTimer);
@@ -2627,6 +2606,51 @@
   changeAvatarBtn.addEventListener("click", () => avatarFileInput.click());
   avatarFileInput.addEventListener("change", (e) => handleAvatarUpload(e.target.files[0]));
   changePasswordForm.addEventListener("submit", handleChangePassword);
+  if (handleProfileForm) {
+    handleProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.token) return;
+      const newHandle = normalizeHandle(handleEditInput ? handleEditInput.value : "");
+      const displayName = displayNameEditInput ? displayNameEditInput.value.trim() : "";
+      if (newHandle && !isValidHandle(newHandle)) {
+        return showBanner("Handle must be 3-30 chars (lowercase letters, numbers, . or _).", "error");
+      }
+      try {
+        const res = await fetch(`${state.backendUrl}/api/profile/handle`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ handle: newHandle || undefined, display_name: displayName }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Could not update profile handle");
+        state.handle = data.handle || state.handle;
+        state.displayName = data.display_name ?? state.displayName;
+        localStorage.setItem("safemess_session", JSON.stringify({
+          username: state.username,
+          handle: state.handle,
+          display_name: state.displayName,
+          token: state.token,
+        }));
+        setAuthenticatedUI(true);
+        showToast("Profile updated");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+  }
+  if (logoutAllBtn) {
+    logoutAllBtn.addEventListener("click", async () => {
+      if (!state.token) return;
+      try {
+        await fetch(`${state.backendUrl}/api/auth/logout-all`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+      } catch {}
+      logout();
+      showToast("Signed out of all devices");
+    });
+  }
 
   openPaletteBtn.addEventListener("click", () => {
     paletteBackdrop.classList.remove("hidden");
@@ -2636,21 +2660,6 @@
   });
   paletteInput.addEventListener("input", renderPalette);
   paletteBackdrop.addEventListener("click", (e) => { if (e.target === paletteBackdrop) paletteBackdrop.classList.add("hidden"); });
-
-  openDiagnosticsBtn.addEventListener("click", () => { updateTransportTelemetry(); diagBackdrop.classList.remove("hidden"); });
-  if (transportPill) transportPill.addEventListener("click", () => { updateTransportTelemetry(); diagBackdrop.classList.remove("hidden"); });
-  if (probeHealthBtn) probeHealthBtn.addEventListener("click", async () => {
-    const ok = await isInstaboxHealthy();
-    state.lastHealthCheck = `${ok ? "Instabox HTTP 200 OK" : "Instabox unreachable"} · ${new Date().toLocaleTimeString()}`;
-    if (ok && state.transportMode === "supabase") {
-      await recoverToPrimaryInstabox();
-    } else if (!ok && state.transportMode !== "supabase") {
-      startSupabaseFallback();
-    }
-    updateTransportTelemetry();
-  });
-  closeDiagBtn.addEventListener("click", () => diagBackdrop.classList.add("hidden"));
-  diagBackdrop.addEventListener("click", (e) => { if (e.target === diagBackdrop) diagBackdrop.classList.add("hidden"); });
 
   closeMsgInfoBtn.addEventListener("click", () => msgInfoBackdrop.classList.add("hidden"));
   msgInfoBackdrop.addEventListener("click", (e) => { if (e.target === msgInfoBackdrop) msgInfoBackdrop.classList.add("hidden"); });
@@ -2672,16 +2681,6 @@
     settingsBackdrop.classList.add("hidden");
   });
 
-  copyGeminiLogsBtn.addEventListener("click", async () => {
-    const bundle = { origin: window.location.origin, username: state.username, recentEvents: state.debugEntries.slice(0, 20) };
-    await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2)).catch(() => {});
-    showToast("Diagnostic logs copied");
-  });
-  clearDebugLogBtn.addEventListener("click", () => {
-    state.debugEntries = [];
-    debugPayloadLog.textContent = "Log cleared.";
-  });
-
   window.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -2700,7 +2699,6 @@
     } else if (e.key === "Escape") {
       paletteBackdrop.classList.add("hidden");
       settingsBackdrop.classList.add("hidden");
-      diagBackdrop.classList.add("hidden");
       msgInfoBackdrop.classList.add("hidden");
       msgSheetBackdrop.classList.add("hidden");
     }
@@ -2733,7 +2731,8 @@
       if (!res.ok) throw new Error(`Server unavailable (${res.status})`);
       const me = await res.json();
       state.username = me.username;
-      state.uid = me.uid || "";
+      state.handle = me.handle || me.username;
+      state.displayName = me.display_name || "";
       state.avatar = me.avatar || "";
       state.token = saved.token;
       state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
@@ -2749,6 +2748,8 @@
     } catch {
       if (state.fallbackConfig?.enabled) {
         state.username = saved.username;
+        state.handle = saved.handle || saved.username;
+        state.displayName = saved.display_name || "";
         state.token = saved.token;
         state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
         state.publicKeyBase64 = storedKeys.publicKeyBase64;

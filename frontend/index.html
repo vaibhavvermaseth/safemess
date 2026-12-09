@@ -13,18 +13,18 @@
       <div class="auth-brand">
         <div class="brand-monogram">S</div>
         <div>
-          <h1>safeMess <span class="ver-badge">v2.3.3</span></h1>
+          <h1>safeMess <span class="ver-badge">v2.4.0</span></h1>
           <p class="muted-text">Zero-Knowledge End-to-End Encrypted Messaging</p>
         </div>
       </div>
       <form id="authForm" class="auth-stack">
         <div class="field">
-          <label for="usernameInput">Username</label>
-          <input id="usernameInput" type="text" placeholder="Unique username" autocomplete="username" />
+          <label for="usernameInput">@username</label>
+          <input id="usernameInput" type="text" placeholder="lowercase a-z, 0-9, . or _" autocomplete="username" />
         </div>
         <div class="field">
           <label for="passwordInput">Password</label>
-          <input id="passwordInput" type="password" placeholder="Minimum 4 characters" autocomplete="current-password" />
+          <input id="passwordInput" type="password" placeholder="Minimum 8 characters" autocomplete="current-password" />
         </div>
         <div class="auth-actions">
           <button id="loginBtn" type="submit" class="btn-primary" style="flex:1;">Log In</button>
@@ -33,6 +33,9 @@
         <button id="googleLoginBtn" type="button" class="btn-secondary hidden">Continue with Google</button>
       </form>
       <div id="authBanner" class="inline-banner hidden"></div>
+      <p class="muted-small" style="margin-top:12px;text-align:center;">
+        <a href="/privacy" target="_blank" rel="noopener noreferrer" style="color:inherit;">Privacy Policy</a>
+      </p>
     </div>
   </section>
 
@@ -44,15 +47,15 @@
         <button id="closeGoogleFlowBtn" type="button" class="icon-btn-sm">✕</button>
       </div>
       <div class="modal-body">
-        <p id="googleFlowHint" class="muted-small">Choose a username and encryption backup password for your new SafeMess identity.</p>
+        <p id="googleFlowHint" class="muted-small">Choose an @username (3–30 chars: a-z, 0-9, . or _) and an 8+ character encryption backup password.</p>
         <form id="googleFlowForm" class="auth-stack">
           <div id="googleFlowUsernameWrap" class="field">
-            <label for="googleFlowUsername">Username</label>
-            <input id="googleFlowUsername" type="text" placeholder="Choose a unique username" autocomplete="username" />
+            <label for="googleFlowUsername">@username</label>
+            <input id="googleFlowUsername" type="text" placeholder="e.g. alex.dev" autocomplete="username" />
           </div>
           <div class="field">
             <label for="googleFlowPassword">Encryption Backup Password</label>
-            <input id="googleFlowPassword" type="password" placeholder="Minimum 4 characters" autocomplete="new-password" />
+            <input id="googleFlowPassword" type="password" placeholder="Minimum 8 characters" autocomplete="new-password" />
           </div>
           <button id="googleFlowSubmitBtn" type="submit" class="btn-primary">Continue</button>
         </form>
@@ -87,13 +90,13 @@
     <section id="sidebarPane" class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">safeMess</span>
-        <button id="myUidChip" type="button" class="kbd-chip" style="border:none;cursor:pointer;" title="Click to copy your UID">UID: —</button>
+        <button id="myHandleChip" type="button" class="kbd-chip" style="border:none;cursor:pointer;" title="Click to copy your @username">@—</button>
       </div>
 
       <div class="sidebar-controls">
         <div class="search-wrap" style="margin-bottom:6px;">
-          <input id="addUidInput" type="text" placeholder="Add by UID (e.g. vaibhav-4829)" autocomplete="off" />
-          <button id="addUidBtn" type="button" class="btn-primary" style="padding:3px 8px;font-size:11px;">Add</button>
+          <input id="addHandleInput" type="text" placeholder="Add by @username (e.g. @alex.dev)" autocomplete="off" />
+          <button id="addHandleBtn" type="button" class="btn-primary" style="padding:3px 8px;font-size:11px;">Add</button>
         </div>
         <div class="search-wrap">
           <span class="search-icon">🔍</span>
@@ -133,10 +136,6 @@
         </div>
 
         <div class="thread-header-right">
-          <button id="transportPill" type="button" class="e2e-pill transport-pill" title="Temporary Transport &amp; Connection Info">
-            <span id="transportPillDot" class="mini-dot"></span>
-            <span id="transportPillLabel" class="mono-label">Instabox</span>
-          </button>
           <div id="sharedSecretPill" class="e2e-pill" title="End-to-End Encrypted">
             <span>🔒</span>
             <span class="mono-label">E2E</span>
@@ -245,9 +244,6 @@
 
       <div class="drawer-block">
         <div class="drawer-section-label">Your Key &amp; Preferences</div>
-        <div class="mini-kv"><span>Active Backend</span><code id="drawerBackendEl">Instabox</code></div>
-        <div class="mini-kv"><span>Last Send Route</span><code id="drawerLastSendEl">—</code></div>
-        <div class="mini-kv"><span>Fallback Ready</span><code id="drawerFallbackEl">No</code></div>
         <div class="mini-kv"><span>My Fingerprint</span><code id="myFingerprintEl">—</code></div>
         <div class="mini-kv"><span>Peer Fingerprint</span><code id="peerFingerprintEl">—</code></div>
         <div class="mini-kv"><span>Secret</span><code id="derivedSecretStatusEl">Not derived</code></div>
@@ -259,7 +255,7 @@
           <span>🌙 Obsidian Mode</span>
           <input id="darkModeToggle" type="checkbox" />
         </label>
-        <button id="openDiagnosticsBtn" type="button" class="drawer-action-btn">🛠️ View Raw Diagnostics</button>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer" class="drawer-action-btn" style="text-decoration:none;text-align:center;">Privacy Policy</a>
       </div>
     </aside>
   </div>
@@ -276,10 +272,17 @@
         <button id="changeAvatarBtn" type="button" class="btn-secondary" style="width:100%;">🖼️ Set Profile Picture</button>
         <button id="shareLinkBtn" type="button" class="btn-secondary" style="width:100%;">🔗 Copy Invite Link</button>
         <div class="modal-divider"></div>
+        <div class="drawer-section-label">Profile &amp; @username</div>
+        <form id="handleProfileForm" class="auth-stack">
+          <input id="handleEditInput" type="text" placeholder="@username (3–30 chars: a-z, 0-9, . or _)" autocomplete="off" />
+          <input id="displayNameEditInput" type="text" placeholder="Display Name (optional)" autocomplete="off" />
+          <button type="submit" class="btn-secondary">Save Profile</button>
+        </form>
+        <div class="modal-divider"></div>
         <div class="drawer-section-label">Change Password</div>
         <form id="changePasswordForm" class="auth-stack">
           <input id="currentPwInput" type="password" placeholder="Current password" autocomplete="current-password" />
-          <input id="newPwInput" type="password" placeholder="New password (min 4 chars)" autocomplete="new-password" />
+          <input id="newPwInput" type="password" placeholder="New password (min 8 chars)" autocomplete="new-password" />
           <button type="submit" class="btn-primary">Update Password</button>
         </form>
         <div id="googleLinkSection" class="hidden">
@@ -289,6 +292,7 @@
           <button id="googleLinkActionBtn" type="button" class="btn-secondary" style="width:100%;">Link Google Account</button>
         </div>
         <div class="modal-divider"></div>
+        <button id="logoutAllBtn" type="button" class="btn-secondary" style="width:100%;margin-bottom:8px;">Log Out All Devices</button>
         <button id="logoutBtn" type="button" class="btn-danger" style="width:100%;">Log Out</button>
       </div>
     </div>
@@ -322,28 +326,6 @@
     <div class="modal-card" role="dialog" aria-modal="true">
       <div id="msgSheetReactions" class="sheet-reactions"></div>
       <div id="msgSheetActions" class="sheet-actions"></div>
-    </div>
-  </div>
-
-  <!-- Diagnostics Modal -->
-  <div id="diagBackdrop" class="modal-backdrop hidden">
-    <div class="modal-card diag-card" role="dialog" aria-modal="true">
-      <div class="modal-head">
-        <span>Crypto &amp; Diagnostics</span>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <span id="logSyncStatus" class="mono-muted">Ready</span>
-          <button id="closeDiagBtn" type="button" class="icon-btn-sm">✕</button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div id="transportDiagSummary" class="transport-diag-card"></div>
-        <pre id="debugPayloadLog" class="debug-log">Waiting for activity...</pre>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button id="probeHealthBtn" type="button" class="btn-secondary">Probe Instabox</button>
-          <button id="copyGeminiLogsBtn" type="button" class="btn-secondary">Copy Logs</button>
-          <button id="clearDebugLogBtn" type="button" class="btn-secondary">Clear</button>
-        </div>
-      </div>
     </div>
   </div>
 

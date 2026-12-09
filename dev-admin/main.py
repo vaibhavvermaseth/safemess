@@ -111,17 +111,22 @@ def get_overview() -> dict:
         has_avatar_col = "avatar" in user_cols
         has_is_media = "is_media" in msg_cols
 
-        select_cols = ", ".join([
-            "id",
-            "username",
-            "public_key",
-            "encrypted_private_key" if has_backup_col else "'' AS encrypted_private_key",
-            "avatar" if has_avatar_col else "'' AS avatar",
-            "created_at",
-        ])
-        user_rows = conn.execute(
-            f"SELECT {select_cols} FROM users ORDER BY id DESC"
-        ).fetchall()
+        if has_backup_col and has_avatar_col:
+            user_rows = conn.execute(
+                "SELECT id, username, public_key, encrypted_private_key, avatar, created_at FROM users ORDER BY id DESC"
+            ).fetchall()
+        elif has_backup_col:
+            user_rows = conn.execute(
+                "SELECT id, username, public_key, encrypted_private_key, '' AS avatar, created_at FROM users ORDER BY id DESC"
+            ).fetchall()
+        elif has_avatar_col:
+            user_rows = conn.execute(
+                "SELECT id, username, public_key, '' AS encrypted_private_key, avatar, created_at FROM users ORDER BY id DESC"
+            ).fetchall()
+        else:
+            user_rows = conn.execute(
+                "SELECT id, username, public_key, '' AS encrypted_private_key, '' AS avatar, created_at FROM users ORDER BY id DESC"
+            ).fetchall()
 
         msg_count = conn.execute("SELECT COUNT(*) AS c FROM messages").fetchone()["c"]
         if has_is_media:
@@ -146,16 +151,16 @@ def get_overview() -> dict:
             else 0
         )
 
-        has_logs = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='client_logs'"
+        has_sec_logs = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='security_audit_logs'"
         ).fetchone()
-        if has_logs:
-            log_count = conn.execute("SELECT COUNT(*) AS c FROM client_logs").fetchone()["c"]
+        if has_sec_logs:
+            log_count = conn.execute("SELECT COUNT(*) AS c FROM security_audit_logs").fetchone()["c"]
             error_count = conn.execute(
-                "SELECT COUNT(*) AS c FROM client_logs WHERE LOWER(level) IN ('error', 'err', 'fatal')"
+                "SELECT COUNT(*) AS c FROM security_audit_logs WHERE LOWER(outcome) IN ('denied', 'locked', 'error')"
             ).fetchone()["c"]
             warn_count = conn.execute(
-                "SELECT COUNT(*) AS c FROM client_logs WHERE LOWER(level) IN ('warn', 'warning')"
+                "SELECT COUNT(*) AS c FROM security_audit_logs WHERE LOWER(outcome) IN ('conflict', 'warn')"
             ).fetchone()["c"]
         else:
             log_count = 0
@@ -330,18 +335,18 @@ def get_logs(
         return {"logs": []}
     conn = get_db()
     try:
-        has_logs = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='client_logs'"
+        has_sec = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='security_audit_logs'"
         ).fetchone()
-        if not has_logs:
+        if not has_sec:
             return {"logs": []}
         cleaned_level = level.strip().lower()
         if cleaned_level and cleaned_level != "all":
             rows = conn.execute(
                 """
-                SELECT id, username, level, event, details, user_agent, created_at
-                FROM client_logs
-                WHERE LOWER(level) = ?
+                SELECT id, actor AS username, outcome AS level, event_type AS event, details, ip_address AS user_agent, created_at
+                FROM security_audit_logs
+                WHERE LOWER(outcome) = ?
                 ORDER BY id DESC
                 LIMIT ?
                 """,
@@ -350,8 +355,8 @@ def get_logs(
         else:
             rows = conn.execute(
                 """
-                SELECT id, username, level, event, details, user_agent, created_at
-                FROM client_logs
+                SELECT id, actor AS username, outcome AS level, event_type AS event, details, ip_address AS user_agent, created_at
+                FROM security_audit_logs
                 ORDER BY id DESC
                 LIMIT ?
                 """,
@@ -383,7 +388,11 @@ def clear_logs() -> dict:
     conn = get_db()
     try:
         with conn:
-            conn.execute("DELETE FROM client_logs")
+            has_sec = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='security_audit_logs'"
+            ).fetchone()
+            if has_sec:
+                conn.execute("DELETE FROM security_audit_logs")
     finally:
         conn.close()
     return {"status": "ok"}

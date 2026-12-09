@@ -1,0 +1,30 @@
+package com.safemess.app.security
+
+import com.safemess.app.ui.SafeMessViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SecurityChecksTest {
+
+    @Test
+    fun `handle normalization strips leading at-sign and lowercases`() {
+        assertEquals("divyansh.labs_1", SafeMessViewModel.normalizeHandle("  @Divyansh.Labs_1 "))
+        assertEquals("alice_99", SafeMessViewModel.normalizeHandle("@@Alice_99"))
+    }
+
+    @Test
+    fun `handle validator matches instagram rules and rejects unsafe inputs`() {
+        assertTrue(SafeMessViewModel.isValidHandle("alice_99"))
+        assertTrue(SafeMessViewModel.isValidHandle("divyansh.labs"))
+        assertTrue(SafeMessViewModel.isValidHandle("a1b"))
+
+        assertFalse(SafeMessViewModel.isValidHandle("ab")) // too short
+        assertFalse(SafeMessViewModel.isValidHandle(".leading"))
+        assertFalse(SafeMessViewModel.isValidHandle("trailing."))
+        assertFalse(SafeMessViewModel.isValidHandle("bad..dots"))
+        assertFalse(SafeMessViewModel.isValidHandle("bad char"))
+        assertFalse(SafeMessViewModel.isValidHandle("a".repeat(31)))
+    }
+}

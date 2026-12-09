@@ -75,10 +75,10 @@ fun DrawerMenuContent(
     onPickAvatar: () -> Unit,
     onAllChats: () -> Unit,
     onOpenAccountSecurity: () -> Unit,
-    onOpenTransportInfo: () -> Unit,
     onOpenChangePassword: () -> Unit,
     onCheckUpdates: () -> Unit,
-    onCopyUid: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onCopyHandle: () -> Unit,
     onLogout: () -> Unit
 ) {
     val colors = LocalMessengerColors.current
@@ -142,28 +142,29 @@ fun DrawerMenuContent(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = state.username.ifBlank { "Account" },
+                        text = state.displayName.ifBlank { state.username.ifBlank { "Account" } },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (state.myUid.isNotBlank()) {
+                    val ownHandle = state.myHandle.ifBlank { state.username }
+                    if (ownHandle.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onCopyUid)
+                                .clickable(onClick = onCopyHandle)
                                 .padding(vertical = 8.dp, horizontal = 4.dp)
                         ) {
                             Text(
-                                text = "UID: ${state.myUid}",
+                                text = "@$ownHandle",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Icon(
                                 imageVector = SafeMessIcons.ContentCopy,
-                                contentDescription = "Copy UID",
+                                contentDescription = "Copy @username",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -190,24 +191,10 @@ fun DrawerMenuContent(
                 modifier = Modifier.padding(itemPadding)
             )
             NavigationDrawerItem(
-                label = { Text("UID, Keys & Server") },
+                label = { Text("@Username, Keys & Security") },
                 selected = false,
                 onClick = onOpenAccountSecurity,
                 icon = { Icon(SafeMessIcons.VerifiedUser, contentDescription = null) },
-                modifier = Modifier.padding(itemPadding)
-            )
-            NavigationDrawerItem(
-                label = { Text("Transport & Debug Info") },
-                selected = false,
-                onClick = onOpenTransportInfo,
-                icon = { Icon(SafeMessIcons.Info, contentDescription = null) },
-                badge = {
-                    Text(
-                        text = if (state.isFallbackActive) "Supabase" else "Instabox",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.isFallbackActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                    )
-                },
                 modifier = Modifier.padding(itemPadding)
             )
             NavigationDrawerItem(
@@ -217,18 +204,27 @@ fun DrawerMenuContent(
                 icon = { Icon(SafeMessIcons.Key, contentDescription = null) },
                 modifier = Modifier.padding(itemPadding)
             )
+            if (BuildConfig.ENABLE_IN_APP_OTA) {
+                NavigationDrawerItem(
+                    label = { Text("Check for updates") },
+                    selected = false,
+                    onClick = onCheckUpdates,
+                    icon = { Icon(SafeMessIcons.Download, contentDescription = null) },
+                    badge = {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    modifier = Modifier.padding(itemPadding)
+                )
+            }
             NavigationDrawerItem(
-                label = { Text("Check for updates") },
+                label = { Text("Privacy Policy") },
                 selected = false,
-                onClick = onCheckUpdates,
-                icon = { Icon(SafeMessIcons.Download, contentDescription = null) },
-                badge = {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
+                onClick = onOpenPrivacy,
+                icon = { Icon(SafeMessIcons.Info, contentDescription = null) },
                 modifier = Modifier.padding(itemPadding)
             )
 
@@ -329,13 +325,18 @@ fun DrawerMenuContent(
 @Composable
 fun AccountSecuritySheet(
     state: SafeMessUiState,
+    onSaveProfile: (String, String) -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onLinkGoogle: () -> Unit,
     onUnlinkGoogle: () -> Unit,
-    onCopyUid: () -> Unit,
+    onLogoutAll: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onCopyHandle: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    var handleDraft by remember(state.myHandle) { mutableStateOf(state.myHandle.ifBlank { state.username }) }
+    var displayDraft by remember(state.displayName) { mutableStateOf(state.displayName) }
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     val colors = LocalMessengerColors.current
 
@@ -354,16 +355,17 @@ fun AccountSecuritySheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "UID, Keys & Server",
+                text = "@Username, Keys & Security",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            val ownHandle = state.myHandle.ifBlank { state.username }
             SheetDetailRow(
-                label = "Your UID",
-                value = state.myUid.ifBlank { "—" },
+                label = "Your @username",
+                value = if (ownHandle.isNotBlank()) "@$ownHandle" else "—",
                 monospaceValue = true,
-                onCopy = if (state.myUid.isNotBlank()) onCopyUid else null
+                onCopy = if (ownHandle.isNotBlank()) onCopyHandle else null
             )
             SheetDetailRow(
                 label = "Public key fingerprint",
@@ -373,23 +375,32 @@ fun AccountSecuritySheet(
                     { clipboard.setText(AnnotatedString(state.myFingerprint)) }
                 } else null
             )
-            SheetDetailRow(
-                label = "Connection",
-                value = when {
-                    state.isFallbackActive -> "Supabase (Backup Relay)"
-                    state.wsConnected -> "Instabox (WebSocket)"
-                    else -> state.transportChannel
-                }
+
+            HorizontalDivider(color = colors.hairlineDivider)
+
+            OutlinedTextField(
+                value = handleDraft,
+                onValueChange = { handleDraft = it },
+                label = { Text("@username handle") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            SheetDetailRow(
-                label = "Last Send Route",
-                value = state.lastSendRoute,
-                monospaceValue = true
+            OutlinedTextField(
+                value = displayDraft,
+                onValueChange = { displayDraft = it },
+                label = { Text("Display name (optional)") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            SheetDetailRow(
-                label = "Backup Relay Ready",
-                value = if (state.fallbackReady) "Yes (ES256 token cached)" else "No"
-            )
+            OutlinedButton(
+                onClick = { onSaveProfile(handleDraft, displayDraft) },
+                enabled = !state.isBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Save profile")
+            }
 
             if (state.googleEnabled) {
                 HorizontalDivider(color = colors.hairlineDivider)
@@ -411,7 +422,7 @@ fun AccountSecuritySheet(
             OutlinedTextField(
                 value = serverDraft,
                 onValueChange = { serverDraft = it },
-                label = { Text("Self-hosted server URL") },
+                label = { Text("Self-hosted server URL (HTTPS)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -436,6 +447,23 @@ fun AccountSecuritySheet(
                 ) {
                     Text("Save server")
                 }
+            }
+
+            HorizontalDivider(color = colors.hairlineDivider)
+
+            OutlinedButton(
+                onClick = onOpenPrivacy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Privacy Policy & Support")
+            }
+
+            OutlinedButton(
+                onClick = onLogoutAll,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sign out of all devices")
             }
         }
     }
@@ -506,7 +534,7 @@ fun ChangePasswordDialog(
                 OutlinedTextField(
                     value = newPw,
                     onValueChange = { newPw = it },
-                    label = { Text("New password (min 4 chars)") },
+                    label = { Text("New password (min 8 chars)") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(14.dp),
@@ -517,7 +545,7 @@ fun ChangePasswordDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(currentPw, newPw) },
-                enabled = currentPw.isNotEmpty() && newPw.length >= 4
+                enabled = currentPw.isNotEmpty() && newPw.length >= 8
             ) {
                 Text("Update")
             }
@@ -586,83 +614,4 @@ fun UpdateAvailableDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TransportInfoBottomSheet(
-    state: SafeMessUiState,
-    onProbeHealth: () -> Unit,
-    onReconnect: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = LocalMessengerColors.current
-    val backendLabel = if (state.isFallbackActive) "Supabase (Backup Relay)" else "Instabox (Primary Server)"
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Transport & Connection Info (Temp)",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Live status of whether chats are currently routed via Instabox or Supabase Realtime.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            HorizontalDivider(color = colors.hairlineDivider)
-            SheetDetailRow(label = "Active Backend", value = backendLabel)
-            SheetDetailRow(label = "Transport Channel", value = state.transportChannel)
-            SheetDetailRow(
-                label = "Instabox WebSocket",
-                value = if (state.wsConnected) "Connected" else "Disconnected"
-            )
-            SheetDetailRow(label = "Last Send Route", value = state.lastSendRoute, monospaceValue = true)
-            SheetDetailRow(label = "Last Health Probe", value = state.lastHealthCheck, monospaceValue = true)
-            SheetDetailRow(
-                label = "Supabase Relay Token",
-                value = if (state.fallbackReady) "Cached & Ready" else "Not provisioned"
-            )
-            SheetDetailRow(label = "Primary URL", value = state.serverUrl, monospaceValue = true)
-            SheetDetailRow(
-                label = "Supabase Host",
-                value = state.fallbackRelayHost.ifBlank { "—" },
-                monospaceValue = true
-            )
-            SheetDetailRow(
-                label = "App Build",
-                value = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-                monospaceValue = true
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onProbeHealth,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Probe Instabox")
-                }
-                Button(
-                    onClick = onReconnect,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Reconnect")
-                }
-            }
-        }
-    }
 }
