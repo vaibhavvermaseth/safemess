@@ -72,6 +72,11 @@ sealed class GoogleAuthOutcome {
     data class SignupRequired(val ticket: String, val suggestedUsername: String) : GoogleAuthOutcome()
 }
 
+sealed interface GooglePollStep {
+    data object Pending : GooglePollStep
+    data class Outcome(val value: GoogleAuthOutcome) : GooglePollStep
+}
+
 data class UserSummary(
     val username: String,
     val online: Boolean,
@@ -179,33 +184,50 @@ class SafeMessApi {
         }
     }
 
-    suspend fun loginWithGoogle(
-        baseUrl: String,
-        openBrowser: (String) -> Unit
-    ): GoogleAuthOutcome {
-        val (startStatus, flow) = postAuth(baseUrl, "/api/oauth/google/start", JSONObject())
+    suspend fun startGoogleSignIn(baseUrl: String): Pair<String, String> {
+        val body = JSONObject().put("client", "android")
+        val (startStatus, flow) = postAuth(baseUrl, "/api/oauth/google/start", body)
         requireAuthSuccess(startStatus, flow)
-        val ticket = flow.getString("ticket")
-        openBrowser(flow.getString("url"))
+        return flow.getString("ticket") to flow.getString("url")
+    }
+
+    suspend fun pollGoogleSignInOnce(baseUrl: String, ticket: String): GooglePollStep {
         val poll = JSONObject().put("ticket", ticket)
-        val expires = SystemClock.elapsedRealtime() + 300_000
-        while (SystemClock.elapsedRealtime() < expires) {
-            val (status, result) = postAuth(baseUrl, "/api/oauth/google/finish", poll)
-            when (status) {
-                202 -> delay(1500)
-                428 -> {
-                    return GoogleAuthOutcome.SignupRequired(
-                        ticket = ticket,
-                        suggestedUsername = result.optString("suggested_username", "")
-                    )
-                }
-                else -> {
-                    requireAuthSuccess(status, result)
-                    return GoogleAuthOutcome.Success(parseAuth(result))
-                }
-            }
+        val (status, result) = postAuth(baseUrl, "/api/oauth/google/finish", poll)
+        return when (status) {
+            202 -> GooglePollStep.Pending
+            428 -> GooglePollStep.Outcome(
+                GoogleAuthOutcome.SignupRequired(
+                    ticket = ticket,
+                    suggestedUsername = result.optString("suggested_username", "")
+                )
+            )
+            in 200..299 -> GooglePollStep.Outcome(GoogleAuthOutcome.Success(parseAuth(result)))
+            else -> throw ApiHttpException(
+                status,
+                result.optString("detail").ifBlank { "Google sign-in failed ($status)" }
+            )
         }
-        error("Google sign-in expired.")
+    }
+
+    suspend fun startGoogleLink(baseUrl: String, token: String): Pair<String, String> {
+        val body = JSONObject().put("client", "android")
+        val (startStatus, flow) = postAuthWithToken(baseUrl, "/api/oauth/google/link/start", token, body)
+        requireAuthSuccess(startStatus, flow)
+        return flow.getString("ticket") to flow.getString("url")
+    }
+
+    suspend fun pollGoogleLinkOnce(baseUrl: String, token: String, ticket: String): Boolean {
+        val poll = JSONObject().put("ticket", ticket)
+        val (status, result) = postAuthWithToken(baseUrl, "/api/oauth/google/link/finish", token, poll)
+        return when (status) {
+            202 -> false
+            in 200..299 -> true
+            else -> throw ApiHttpException(
+                status,
+                result.optString("detail").ifBlank { "Google link failed ($status)" }
+            )
+        }
     }
 
     suspend fun completeGoogleSignup(
@@ -243,29 +265,6 @@ class SafeMessApi {
             val obj = JSONObject(res.body?.string().orEmpty())
             obj.optBoolean("enabled", false) to obj.optBoolean("linked", false)
         }
-    }
-
-    suspend fun linkGoogle(
-        baseUrl: String,
-        token: String,
-        openBrowser: (String) -> Unit
-    ) {
-        val (startStatus, flow) = postAuthWithToken(baseUrl, "/api/oauth/google/link/start", token, JSONObject())
-        requireAuthSuccess(startStatus, flow)
-        val ticket = flow.getString("ticket")
-        openBrowser(flow.getString("url"))
-        val poll = JSONObject().put("ticket", ticket)
-        val expires = SystemClock.elapsedRealtime() + 300_000
-        while (SystemClock.elapsedRealtime() < expires) {
-            val (status, result) = postAuthWithToken(baseUrl, "/api/oauth/google/link/finish", token, poll)
-            if (status == 202) {
-                delay(1500)
-                continue
-            }
-            requireAuthSuccess(status, result)
-            return
-        }
-        error("Google link session expired.")
     }
 
     suspend fun unlinkGoogle(baseUrl: String, token: String) = withContext(Dispatchers.IO) {

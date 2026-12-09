@@ -21,6 +21,10 @@ class FinishSignIn(BaseModel):
     ticket: str = Field(min_length=43, max_length=43)
 
 
+class StartFlowRequest(BaseModel):
+    client: str = "web"
+
+
 class GoogleSignupRequest(BaseModel):
     ticket: str = Field(min_length=43, max_length=43)
     username: str
@@ -124,6 +128,8 @@ def google_auth_router(
             conn.execute("ALTER TABLE google_sign_in ADD COLUMN link_user_id INTEGER DEFAULT NULL")
         if "suggested_username" not in cols:
             conn.execute("ALTER TABLE google_sign_in ADD COLUMN suggested_username TEXT NOT NULL DEFAULT ''")
+        if "client_type" not in cols:
+            conn.execute("ALTER TABLE google_sign_in ADD COLUMN client_type TEXT NOT NULL DEFAULT 'web'")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS google_accounts (
@@ -133,19 +139,20 @@ def google_auth_router(
             """
         )
 
-    def _create_flow(conn: sqlite3.Connection, link_user_id: Optional[int]) -> tuple[str, str]:
+    def _create_flow(conn: sqlite3.Connection, link_user_id: Optional[int], client_type: str = "web") -> tuple[str, str]:
         ticket = secrets.token_urlsafe(32)
         launch = secrets.token_urlsafe(32)
         now = int(time.time())
+        normalized_client = "android" if str(client_type).strip().lower() == "android" else "web"
         ensure_tables(conn)
         conn.execute("DELETE FROM google_sign_in WHERE expires_at <= ?", (now,))
         conn.execute(
             """
             INSERT INTO google_sign_in
-                (ticket_hash, launch_hash, verifier, expires_at, subject, error, link_user_id, suggested_username)
-            VALUES (?, ?, ?, ?, NULL, 0, ?, '')
+                (ticket_hash, launch_hash, verifier, expires_at, subject, error, link_user_id, suggested_username, client_type)
+            VALUES (?, ?, ?, ?, NULL, 0, ?, '', ?)
             """,
-            (digest(ticket), digest(launch), secrets.token_urlsafe(48), now + 300, link_user_id),
+            (digest(ticket), digest(launch), secrets.token_urlsafe(48), now + 300, link_user_id, normalized_client),
         )
         return ticket, launch
 
@@ -196,19 +203,24 @@ def google_auth_router(
         return {"enabled": enabled, "linked": linked is not None}
 
     @router.post("/start")
-    def start():
+    def start(payload: Optional[StartFlowRequest] = None):
         _, _, base_url, _ = settings()
+        client_type = payload.client if payload is not None else "web"
         with closing(connect()) as conn, conn:
-            ticket, launch = _create_flow(conn, link_user_id=None)
+            ticket, launch = _create_flow(conn, link_user_id=None, client_type=client_type)
         return JSONResponse(
             {"ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}"},
             headers=headers,
         )
 
     @router.post("/link/start")
-    def start_link(authorization: Optional[str] = Header(default=None)):
+    def start_link(
+        payload: Optional[StartFlowRequest] = None,
+        authorization: Optional[str] = Header(default=None),
+    ):
         current_user = require_auth_user(authorization)
         _, _, base_url, _ = settings()
+        client_type = payload.client if payload is not None else "web"
         with closing(connect()) as conn, conn:
             ensure_tables(conn)
             user_row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
@@ -220,7 +232,7 @@ def google_auth_router(
             ).fetchone()
             if existing is not None:
                 raise HTTPException(409, "A Google account is already linked to your profile")
-            ticket, launch = _create_flow(conn, link_user_id=user_row["id"])
+            ticket, launch = _create_flow(conn, link_user_id=user_row["id"], client_type=client_type)
         return JSONResponse(
             {"ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}"},
             headers=headers,
@@ -274,13 +286,14 @@ def google_auth_router(
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
-                SELECT verifier FROM google_sign_in
+                SELECT verifier, client_type FROM google_sign_in
                 WHERE launch_hash = ? AND expires_at > ? AND verifier <> ''
                 """,
                 (launch_hash, int(time.time())),
             ).fetchone()
             if row:
                 conn.execute("UPDATE google_sign_in SET verifier = '' WHERE launch_hash = ?", (launch_hash,))
+        client_type = row["client_type"] if row else "web"
         subject = None
         suggested = ""
         if row and code:
@@ -309,8 +322,15 @@ def google_auth_router(
                     """,
                     (subject, int(not subject), suggested, launch_hash),
                 )
-        message = "Google sign-in confirmed." if subject else "Google sign-in could not be completed."
-        response = HTMLResponse(f"<p>{message} You can close this tab and return to SafeMess.</p>", headers=headers)
+        if client_type == "android":
+            deep_link = f"safemess://oauth/google?status={'ok' if subject else 'error'}"
+            response = RedirectResponse(deep_link, status_code=302, headers=headers)
+        else:
+            message = "Google sign-in confirmed." if subject else "Google sign-in could not be completed."
+            response = HTMLResponse(
+                f"<script>try{{window.close();}}catch(e){{}}</script><p>{message} You can close this tab and return to SafeMess.</p>",
+                headers=headers,
+            )
         response.delete_cookie(cookie_name, path=callback_path, secure=secure, httponly=True)
         return response
 

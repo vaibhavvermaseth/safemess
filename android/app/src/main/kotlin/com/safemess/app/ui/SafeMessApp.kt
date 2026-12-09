@@ -1,8 +1,12 @@
 package com.safemess.app.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -121,6 +125,25 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.pendingOAuthBrowserUrl) {
+        val url = state.pendingOAuthBrowserUrl
+        if (!url.isNullOrBlank()) {
+            vm.consumePendingOAuthBrowserUrl()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+                putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                if (context !is Activity) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(fallback) }
+            }
+        }
     }
 
     LaunchedEffect(state.statusMessage, state.availableUpdate) {

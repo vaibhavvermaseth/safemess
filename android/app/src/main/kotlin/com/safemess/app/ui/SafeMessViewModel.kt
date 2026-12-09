@@ -36,6 +36,7 @@ import com.safemess.app.network.AppVersionInfo
 import com.safemess.app.network.AuthResult
 import com.safemess.app.network.FallbackConfig
 import com.safemess.app.network.GoogleAuthOutcome
+import com.safemess.app.network.GooglePollStep
 import com.safemess.app.network.MessageInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
@@ -121,6 +122,7 @@ data class SafeMessUiState(
     val googleLinked: Boolean = false,
     val pendingGoogleSignup: GoogleAuthOutcome.SignupRequired? = null,
     val pendingGoogleKeyUnlock: AuthResult? = null,
+    val pendingOAuthBrowserUrl: String? = null,
     val notificationsEnabled: Boolean = true,
     val statusMessage: String? = null,
     val isError: Boolean = false,
@@ -187,6 +189,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var reconnectJob: Job? = null
     private var reconnectDelayMs: Long = 1500L
     private var unreachableBannerJob: Job? = null
+    private var googlePollJob: Job? = null
+    private var pendingGoogleTicket: String? = null
+    private var pendingGoogleIsLink: Boolean = false
+    private var pendingGoogleServerUrl: String? = null
+    private var pendingGoogleExpiresAtWallMs: Long = 0L
     private var lastUsersRefreshAtMs: Long = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -200,6 +207,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         registerNetworkCallback()
         flushPendingCrashLog()
         restoreSavedSession()
+        restorePendingGoogleOAuth()
         checkForUpdates(manual = false)
     }
 
@@ -427,6 +435,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val app = getApplication<Application>()
         if (foreground) {
             app.stopService(Intent(app, SafeMessNotificationService::class.java))
+            if (pendingGoogleTicket != null) {
+                startOrResumeGooglePolling(immediate = true)
+            }
             if (authToken.isNotBlank()) {
                 val st = _uiState.value
                 if (st.isFallbackActive) {
@@ -661,43 +672,164 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         refreshUsers(silent = true)
     }
 
+    fun consumePendingOAuthBrowserUrl() {
+        _uiState.update { it.copy(pendingOAuthBrowserUrl = null) }
+    }
+
+    private fun savePendingGoogleOAuth(ticket: String?, isLink: Boolean, serverUrl: String, expiresAtWallMs: Long) {
+        pendingGoogleTicket = ticket
+        pendingGoogleIsLink = isLink
+        pendingGoogleServerUrl = serverUrl
+        pendingGoogleExpiresAtWallMs = expiresAtWallMs
+        prefs.edit().apply {
+            if (ticket.isNullOrBlank()) {
+                remove("pending_google_ticket")
+                remove("pending_google_is_link")
+                remove("pending_google_server_url")
+                remove("pending_google_expires_wall_ms")
+            } else {
+                putString("pending_google_ticket", ticket)
+                putBoolean("pending_google_is_link", isLink)
+                putString("pending_google_server_url", serverUrl)
+                putLong("pending_google_expires_wall_ms", expiresAtWallMs)
+            }
+        }.apply()
+    }
+
+    private fun clearPendingGoogleOAuth() {
+        googlePollJob?.cancel()
+        googlePollJob = null
+        savePendingGoogleOAuth(null, false, "", 0L)
+    }
+
+    private fun restorePendingGoogleOAuth() {
+        val ticket = prefs.getString("pending_google_ticket", null)?.takeIf { it.isNotBlank() } ?: return
+        val expires = prefs.getLong("pending_google_expires_wall_ms", 0L)
+        if (System.currentTimeMillis() >= expires) {
+            clearPendingGoogleOAuth()
+            return
+        }
+        pendingGoogleTicket = ticket
+        pendingGoogleIsLink = prefs.getBoolean("pending_google_is_link", false)
+        pendingGoogleServerUrl = prefs.getString("pending_google_server_url", null) ?: _uiState.value.serverUrl
+        pendingGoogleExpiresAtWallMs = expires
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        startOrResumeGooglePolling(immediate = true)
+    }
+
+    fun onGoogleOAuthDeepLink(uri: Uri) {
+        if (pendingGoogleTicket == null) {
+            restorePendingGoogleOAuth()
+        }
+        if (pendingGoogleTicket != null) {
+            startOrResumeGooglePolling(immediate = true)
+        } else if (uri.getQueryParameter("status") == "error") {
+            setError("Google sign-in could not be completed.")
+        }
+    }
+
+    private fun startOrResumeGooglePolling(immediate: Boolean = false) {
+        val ticket = pendingGoogleTicket ?: return
+        val serverUrl = (pendingGoogleServerUrl ?: _uiState.value.serverUrl).trim().trimEnd('/')
+        val isLink = pendingGoogleIsLink
+        val expiresWall = pendingGoogleExpiresAtWallMs
+        if (immediate) {
+            googlePollJob?.cancel()
+        } else if (googlePollJob?.isActive == true) {
+            return
+        }
+        googlePollJob = viewModelScope.launch {
+            while (pendingGoogleTicket == ticket && System.currentTimeMillis() < expiresWall) {
+                try {
+                    if (isLink) {
+                        if (authToken.isBlank()) {
+                            clearPendingGoogleOAuth()
+                            _uiState.update { it.copy(isBusy = false) }
+                            return@launch
+                        }
+                        val done = api.pollGoogleLinkOnce(serverUrl, authToken, ticket)
+                        if (done) {
+                            clearPendingGoogleOAuth()
+                            _uiState.update {
+                                it.copy(
+                                    isBusy = false,
+                                    googleLinked = true,
+                                    statusMessage = "Google account linked.",
+                                    isError = false
+                                )
+                            }
+                            return@launch
+                        }
+                    } else {
+                        when (val step = api.pollGoogleSignInOnce(serverUrl, ticket)) {
+                            GooglePollStep.Pending -> Unit
+                            is GooglePollStep.Outcome -> {
+                                clearPendingGoogleOAuth()
+                                when (val outcome = step.value) {
+                                    is GoogleAuthOutcome.SignupRequired -> {
+                                        _uiState.update {
+                                            it.copy(isBusy = false, pendingGoogleSignup = outcome)
+                                        }
+                                    }
+                                    is GoogleAuthOutcome.Success -> {
+                                        val result = outcome.auth
+                                        val existing = crypto.getStoredIdentityIfMatches(result.username, result.publicKey)
+                                        if (existing != null) {
+                                            finishAuthenticatedSession(serverUrl, result, existing, "Signed in with Google.")
+                                        } else if (result.encryptedPrivateKey.isNotEmpty() && result.keySalt.isNotEmpty() && result.keyIv.isNotEmpty()) {
+                                            _uiState.update {
+                                                it.copy(isBusy = false, pendingGoogleKeyUnlock = result)
+                                            }
+                                        } else {
+                                            throw IllegalStateException("Sign in with your SafeMess password once to set up your key backup.")
+                                        }
+                                    }
+                                }
+                                return@launch
+                            }
+                        }
+                    }
+                } catch (httpErr: ApiHttpException) {
+                    if (httpErr.statusCode in 400..499) {
+                        clearPendingGoogleOAuth()
+                        setError(httpErr.message ?: "Google verification failed")
+                        return@launch
+                    }
+                } catch (e: Exception) {
+                    // Android 15/16 restricts background sockets while browser is active; keep waiting for foreground resume.
+                    if (e !is java.io.IOException && isAppForeground) {
+                        clearPendingGoogleOAuth()
+                        setError(e.message ?: "Google verification failed")
+                        return@launch
+                    }
+                }
+                delay(1500)
+            }
+            if (pendingGoogleTicket == ticket) {
+                clearPendingGoogleOAuth()
+                setError("Google verification expired.")
+            }
+        }
+    }
+
     fun startGoogleAuth() {
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
             setError("Server URL must start with https:// or http://")
             return
         }
+        clearPendingGoogleOAuth()
         prefs.edit().putString("server_url", serverUrl).apply()
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
 
         viewModelScope.launch {
             try {
-                val outcome = api.loginWithGoogle(serverUrl) { url ->
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    getApplication<Application>().startActivity(intent)
-                }
-                when (outcome) {
-                    is GoogleAuthOutcome.SignupRequired -> {
-                        _uiState.update {
-                            it.copy(isBusy = false, pendingGoogleSignup = outcome)
-                        }
-                    }
-                    is GoogleAuthOutcome.Success -> {
-                        val result = outcome.auth
-                        val existing = crypto.getStoredIdentityIfMatches(result.username, result.publicKey)
-                        if (existing != null) {
-                            finishAuthenticatedSession(serverUrl, result, existing, "Signed in with Google.")
-                        } else if (result.encryptedPrivateKey.isNotEmpty() && result.keySalt.isNotEmpty() && result.keyIv.isNotEmpty()) {
-                            _uiState.update {
-                                it.copy(isBusy = false, pendingGoogleKeyUnlock = result)
-                            }
-                        } else {
-                            throw IllegalStateException("Sign in with your SafeMess password once to set up your key backup.")
-                        }
-                    }
-                }
+                val (ticket, url) = api.startGoogleSignIn(serverUrl)
+                savePendingGoogleOAuth(ticket, false, serverUrl, System.currentTimeMillis() + 300_000L)
+                _uiState.update { it.copy(pendingOAuthBrowserUrl = url) }
+                startOrResumeGooglePolling(immediate = true)
             } catch (e: Exception) {
+                clearPendingGoogleOAuth()
                 setError(e.message ?: "Google sign-in failed")
             }
         }
@@ -763,7 +895,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissPendingGoogleFlow() {
-        _uiState.update { it.copy(pendingGoogleSignup = null, pendingGoogleKeyUnlock = null, isBusy = false) }
+        clearPendingGoogleOAuth()
+        _uiState.update { it.copy(pendingGoogleSignup = null, pendingGoogleKeyUnlock = null, pendingOAuthBrowserUrl = null, isBusy = false) }
     }
 
     fun refreshGoogleLinkStatus() {
@@ -778,18 +911,16 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun linkGoogleAccount() {
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         if (authToken.isBlank()) return
+        clearPendingGoogleOAuth()
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
         viewModelScope.launch {
             try {
-                api.linkGoogle(serverUrl, authToken) { url ->
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    getApplication<Application>().startActivity(intent)
-                }
-                _uiState.update {
-                    it.copy(isBusy = false, googleLinked = true, statusMessage = "Google account linked.", isError = false)
-                }
+                val (ticket, url) = api.startGoogleLink(serverUrl, authToken)
+                savePendingGoogleOAuth(ticket, true, serverUrl, System.currentTimeMillis() + 300_000L)
+                _uiState.update { it.copy(pendingOAuthBrowserUrl = url) }
+                startOrResumeGooglePolling(immediate = true)
             } catch (e: Exception) {
+                clearPendingGoogleOAuth()
                 setError(e.message ?: "Failed to link Google account")
             }
         }
