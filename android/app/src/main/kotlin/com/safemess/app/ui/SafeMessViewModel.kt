@@ -1103,6 +1103,30 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun deleteAccount(password: String) {
+        val state = _uiState.value
+        val currentToken = authToken
+        val currentUser = state.username
+        if (currentToken.isBlank() || currentUser.isBlank()) return
+        if (password.isBlank()) {
+            setError("Enter your password to delete your account.")
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                api.deleteAccount(state.serverUrl, currentToken, password)
+                crypto.deleteUserKeyPair(currentUser)
+                logout()
+                _uiState.update {
+                    it.copy(statusMessage = "Account permanently deleted.", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Account deletion failed")
+            }
+        }
+    }
+
     private fun stopSupabaseFallback(clearState: Boolean = true) {
         supabaseHeartbeatJob?.cancel()
         supabaseHeartbeatJob = null

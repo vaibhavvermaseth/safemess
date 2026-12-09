@@ -294,6 +294,13 @@
         <div class="modal-divider"></div>
         <button id="logoutAllBtn" type="button" class="btn-secondary" style="width:100%;margin-bottom:8px;">Log Out All Devices</button>
         <button id="logoutBtn" type="button" class="btn-danger" style="width:100%;">Log Out</button>
+        <div class="modal-divider"></div>
+        <div class="drawer-section-label">Danger Zone</div>
+        <form id="deleteAccountForm" class="auth-stack">
+          <input id="deletePwInput" type="password" placeholder="Confirm password to delete account" autocomplete="current-password" />
+          <button type="submit" class="btn-danger">Delete Account Permanently</button>
+        </form>
+        <a href="/delete-account" target="_blank" rel="noopener noreferrer" class="muted-small" style="display:block;text-align:center;margin-top:8px;">Account Deletion Portal</a>
       </div>
     </div>
   </div>

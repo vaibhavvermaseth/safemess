@@ -330,7 +330,9 @@ fun AccountSecuritySheet(
     onLinkGoogle: () -> Unit,
     onUnlinkGoogle: () -> Unit,
     onLogoutAll: () -> Unit,
+    onDeleteAccount: (String) -> Unit,
     onOpenPrivacy: () -> Unit,
+    onOpenDeleteAccountPage: () -> Unit,
     onCopyHandle: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -338,6 +340,8 @@ fun AccountSecuritySheet(
     var handleDraft by remember(state.myHandle) { mutableStateOf(state.myHandle.ifBlank { state.username }) }
     var displayDraft by remember(state.displayName) { mutableStateOf(state.displayName) }
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deletePwDraft by remember { mutableStateOf("") }
     val colors = LocalMessengerColors.current
 
     ModalBottomSheet(
@@ -459,13 +463,80 @@ fun AccountSecuritySheet(
             }
 
             OutlinedButton(
+                onClick = onOpenDeleteAccountPage,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Account Deletion Web Portal")
+            }
+
+            OutlinedButton(
                 onClick = onLogoutAll,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Sign out of all devices")
             }
+
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Delete account permanently")
+            }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteConfirm = false
+                deletePwDraft = ""
+            },
+            title = { Text("Delete account permanently?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This immediately erases your @username, contacts, sessions, Google link, local E2EE keys, and server messages. Enter your password to confirm.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = deletePwDraft,
+                        onValueChange = { deletePwDraft = it },
+                        label = { Text("Account password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pw = deletePwDraft
+                        deletePwDraft = ""
+                        showDeleteConfirm = false
+                        onDeleteAccount(pw)
+                    },
+                    enabled = deletePwDraft.isNotBlank() && !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete forever")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        deletePwDraft = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

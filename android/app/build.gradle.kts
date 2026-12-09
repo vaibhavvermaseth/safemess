@@ -38,6 +38,19 @@ android {
       keyPassword = keystoreProps.getProperty("keyPassword")
         ?: System.getenv("SAFEMESS_KEY_PASSWORD")
     }
+    create("playRelease") {
+      val playPath = keystoreProps.getProperty("playStoreFile")
+        ?: System.getenv("SAFEMESS_PLAY_KEYSTORE_PATH")
+        ?: "play-upload-keystore.jks"
+      storeFile = file(playPath)
+      storePassword = keystoreProps.getProperty("playStorePassword")
+        ?: System.getenv("SAFEMESS_PLAY_KEYSTORE_PASSWORD")
+      keyAlias = keystoreProps.getProperty("playKeyAlias")
+        ?: System.getenv("SAFEMESS_PLAY_KEY_ALIAS")
+        ?: "safemess-upload"
+      keyPassword = keystoreProps.getProperty("playKeyPassword")
+        ?: System.getenv("SAFEMESS_PLAY_KEY_PASSWORD")
+    }
   }
 
   flavorDimensions += "distribution"
@@ -45,19 +58,23 @@ android {
     create("play") {
       dimension = "distribution"
       buildConfigField("Boolean", "ENABLE_IN_APP_OTA", "false")
+      val playConfig = signingConfigs.findByName("playRelease")
+      if (playConfig != null && !playConfig.storePassword.isNullOrBlank() && playConfig.storeFile?.exists() == true) {
+        signingConfig = playConfig
+      }
     }
     create("sideload") {
       dimension = "distribution"
       buildConfigField("Boolean", "ENABLE_IN_APP_OTA", "true")
+      val relConfig = signingConfigs.getByName("release")
+      if (!relConfig.storePassword.isNullOrBlank() && relConfig.storeFile?.exists() == true) {
+        signingConfig = relConfig
+      }
     }
   }
 
   buildTypes {
     release {
-      val relConfig = signingConfigs.getByName("release")
-      if (!relConfig.storePassword.isNullOrBlank() && relConfig.storeFile?.exists() == true) {
-        signingConfig = relConfig
-      }
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

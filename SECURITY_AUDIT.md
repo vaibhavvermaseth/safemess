@@ -11,7 +11,7 @@
 
 safeMess `v2.4.0` completed a full security hardening overhaul across the FastAPI backend, SQLite & Supabase fallback layers, web client, and native Android application, replacing legacy `slug-4digits` UIDs with normalized Instagram/Telegram/Discord-style `@username` handles (`^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$`, 3–30 chars) and removing all temporary transport/debug UI telemetry (`Instabox`/`Supabase` pills, transport diagnostics modal, and `POST /api/logs`).
 
-All automated security unit/integration tests (`pytest` 7/7 passed), Android unit tests (`testPlayDebugUnitTest` 4/4 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium), R8 release builds (`play` and `sideload`), Android Lint (`0` errors), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
+All automated security unit/integration tests (`pytest` 8/8 passed), Android unit tests (`testPlayDebugUnitTest` 4/4 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium), R8 release builds (`play` signed with a fresh 4096-bit Play upload key and `sideload`), Android Lint (`0` errors, `29` warnings), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
 
 ---
 
@@ -24,7 +24,7 @@ All automated security unit/integration tests (`pytest` 7/7 passed), Android uni
 | **MASVS-AUTH** | 8+ character password enforcement on sign-up, registration, Google key backup, and password change; `@username` handle normalization & validation (`SecurityChecksTest`). `logoutAllSessions` calls `/api/auth/logout-all`. | Verified (`SecurityChecksTest` 2/2 passed) |
 | **MASVS-NETWORK** | `android:usesCleartextTraffic="false"`, `network_security_config.xml` restricts trust anchors to system CAs in release builds (debug loopback exception isolated to `src/debug/res/xml/`). `SafeMessViewModel` rejects `http://` server URLs in release builds. | Verified in merged manifest & APK build |
 | **MASVS-PLATFORM** | Removed `REQUEST_INSTALL_PACKAGES` from `play` flavor (`src/sideload/AndroidManifest.xml` only via `BuildConfig.ENABLE_IN_APP_OTA`). `safemess://oauth/google` intent filter restricted by scheme/host/pathPrefix. | Verified via `aapt2 dump permissions` on both APKs |
-| **MASVS-CODE / RESILIENCE** | Externalized signing credentials to gitignored `android/keystore.properties` + env vars; enabled R8 shrinking & obfuscation (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro` stripping `Log.d/v/i`); APK shrunk from `8.73 MB` to `1.76 MB`. | Verified (`play` `1,757,281` B, `sideload` `1,757,317` B, `0` leaked secrets in DEX/Manifest) |
+| **MASVS-CODE / RESILIENCE** | Externalized signing credentials to gitignored `android/keystore.properties` + env vars; separated Play upload signing (`play-upload-keystore.jks`, 4096-bit RSA, `CN=DivyanshLabs`) from sideload signing (`safemess-release.jks`); enabled R8 shrinking & obfuscation (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro` stripping `Log.d/v/i`). | Verified via `apksigner verify --print-certs` & APK bytecode scan (`0` leaked secrets) |
 
 ---
 
@@ -47,12 +47,12 @@ All automated security unit/integration tests (`pytest` 7/7 passed), Android uni
 | :--- | :--- | :--- |
 | **Dependency Vulnerability Scan** | `python -m pip_audit -r backend\requirements.txt` | **PASS** — `No known vulnerabilities found` (`exit 0`) |
 | **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,406 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
-| **Backend API Security & Penetration Suite** | `python -m pytest backend\test_security.py -v` | **PASS** — `7 passed in 7.72s` (`exit 0`) |
-| **Web Client Syntax & Cleanup Check** | `node --check frontend\app.js` + regex check for telemetry/UID leftovers | **PASS** — `exit 0`, zero telemetry leftovers |
+| **Backend API Security & Penetration Suite** | `python -m pytest backend\test_security.py -v` | **PASS** — `8 passed in 13.33s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, and full user erasure) |
+| **Web Client Syntax & Cleanup Check** | `node --check frontend\app.js` & `frontend\delete-account.js` + regex check | **PASS** — `exit 0`, zero telemetry leftovers |
 | **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `4 tests completed, 0 failed` (`SecurityChecksTest` 2/2, `MainScreenViewModelTest` 2/2) |
-| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `28` warnings; `lintVitalSideloadRelease`: `0` errors |
-| **APK Bytecode & Permission Check** | `aapt2 dump permissions` + `zipfile` binary scan of `.dex` & `AndroidManifest.xml` | **PASS** — `play` omits `REQUEST_INSTALL_PACKAGES`; `0` occurrences of `safemess123`, `service_role`, or `eyJhbGci` |
-| **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/api/app/version`, `/api/users/check-username`, `/api/users/testuser/public-key`, `/docs`, `/api/logs`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart |
+| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `29` warnings; `lintVitalSideloadRelease`: `0` errors |
+| **APK Bytecode & Permission Check** | `aapt2 dump permissions` + `apksigner verify` + `zipfile` binary scan | **PASS** — `play` signed by fresh 4096-bit Play upload key (`48a5b9...`) & omits `REQUEST_INSTALL_PACKAGES`; `sideload` preserves OTA key (`171032...`); `0` occurrences of `safemess123`, `service_role`, or `eyJhbGci` |
+| **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/delete-account`, `/delete-account.js`, `/api/app/version`, `/api/users/check-username`, `/api/users/testuser/public-key`, `/docs`, `/api/logs`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart; test DB cleared (`users=0`, Supabase synced) |
 
 ---
 
@@ -68,8 +68,9 @@ All automated security unit/integration tests (`pytest` 7/7 passed), Android uni
   - **SMTP / Email Credentials:** None configured or stored anywhere in codebase or server environment.
 - **Git History Finding & Recommendation:**
   - `git log --all -S "safemess123"` identified the historical dev keystore password in initial commit `2234dea` (`android/app/build.gradle.kts`). No Supabase `eyJhbGci` service keys or PEM private keys exist in git history (`0` matches).
-  - **Remediated in `v2.4.0`:** Signing config moved to gitignored `android/keystore.properties` / `SAFEMESS_KEYSTORE_*` env vars.
-  - **Play Store Recommendation:** Before uploading to Google Play Console, generate a fresh Play Upload Keystore with strong generated passwords and enroll in Google Play App Signing so the legacy `2234dea` keystore credential is completely retired.
+  - **Remediated in `v2.4.0`:** Signing config moved to gitignored `android/keystore.properties` / `SAFEMESS_KEYSTORE_*` env vars, AND a brand-new 4096-bit RSA Play Upload Keystore (`android/app/play-upload-keystore.jks`, SHA-256 `48a5b9061f572e461a27718f31ded4aba0fbcac98b4f3f8115803d1107431d60`) was generated exclusively for `play` builds (with `safemess-release.jks` kept only for `sideload` OTA backwards compatibility).
+- **Play Account Deletion Compliance:**
+  - In-app password-confirmed account deletion (`POST /api/profile/delete-account` via Settings / `AccountSecuritySheet`) + public web self-service portal (`https://safemess.d1vy.in/delete-account`) immediately delete `users`, `sessions`, `contacts`, `messages`, `google_accounts`, `auth_failures`, local E2EE keys, and trigger `sync_directory_to_supabase_sync`.
 - **Supabase (`qpmoqnamwfxqlnyjympv`) Posture:**
   - Tables (`safemess_signing_keys`, `safemess_directory`, `safemess_contacts`, `safemess_fallback_messages`, `safemess_relay_rate_limits`) have RLS enabled, `PUBLIC`/`anon`/`authenticated` revoked, and DML granted solely to `service_role`.
   - Edge Function `safemess-relay` v3 enforces ES256 `x-safemess-token` verification + `tv` (`token_version`) revocation + Postgres rate limits + contact/participant isolation.

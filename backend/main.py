@@ -476,6 +476,17 @@ class ChangePasswordRequest(BaseModel):
         return validate_base64_blob(value, min_bytes=12, max_bytes=16, field_name="key_iv")
 
 
+class DeleteAccountRequest(BaseModel):
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_del_pw(cls, value: str) -> str:
+        if not value or len(value) > MAX_PASSWORD_LENGTH:
+            raise ValueError("Invalid password")
+        return value
+
+
 class EditMessageRequest(BaseModel):
     ciphertext: str
     iv: str
@@ -1263,6 +1274,48 @@ def change_password(
     return {"status": "ok", "token": new_token, "fallback": fallback_cfg}
 
 
+@app.post("/api/profile/delete-account")
+def delete_own_account(
+    request: Request,
+    payload: DeleteAccountRequest,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("delete_account", current_user, limit=5, window_seconds=600)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, password_hash FROM users WHERE username = ?",
+            (current_user,),
+        ).fetchone()
+        if row is None or not verify_password(payload.password, row["password_hash"]):
+            record_audit_event(conn, "delete_account", current_user, ip, "denied", "wrong_password")
+            raise HTTPException(status_code=401, detail="Password is incorrect")
+
+        user_id = int(row["id"])
+        existing_tables = {
+            r["name"]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        with conn:
+            if "google_accounts" in existing_tables:
+                conn.execute("DELETE FROM google_accounts WHERE user_id = ?", (user_id,))
+            if "google_sign_in" in existing_tables:
+                conn.execute("DELETE FROM google_sign_in WHERE link_user_id = ?", (user_id,))
+            conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
+            conn.execute("DELETE FROM contacts WHERE owner = ? OR peer = ?", (current_user, current_user))
+            conn.execute("DELETE FROM messages WHERE sender = ? OR recipient = ?", (current_user, current_user))
+            conn.execute("DELETE FROM auth_failures WHERE LOWER(username) = LOWER(?)", (current_user,))
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        record_audit_event(conn, "delete_account", current_user, ip, "ok")
+    finally:
+        conn.close()
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
+    return {"status": "deleted", "username": current_user}
+
+
 @app.post("/api/contacts/add")
 def add_contact_by_handle(
     request: Request,
@@ -2019,6 +2072,13 @@ if FRONTEND_DIR.exists():
         if not privacy_file.exists():
             raise HTTPException(status_code=404, detail="Privacy policy not found")
         return FileResponse(privacy_file)
+
+    @app.get("/delete-account", include_in_schema=False)
+    def serve_delete_account():
+        delete_file = FRONTEND_DIR / "delete-account.html"
+        if not delete_file.exists():
+            raise HTTPException(status_code=404, detail="Account deletion page not found")
+        return FileResponse(delete_file)
 
     @app.get("/", include_in_schema=False)
     def serve_index():

@@ -170,6 +170,14 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         Unit
     }
 
+    val openDeleteAccountPortal = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://safemess.d1vy.in/delete-account")).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+        Unit
+    }
+
     val copyOwnHandle = {
         val h = state.myHandle.ifBlank { state.username }
         if (h.isNotBlank()) {
@@ -382,7 +390,12 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                     vm.logoutAllSessions()
                     showAccountSecuritySheet = false
                 },
+                onDeleteAccount = { pw ->
+                    vm.deleteAccount(pw)
+                    showAccountSecuritySheet = false
+                },
                 onOpenPrivacy = openPrivacyPolicy,
+                onOpenDeleteAccountPage = openDeleteAccountPortal,
                 onCopyHandle = { copyOwnHandle() },
                 onDismiss = { showAccountSecuritySheet = false }
             )

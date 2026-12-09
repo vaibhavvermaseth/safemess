@@ -131,6 +131,8 @@
   const newPwInput = document.getElementById("newPwInput");
   const logoutAllBtn = document.getElementById("logoutAllBtn");
   const logoutBtn = document.getElementById("logoutBtn");
+  const deleteAccountForm = document.getElementById("deleteAccountForm");
+  const deletePwInput = document.getElementById("deletePwInput");
   const googleLinkSection = document.getElementById("googleLinkSection");
   const googleLinkStatus = document.getElementById("googleLinkStatus");
   const googleLinkActionBtn = document.getElementById("googleLinkActionBtn");
@@ -445,6 +447,18 @@
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
+  }
+
+  async function deleteStoredKeyPair(username) {
+    try {
+      const db = await openKeyDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).delete(username);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {}
   }
 
   async function generateAndStoreKeyPair(username) {
@@ -2649,6 +2663,31 @@
       } catch {}
       logout();
       showToast("Signed out of all devices");
+    });
+  }
+  if (deleteAccountForm) {
+    deleteAccountForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.token) return;
+      const pw = deletePwInput ? deletePwInput.value : "";
+      if (!pw) return showBanner("Enter your password to confirm account deletion.", "error");
+      if (!window.confirm(`Permanently delete @${state.handle || state.username} and all messages?`)) return;
+      try {
+        const res = await fetch(`${state.backendUrl}/api/profile/delete-account`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ password: pw }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Could not delete account");
+        const doomed = state.username;
+        if (deletePwInput) deletePwInput.value = "";
+        await deleteStoredKeyPair(doomed);
+        logout();
+        showToast("Account permanently deleted");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
     });
   }
 

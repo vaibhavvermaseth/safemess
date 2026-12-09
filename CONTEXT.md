@@ -26,12 +26,12 @@
 | :--- | :--- |
 | `backend/security.py` | Argon2id password hashing + legacy PBKDF2 verification/rehash, `@username` Instagram-style handle validation & reserved blocklist, trusted `CF-Connecting-IP` extraction, sliding-window rate limiter, progressive per-account brute-force lockout (`auth_failures`), `security_audit_logs` writer |
 | `backend/main.py` | FastAPI REST + WebSocket server (`v2.4.0`), SQLite schema/caps, `@handle` checks/edits, IDOR-protected `/public-key` & messaging endpoints, 14-day session TTL + `token_version` revocation, CSP/HSTS/CORS security headers, `SAFEMESS_DISABLE_DOCS=1`, OTA endpoints, static web + `/privacy` route |
-| `backend/test_security.py` | Automated pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, and header/CORS verification suite (7/7 passing) |
+| `backend/test_security.py` | Automated pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, and header/CORS verification suite (8/8 passing) |
 | `backend/google_auth.py` | Supabase Google OAuth PKCE flow (`/api/oauth/google/*`) with strict `HTTPSConnection` exchange, Android deep-link callback (`safemess://oauth/google`), `428 signup_required`, authenticated link/unlink, audit logging |
 | `backend/fallback_sync.py` | ES256 (`P-256`) fallback token signer (`/etc/safemess-fallback.pem`, 7-day TTL + `token_version`), directory/contacts sync to Supabase, drain + `ack_drained` loop over verified HTTPS |
 | `backend/requirements.txt` | Python dependencies (`fastapi`, `uvicorn[standard]`, `websockets`, `cryptography`, `argon2-cffi>=23.1.0`) |
 | `dev-admin/main.py`, `dev-admin/index.html` | Local-only admin dashboard bound strictly to `127.0.0.1:8001` via `dev-safemess.sh` (displays `security_audit_logs`) |
-| `frontend/privacy.html` | Public Privacy Policy page (`divyanshlabs.support@gmail.com`, Play Store compliance) served via `/privacy` & Cloudflare Worker `safemess-privacy` |
+| `frontend/privacy.html`, `frontend/delete-account.html`, `frontend/delete-account.js` | Public Privacy Policy (`divyanshlabs.support@gmail.com`) and self-service Account Deletion Portal served at `/privacy` and `/delete-account` (CSP `script-src 'self'` compliant) |
 | `frontend/index.html`, `frontend/style.css`, `frontend/app.js` | Framework-free Web client (`v2.4.0`, `@username` handles + profile editor, "Sign out of all devices", XSS-hardened DOM rendering & MIME allowlist, no temporary transport/debug UI) |
 | `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.4.0` `versionCode = 26`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
 | `android/app/src/main/AndroidManifest.xml`, `src/sideload/AndroidManifest.xml` | Manifest permissions (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config`), with `REQUEST_INSTALL_PACKAGES` strictly isolated to `sideload` flavor |
@@ -70,9 +70,9 @@
 - **Edge Function:** `safemess-relay` v3 (`verify_jwt: false`, self-verifies ES256 `x-safemess-token` against `safemess_signing_keys` & enforces `tv` `token_version` revocation + Postgres rate limits). Server actions: `sync_directory`, `drain`, `ack_drained`. User actions: `search_users`, `add_contact_by_username`, `peer_profile`, `send` (broadcasts to `inbox:<inbox_key>`), `typing`, `history`.
 
 ### 3.3 Android Signing & Build Flavors
-- Signing credentials load from gitignored `android/keystore.properties` or `SAFEMESS_KEYSTORE_*` env vars (no secrets committed in `build.gradle.kts`).
-- **Flavors (`distribution`):** `play` (`ENABLE_IN_APP_OTA = false`, no `REQUEST_INSTALL_PACKAGES`) and `sideload` (`ENABLE_IN_APP_OTA = true`, includes `REQUEST_INSTALL_PACKAGES` for self-hosted OTA).
-- Both release flavors run R8 shrinking & resource shrinking (`1.76 MB`). `android/local.properties` is gitignored (`ANDROID_HOME` -> Android SDK 36).
+- Signing credentials load from gitignored `android/keystore.properties` or `SAFEMESS_KEYSTORE_*` / `SAFEMESS_PLAY_KEYSTORE_*` env vars (no secrets committed in `build.gradle.kts`).
+- **Flavors (`distribution`):** `play` (`ENABLE_IN_APP_OTA = false`, no `REQUEST_INSTALL_PACKAGES`, signed with fresh 4096-bit `play-upload-keystore.jks` SHA-256 `48a5b906...`) and `sideload` (`ENABLE_IN_APP_OTA = true`, includes `REQUEST_INSTALL_PACKAGES` for self-hosted OTA, signed with `safemess-release.jks`).
+- Both release flavors run R8 shrinking & resource shrinking. `android/local.properties` is gitignored (`ANDROID_HOME` -> Android SDK 36).
 
 ---
 
@@ -112,4 +112,4 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.3.1` | `81b4d25` | Multi-socket WS + `/api/messages/send` HTTP fallback, swipe/`✕` dismissible errors, temporary transport status UI, OTA release APK |
 | `v2.3.2` | `79a1dc7` | `safemess://oauth/google` deep link + Chrome Custom Tab + Android 16 OAuth resume + full DB wipe |
 | `v2.3.3` | `8aa7734` | Fixed `StandaloneCoroutine was cancelled` (`CompletableDeferred` wakeup + non-self-cancelling poll cleanup) |
-| `v2.4.0` | pending commit | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, `SECURITY_AUDIT.md`, always-on `/privacy` Worker, debug UI removal |
+| `v2.4.0` | `892dc18`+ | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, debug UI removal, test DB wiped clean |

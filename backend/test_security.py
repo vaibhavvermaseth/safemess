@@ -265,3 +265,41 @@ def test_security_headers_cors_and_removed_debug_endpoint(client: TestClient):
         headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
     )
     assert cors.headers.get("access-control-allow-origin") != "https://evil.example"
+
+    # /delete-account portal + external script accessible cleanly
+    del_page = client.get("/delete-account")
+    assert del_page.status_code == 200
+    assert "divyanshlabs.support@gmail.com" in del_page.text
+    assert client.get("/delete-account.js").status_code == 200
+
+
+def test_account_deletion_erases_all_user_data(client: TestClient):
+    alice = _register(client, "delete.alice", password="DeleteMe123!").json()
+    bob = _register(client, "delete.bob", password="DeleteMe123!", pk=VALID_PK_2).json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+
+    assert client.post("/api/contacts/add", headers=h_alice, json={"username": "delete.bob"}).status_code == 200
+    assert client.post(
+        "/api/messages/send",
+        headers=h_alice,
+        json={"recipient": "delete.bob", "ciphertext": VALID_CT, "iv": VALID_IV, "is_media": False},
+    ).status_code == 200
+
+    # Wrong password rejected 401
+    bad_del = client.post("/api/profile/delete-account", headers=h_alice, json={"password": "WrongPassword9!"})
+    assert bad_del.status_code == 401
+
+    # Valid password deletes user, sessions, contacts, and messages
+    ok_del = client.post("/api/profile/delete-account", headers=h_alice, json={"password": "DeleteMe123!"})
+    assert ok_del.status_code == 200
+    assert ok_del.json()["status"] == "deleted"
+
+    assert client.get("/api/auth/me", headers=h_alice).status_code == 401
+    assert client.post("/api/login", json={"username": "delete.alice", "password": "DeleteMe123!"}).status_code == 401
+    assert client.get("/api/users/check-username", params={"username": "delete.alice"}).json()["available"] is True
+
+    conn = app_main.get_db_connection()
+    assert conn.execute("SELECT COUNT(*) FROM users WHERE username = 'delete.alice'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE sender = 'delete.alice' OR recipient = 'delete.alice'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM contacts WHERE owner = 'delete.alice' OR peer = 'delete.alice'").fetchone()[0] == 0
+    conn.close()

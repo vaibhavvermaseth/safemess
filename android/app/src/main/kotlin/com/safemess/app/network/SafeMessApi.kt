@@ -790,6 +790,23 @@ class SafeMessApi {
         }
     }
 
+    suspend fun deleteAccount(baseUrl: String, token: String, password: String) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply { put("password", password) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/profile/delete-account")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "Account deletion failed (${res.code})"
+                throw IllegalStateException(detail)
+            }
+        }
+    }
+
     suspend fun updateAvatar(baseUrl: String, token: String, avatarDataUrl: String) = withContext(Dispatchers.IO) {
         val bodyJson = JSONObject().apply { put("avatar", avatarDataUrl) }
         val request = Request.Builder()

@@ -85,6 +85,13 @@ class E2eeCryptoManager(context: Context) {
         )
     }
 
+    fun deleteUserKeyPair(username: String) {
+        prefs.edit()
+            .remove("priv_$username")
+            .remove("pub_$username")
+            .apply()
+    }
+
     fun getStoredIdentityIfMatches(username: String, expectedPublicKeyB64: String): StoredIdentity? {
         val privKeyB64 = prefs.getString("priv_$username", null) ?: return null
         val pubKeyB64 = prefs.getString("pub_$username", null) ?: return null
