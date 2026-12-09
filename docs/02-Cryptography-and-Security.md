@@ -6,9 +6,9 @@ Even though cryptography sounds intimidating, **safeMess** relies on **four simp
 
 ## 2.1 Layer 1: Transport Security (HTTPS & WSS)
 
-Before our app encryption even starts, **Tailscale Funnel** wraps all traffic between phones/browsers and your laptop inside **TLS (`https://` and `wss://`)**.
+Before our app encryption even starts, **Cloudflare Named Tunnel (`https://safemess.d1vy.in`)** wraps all traffic between phones/browsers and the server inside **TLS (`https://` and `wss://`)**.
 - Why it matters for security: Without HTTPS, browsers **disable `window.crypto.subtle`** (WebCrypto refuses to run on insecure `http://` sites outside `localhost`), and Wi-Fi sniffers could tamper with web assets or observe metadata.
-- With TLS + our E2EE, your traffic is encrypted **twice**: once on the wire (TLS), and once inside the payload (AES-256-GCM) so even Tailscale nodes and your own database cannot read messages.
+- With TLS + our E2EE, your traffic is encrypted **twice**: once on the wire (TLS), and once inside the payload (AES-256-GCM) so neither Cloudflare, Supabase fallback tables, nor the SQLite database can read messages.
 
 ---
 

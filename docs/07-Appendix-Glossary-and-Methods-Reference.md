@@ -8,8 +8,8 @@
 | **Authentication & Security** | PBKDF2-HMAC-SHA256 (120k iter server passwords, 100k iter client key wrap), `hmac.compare_digest`, `secrets.token_urlsafe(32)` |
 | **End-to-End Encryption** | ECDH (`P-256` / `secp256r1`, X.509 SPKI + PKCS#8), AES-256-GCM (12-byte random IV, 128-bit auth tag), SHA-256 fingerprints |
 | **Web Client** | Vanilla HTML5, CSS3 (Claymorphism + CSS variables), ES6+ JavaScript, Web Crypto API (`window.crypto.subtle`), IndexedDB v2, HTML5 Canvas |
-| **Android App** | Kotlin, Jetpack Compose (Material 3), Android Gradle Plugin 9.0.1, compileSdk/targetSdk 37, minSdk 26, OkHttp, Coroutines/StateFlow, JCA (`KeyAgreement`, `Cipher`, `SecretKeyFactory`), Foreground Service, `FileProvider`, `MediaStore` |
-| **Admin & Operations** | `dev-admin` (FastAPI on `127.0.0.1:8001`), Tailscale Funnel (`https://fedora.tail6fe4b7.ts.net`), `systemd --user` + `loginctl enable-linger`, Bash launchers |
+| **Android App** | Kotlin, Jetpack Compose (Material 3), Android Gradle Plugin 9.0.1, compileSdk/targetSdk 36, minSdk 26, OkHttp, Coroutines/StateFlow, JCA (`KeyAgreement`, `Cipher`, `SecretKeyFactory`), Foreground Service, `FileProvider`, `MediaStore` |
+| **Admin & Operations** | `dev-admin` (FastAPI on `127.0.0.1:8001`), Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Edge Function `safemess-relay` + Realtime fallback, `systemd` services, Bash launchers |
 
 ---
 
@@ -73,4 +73,4 @@
 2. **Duplicate Keyboard & Bar Insets (Android `v1.2.2`–`v1.2.5`)**: Placing `android:windowSoftInputMode` on `<application>` was ignored (causing `adjustPan`), and edge-to-edge `Scaffold` needed `WindowInsets.systemBars.union(WindowInsets.ime)` → solved by putting `adjustResize` on `<activity>` and uniting `systemBars` with `ime`.
 3. **SSD Exhaustion from Media (`v1.2.4`)**: Large photos/PDFs would fill `chat.db` → solved with `is_media = 1`, `delivered_ack` auto-deletion, client-side caches (`IndexedDB` + `filesDir/media_cache/`), 14-day expiry, and 5 GB / 10 GB caps (`enforce_storage_limits`).
 4. **In-App OTA Appearing Stuck (`v1.2.8`)**: 30s timeout and missing `Install unknown apps` permission check on Android 16 stalled updates → solved with 180s download timeout, `%` progress display, and checking `canRequestPackageInstalls()`.
-5. **Changing Tunnel URLs (`v1.2.6`–`v1.2.7` + Auto-Start)**: `trycloudflare.com` changed on every restart → replaced with permanent Tailscale Funnel (`https://fedora.tail6fe4b7.ts.net`), removed manual URL entry + `ntfy`, and configured `systemd --user` + linger so the server starts on boot.
+5. **Permanent Domain & Fallback Continuity (`v1.2.6`–`v2.3.0`)**: Replaced ephemeral `trycloudflare.com` and legacy Tailscale Funnel URLs with permanent Cloudflare Named Tunnel (`https://safemess.d1vy.in`), added 15s connection-banner debounce, fixed Google OAuth signup vs authenticated linking, and added zero-knowledge Supabase Realtime fallback during `instabox.sh` idle suspension.

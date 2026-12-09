@@ -13,7 +13,7 @@
       <div class="auth-brand">
         <div class="brand-monogram">S</div>
         <div>
-          <h1>safeMess <span class="ver-badge">v2.0</span></h1>
+          <h1>safeMess <span class="ver-badge">v2.3.0</span></h1>
           <p class="muted-text">Zero-Knowledge End-to-End Encrypted Messaging</p>
         </div>
       </div>
@@ -30,11 +30,35 @@
           <button id="loginBtn" type="submit" class="btn-primary" style="flex:1;">Log In</button>
           <button id="registerBtn" type="button" class="btn-secondary" style="flex:1;">Sign Up</button>
         </div>
-        <button id="googleLoginBtn" type="button" class="btn-secondary hidden">Sign in with Google</button>
+        <button id="googleLoginBtn" type="button" class="btn-secondary hidden">Continue with Google</button>
       </form>
       <div id="authBanner" class="inline-banner hidden"></div>
     </div>
   </section>
+
+  <!-- Google Sign-Up / Key-Unlock Modal -->
+  <div id="googleFlowBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span id="googleFlowTitle">Complete Google Sign-Up</span>
+        <button id="closeGoogleFlowBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="googleFlowHint" class="muted-small">Choose a username and encryption backup password for your new SafeMess identity.</p>
+        <form id="googleFlowForm" class="auth-stack">
+          <div id="googleFlowUsernameWrap" class="field">
+            <label for="googleFlowUsername">Username</label>
+            <input id="googleFlowUsername" type="text" placeholder="Choose a unique username" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="googleFlowPassword">Encryption Backup Password</label>
+            <input id="googleFlowPassword" type="password" placeholder="Minimum 4 characters" autocomplete="new-password" />
+          </div>
+          <button id="googleFlowSubmitBtn" type="submit" class="btn-primary">Continue</button>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- Main 4-Pane Relay Workspace -->
   <div id="workspaceView" class="relay-shell hidden">
@@ -251,6 +275,12 @@
           <input id="newPwInput" type="password" placeholder="New password (min 4 chars)" autocomplete="new-password" />
           <button type="submit" class="btn-primary">Update Password</button>
         </form>
+        <div id="googleLinkSection" class="hidden">
+          <div class="modal-divider"></div>
+          <div class="drawer-section-label">Google Sign-In</div>
+          <p id="googleLinkStatus" class="muted-small" style="margin-bottom:8px;">Checking status...</p>
+          <button id="googleLinkActionBtn" type="button" class="btn-secondary" style="width:100%;">Link Google Account</button>
+        </div>
         <div class="modal-divider"></div>
         <button id="logoutBtn" type="button" class="btn-danger" style="width:100%;">Log Out</button>
       </div>

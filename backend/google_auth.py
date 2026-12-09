@@ -2,26 +2,80 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
 from contextlib import closing
+from typing import Callable, Optional
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, Cookie, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Cookie, Header, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FinishSignIn(BaseModel):
     ticket: str = Field(min_length=43, max_length=43)
-    username: str = Field(default="", max_length=100)
-    password: str = Field(default="", max_length=1024)
 
 
-def google_auth_router(connect, verify_password, issue_session):
+class GoogleSignupRequest(BaseModel):
+    ticket: str = Field(min_length=43, max_length=43)
+    username: str
+    password: str
+    public_key: str
+    encrypted_private_key: str = ""
+    key_salt: str = ""
+    key_iv: str = ""
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Username must not be empty")
+        if len(cleaned) > 64:
+            raise ValueError("Username must be 64 characters or fewer")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if len(value) < 4:
+            raise ValueError("Password must be at least 4 characters")
+        return value
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("public_key must not be empty")
+        return cleaned
+
+
+def _suggest_username(user_obj: dict) -> str:
+    email = str(user_obj.get("email") or "").strip()
+    meta = user_obj.get("user_metadata")
+    full_name = ""
+    if isinstance(meta, dict):
+        full_name = str(meta.get("full_name") or meta.get("name") or "").strip()
+    raw = email.split("@", 1)[0] if email else full_name
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]", "", raw).strip("._-")
+    return cleaned[:24].lower()
+
+
+def google_auth_router(
+    connect: Callable,
+    hash_password: Callable,
+    issue_session: Callable,
+    generate_uid: Callable,
+    require_auth_user: Callable,
+    build_fallback_config: Callable,
+    on_directory_changed: Optional[Callable] = None,
+):
     router = APIRouter(prefix="/api/oauth/google")
     headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     cookie_name = "safemess_google_flow"
@@ -35,33 +89,84 @@ def google_auth_router(connect, verify_password, issue_session):
         base = urlsplit(base_url)
         secure = base.scheme == "https"
         loopback = base.scheme == "http" and base.hostname in {"localhost", "127.0.0.1", "::1"}
-        if not (project.scheme == "https" and project.hostname and key
-                and not (project.path or project.query or project.fragment or project.username)
-                and (secure or loopback) and base.hostname
-                and not (base.path or base.query or base.fragment or base.username)):
+        if not (
+            project.scheme == "https"
+            and project.hostname
+            and key
+            and not (project.path or project.query or project.fragment or project.username)
+            and (secure or loopback)
+            and base.hostname
+            and not (base.path or base.query or base.fragment or base.username)
+        ):
             raise HTTPException(503, "Google sign-in is not configured on this server")
         return supabase, key, base_url, secure
 
-    def digest(value):
+    def digest(value: str) -> str:
         return hashlib.sha256(value.encode()).hexdigest()
 
-    def ensure_tables(conn):
-        conn.execute("""
+    def ensure_tables(conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS google_sign_in (
                 ticket_hash TEXT PRIMARY KEY,
                 launch_hash TEXT UNIQUE NOT NULL,
                 verifier TEXT NOT NULL,
                 expires_at INTEGER NOT NULL,
                 subject TEXT,
-                error INTEGER NOT NULL DEFAULT 0
+                error INTEGER NOT NULL DEFAULT 0,
+                link_user_id INTEGER DEFAULT NULL,
+                suggested_username TEXT NOT NULL DEFAULT ''
             )
-        """)
-        conn.execute("""
+            """
+        )
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(google_sign_in)").fetchall()}
+        if "link_user_id" not in cols:
+            conn.execute("ALTER TABLE google_sign_in ADD COLUMN link_user_id INTEGER DEFAULT NULL")
+        if "suggested_username" not in cols:
+            conn.execute("ALTER TABLE google_sign_in ADD COLUMN suggested_username TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS google_accounts (
                 subject TEXT PRIMARY KEY,
                 user_id INTEGER UNIQUE NOT NULL
             )
-        """)
+            """
+        )
+
+    def _create_flow(conn: sqlite3.Connection, link_user_id: Optional[int]) -> tuple[str, str]:
+        ticket = secrets.token_urlsafe(32)
+        launch = secrets.token_urlsafe(32)
+        now = int(time.time())
+        ensure_tables(conn)
+        conn.execute("DELETE FROM google_sign_in WHERE expires_at <= ?", (now,))
+        conn.execute(
+            """
+            INSERT INTO google_sign_in
+                (ticket_hash, launch_hash, verifier, expires_at, subject, error, link_user_id, suggested_username)
+            VALUES (?, ?, ?, ?, NULL, 0, ?, '')
+            """,
+            (digest(ticket), digest(launch), secrets.token_urlsafe(48), now + 300, link_user_id),
+        )
+        return ticket, launch
+
+    def _auth_response_payload(conn: sqlite3.Connection, row: sqlite3.Row, token: str) -> dict:
+        fields = (
+            "id",
+            "username",
+            "uid",
+            "public_key",
+            "encrypted_private_key",
+            "key_salt",
+            "key_iv",
+            "avatar",
+            "created_at",
+        )
+        return {
+            "status": "ok",
+            "token": token,
+            **{k: row[k] for k in fields},
+            "fallback": build_fallback_config(conn, row["username"]),
+        }
 
     @router.get("/config")
     def config():
@@ -71,44 +176,93 @@ def google_auth_router(connect, verify_password, issue_session):
             return {"enabled": False}
         return {"enabled": True}
 
+    @router.get("/status")
+    def link_status(authorization: Optional[str] = Header(default=None)):
+        current_user = require_auth_user(authorization)
+        enabled = True
+        try:
+            settings()
+        except HTTPException:
+            enabled = False
+        with closing(connect()) as conn:
+            ensure_tables(conn)
+            row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
+            if not row:
+                raise HTTPException(401, "User not found")
+            linked = conn.execute(
+                "SELECT 1 FROM google_accounts WHERE user_id = ?",
+                (row["id"],),
+            ).fetchone()
+        return {"enabled": enabled, "linked": linked is not None}
+
     @router.post("/start")
     def start():
         _, _, base_url, _ = settings()
-        ticket = secrets.token_urlsafe(32)
-        launch = secrets.token_urlsafe(32)
-        now = int(time.time())
+        with closing(connect()) as conn, conn:
+            ticket, launch = _create_flow(conn, link_user_id=None)
+        return JSONResponse(
+            {"ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}"},
+            headers=headers,
+        )
+
+    @router.post("/link/start")
+    def start_link(authorization: Optional[str] = Header(default=None)):
+        current_user = require_auth_user(authorization)
+        _, _, base_url, _ = settings()
         with closing(connect()) as conn, conn:
             ensure_tables(conn)
-            conn.execute("DELETE FROM google_sign_in WHERE expires_at <= ?", (now,))
-            conn.execute(
-                "INSERT INTO google_sign_in VALUES (?, ?, ?, ?, NULL, 0)",
-                (digest(ticket), digest(launch), secrets.token_urlsafe(48), now + 300),
-            )
-        return JSONResponse({
-            "ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}",
-        }, headers=headers)
+            user_row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
+            if not user_row:
+                raise HTTPException(401, "User not found")
+            existing = conn.execute(
+                "SELECT 1 FROM google_accounts WHERE user_id = ?",
+                (user_row["id"],),
+            ).fetchone()
+            if existing is not None:
+                raise HTTPException(409, "A Google account is already linked to your profile")
+            ticket, launch = _create_flow(conn, link_user_id=user_row["id"])
+        return JSONResponse(
+            {"ticket": ticket, "url": f"{base_url}/api/oauth/google/launch/{launch}"},
+            headers=headers,
+        )
 
     @router.get("/launch/{launch}")
     def launch_browser(launch: str):
         supabase, _, base_url, secure = settings()
         with closing(connect()) as conn:
             ensure_tables(conn)
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT verifier FROM google_sign_in
                 WHERE launch_hash = ? AND expires_at > ? AND verifier <> ''
-            """, (digest(launch), int(time.time()))).fetchone()
+                """,
+                (digest(launch), int(time.time())),
+            ).fetchone()
         if row is None:
             raise HTTPException(410, "Google sign-in has expired")
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(row["verifier"].encode()).digest()
-        ).decode().rstrip("=")
-        query = urlencode({
-            "provider": "google", "redirect_to": base_url + callback_path,
-            "code_challenge": challenge, "code_challenge_method": "s256",
-        })
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(row["verifier"].encode()).digest())
+            .decode()
+            .rstrip("=")
+        )
+        query = urlencode(
+            {
+                "provider": "google",
+                "redirect_to": base_url + callback_path,
+                "code_challenge": challenge,
+                "code_challenge_method": "s256",
+            }
+        )
         response = RedirectResponse(f"{supabase}/auth/v1/authorize?{query}", headers=headers)
-        response.set_cookie(cookie_name, launch, max_age=300, httponly=True, secure=secure,
-                            samesite="lax", path=callback_path)
+        response.set_cookie(
+            cookie_name,
+            launch,
+            max_age=300,
+            httponly=True,
+            secure=secure,
+            samesite="lax",
+            path=callback_path,
+        )
         return response
 
     @router.get("/callback")
@@ -118,13 +272,17 @@ def google_auth_router(connect, verify_password, issue_session):
         with closing(connect()) as conn, conn:
             ensure_tables(conn)
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT verifier FROM google_sign_in
                 WHERE launch_hash = ? AND expires_at > ? AND verifier <> ''
-            """, (launch_hash, int(time.time()))).fetchone()
+                """,
+                (launch_hash, int(time.time())),
+            ).fetchone()
             if row:
                 conn.execute("UPDATE google_sign_in SET verifier = '' WHERE launch_hash = ?", (launch_hash,))
         subject = None
+        suggested = ""
         if row and code:
             try:
                 token_request = Request(
@@ -133,15 +291,24 @@ def google_auth_router(connect, verify_password, issue_session):
                     {"apikey": key, "Content-Type": "application/json"},
                 )
                 with urlopen(token_request, timeout=10) as result:
-                    subject = json.load(result)["user"]["id"]
+                    payload = json.load(result)
+                user_obj = payload.get("user") or {}
+                subject = user_obj.get("id")
+                suggested = _suggest_username(user_obj)
                 if not isinstance(subject, str) or not subject:
                     subject = None
             except (URLError, TimeoutError, ValueError, KeyError, TypeError):
                 subject = None
         if row:
             with closing(connect()) as conn, conn:
-                conn.execute("UPDATE google_sign_in SET subject = ?, error = ? WHERE launch_hash = ?",
-                             (subject, int(not subject), launch_hash))
+                conn.execute(
+                    """
+                    UPDATE google_sign_in
+                    SET subject = ?, error = ?, suggested_username = ?
+                    WHERE launch_hash = ?
+                    """,
+                    (subject, int(not subject), suggested, launch_hash),
+                )
         message = "Google sign-in confirmed." if subject else "Google sign-in could not be completed."
         response = HTMLResponse(f"<p>{message} You can close this tab and return to SafeMess.</p>", headers=headers)
         response.delete_cookie(cookie_name, path=callback_path, secure=secure, httponly=True)
@@ -151,49 +318,190 @@ def google_auth_router(connect, verify_password, issue_session):
     def finish(payload: FinishSignIn):
         settings()
         ticket_hash = digest(payload.ticket)
+        now = int(time.time())
         with closing(connect()) as conn, conn:
             ensure_tables(conn)
             conn.execute("BEGIN IMMEDIATE")
             flow = conn.execute(
-                "SELECT subject, error FROM google_sign_in WHERE ticket_hash = ? AND expires_at > ?",
-                (ticket_hash, int(time.time())),
+                """
+                SELECT subject, error, link_user_id, suggested_username
+                FROM google_sign_in
+                WHERE ticket_hash = ? AND expires_at > ?
+                """,
+                (ticket_hash, now),
             ).fetchone()
             if not flow:
                 raise HTTPException(410, "Google sign-in has expired")
+            if flow["link_user_id"] is not None:
+                raise HTTPException(403, "Invalid sign-in flow")
             if flow["error"]:
                 raise HTTPException(401, "Google sign-in was declined or could not be completed")
             if not flow["subject"]:
                 return JSONResponse({"status": "pending"}, 202, headers=headers)
 
             linked = conn.execute(
-                "SELECT user_id FROM google_accounts WHERE subject = ?", (flow["subject"],),
+                "SELECT user_id FROM google_accounts WHERE subject = ?",
+                (flow["subject"],),
             ).fetchone()
-            if linked:
-                row = conn.execute("SELECT * FROM users WHERE id = ?", (linked["user_id"],)).fetchone()
-                if not row:
-                    raise HTTPException(401, "The linked SafeMess account no longer exists")
-            else:
-                if not payload.username or not payload.password:
-                    return JSONResponse({"status": "link_required"}, 428, headers=headers)
-                row = conn.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)",
-                                   (payload.username,)).fetchone()
-                if not row or not verify_password(payload.password, row["password_hash"]):
-                    conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
-                    return JSONResponse(
-                        {"detail": "Enter your existing SafeMess username and password to link Google"},
-                        status_code=401, headers=headers,
-                    )
-                if not all(row[field] for field in ("encrypted_private_key", "key_salt", "key_iv")):
-                    raise HTTPException(409, "Sign in with your SafeMess password once to set up key recovery")
-                try:
-                    conn.execute("INSERT INTO google_accounts VALUES (?, ?)", (flow["subject"], row["id"]))
-                except sqlite3.IntegrityError:
-                    raise HTTPException(409, "This SafeMess account is already linked to a Google account") from None
+            if not linked:
+                # Extend ticket window so user can complete Google Sign-Up cleanly
+                conn.execute(
+                    "UPDATE google_sign_in SET expires_at = ? WHERE ticket_hash = ?",
+                    (now + 300, ticket_hash),
+                )
+                return JSONResponse(
+                    {
+                        "status": "signup_required",
+                        "suggested_username": flow["suggested_username"] or "",
+                    },
+                    428,
+                    headers=headers,
+                )
+
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (linked["user_id"],)).fetchone()
+            if not row:
+                raise HTTPException(401, "The linked SafeMess account no longer exists")
+
             conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
             token = issue_session(conn, row["username"])
-            fields = ("id", "username", "uid", "public_key", "encrypted_private_key", "key_salt",
-                      "key_iv", "avatar", "created_at")
-            return JSONResponse({"status": "ok", "token": token, **{key: row[key] for key in fields}},
-                                headers=headers)
+            return JSONResponse(_auth_response_payload(conn, row, token), headers=headers)
+
+    @router.post("/signup")
+    def google_signup(payload: GoogleSignupRequest, background_tasks: BackgroundTasks):
+        settings()
+        ticket_hash = digest(payload.ticket)
+        now = int(time.time())
+        with closing(connect()) as conn, conn:
+            ensure_tables(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            flow = conn.execute(
+                """
+                SELECT subject, error, link_user_id
+                FROM google_sign_in
+                WHERE ticket_hash = ? AND expires_at > ?
+                """,
+                (ticket_hash, now),
+            ).fetchone()
+            if not flow:
+                raise HTTPException(410, "Google sign-in has expired")
+            if flow["link_user_id"] is not None:
+                raise HTTPException(403, "Invalid sign-up flow")
+            if flow["error"] or not flow["subject"]:
+                raise HTTPException(401, "Google verification is not complete")
+
+            already = conn.execute(
+                "SELECT user_id FROM google_accounts WHERE subject = ?",
+                (flow["subject"],),
+            ).fetchone()
+            if already:
+                raise HTTPException(409, "This Google account is already registered. Sign in with Google instead.")
+
+            existing_user = conn.execute(
+                "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
+                (payload.username,),
+            ).fetchone()
+            if existing_user is not None:
+                raise HTTPException(
+                    409,
+                    "Username is already taken. Choose a new username, or log in with your password first to link Google in Settings.",
+                )
+
+            pw_hash = hash_password(payload.password)
+            user_uid = generate_uid(conn, payload.username)
+            inbox_key = secrets.token_hex(16)
+            cursor = conn.execute(
+                """
+                INSERT INTO users (
+                    username, password_hash, public_key, encrypted_private_key,
+                    key_salt, key_iv, uid, inbox_key
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.username,
+                    pw_hash,
+                    payload.public_key,
+                    payload.encrypted_private_key.strip(),
+                    payload.key_salt.strip(),
+                    payload.key_iv.strip(),
+                    user_uid,
+                    inbox_key,
+                ),
+            )
+            user_id = cursor.lastrowid
+            conn.execute("INSERT INTO google_accounts VALUES (?, ?)", (flow["subject"], user_id))
+            conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
+
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            token = issue_session(conn, row["username"])
+            resp = _auth_response_payload(conn, row, token)
+
+        if on_directory_changed is not None:
+            background_tasks.add_task(on_directory_changed)
+        return JSONResponse(resp, headers=headers)
+
+    @router.post("/link/finish")
+    def finish_link(
+        payload: FinishSignIn,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        current_user = require_auth_user(authorization)
+        settings()
+        ticket_hash = digest(payload.ticket)
+        now = int(time.time())
+        with closing(connect()) as conn, conn:
+            ensure_tables(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            user_row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
+            if not user_row:
+                raise HTTPException(401, "User not found")
+
+            flow = conn.execute(
+                """
+                SELECT subject, error, link_user_id
+                FROM google_sign_in
+                WHERE ticket_hash = ? AND expires_at > ?
+                """,
+                (ticket_hash, now),
+            ).fetchone()
+            if not flow:
+                raise HTTPException(410, "Google link session has expired")
+            if flow["link_user_id"] != user_row["id"]:
+                raise HTTPException(403, "This Google link session belongs to another user")
+            if flow["error"]:
+                raise HTTPException(401, "Google sign-in was declined or could not be completed")
+            if not flow["subject"]:
+                return JSONResponse({"status": "pending"}, 202, headers=headers)
+
+            existing_for_user = conn.execute(
+                "SELECT 1 FROM google_accounts WHERE user_id = ?",
+                (user_row["id"],),
+            ).fetchone()
+            if existing_for_user is not None:
+                conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
+                raise HTTPException(409, "Your account is already linked to a Google account")
+
+            existing_for_subject = conn.execute(
+                "SELECT user_id FROM google_accounts WHERE subject = ?",
+                (flow["subject"],),
+            ).fetchone()
+            if existing_for_subject is not None:
+                conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
+                raise HTTPException(409, "This Google account is already linked to a different SafeMess account")
+
+            conn.execute("INSERT INTO google_accounts VALUES (?, ?)", (flow["subject"], user_row["id"]))
+            conn.execute("DELETE FROM google_sign_in WHERE ticket_hash = ?", (ticket_hash,))
+        return JSONResponse({"status": "ok", "linked": True}, headers=headers)
+
+    @router.delete("/link")
+    def unlink_google(authorization: Optional[str] = Header(default=None)):
+        current_user = require_auth_user(authorization)
+        with closing(connect()) as conn, conn:
+            ensure_tables(conn)
+            user_row = conn.execute("SELECT id FROM users WHERE username = ?", (current_user,)).fetchone()
+            if not user_row:
+                raise HTTPException(401, "User not found")
+            conn.execute("DELETE FROM google_accounts WHERE user_id = ?", (user_row["id"],))
+        return JSONResponse({"status": "ok", "linked": False}, headers=headers)
 
     return router

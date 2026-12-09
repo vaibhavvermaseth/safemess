@@ -32,7 +32,7 @@ flowchart TD
 ## 5.2 Networking & Real-Time WebSockets (`SafeMessApi.kt`)
 
 [SafeMessApi.kt](../android/app/src/main/kotlin/com/safemess/app/network/SafeMessApi.kt) uses **OkHttp** on `Dispatchers.IO`:
-- **Base Client**: `connectTimeout(15s)`, `readTimeout(30s)`, `pingInterval(25s)` (keeps WebSockets alive through NATs and Cloudflare/Tailscale proxies).
+- **Base Client**: `connectTimeout(15s)`, `readTimeout(30s)`, `pingInterval(20s)` (keeps WebSockets alive through NATs and Cloudflare proxies, while allowing a 15s grace window before switching to the "Connecting to server..." state or activating Supabase fallback).
 - **WebSocket Event Parsing (`WsEvent`)**: Converts incoming JSON frames into strongly typed Kotlin events:
   - `WsEvent.Message(WireMessage)` (includes `isMedia: Boolean`)
   - `WsEvent.Ack(id, iv)` (links optimistic local bubble to server DB `id`)
@@ -71,7 +71,7 @@ Android aggressively kills background sockets whenever you swipe an app out of R
    - `checkForUpdates()` hits `GET /api/app/version` and compares `info.versionCode > BuildConfig.VERSION_CODE`.
    - `downloadAndInstallUpdate()` checks `canRequestPackageInstalls()` first (opening `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` on Android 8–16 if disabled), downloads `app-release.apk` with live `%` progress (`readTimeout = 180s`) into `cacheDir`, and launches `Intent.ACTION_VIEW` via `FileProvider` ([res/xml/file_paths.xml](../android/app/src/main/res/xml/file_paths.xml)).
 3. **Permanent Default Server URL**:
-   - Pre-configured with `DEFAULT_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"` and automatically migrates any old saved `trycloudflare.com` URLs without asking the user to paste links on login.
+   - Pre-configured with `DEFAULT_SERVER_URL = "https://safemess.d1vy.in"` and automatically migrates legacy `trycloudflare.com` or `ts.net` URLs without asking the user to paste links on login.
 4. **Release Signing**:
    - Signed with `android/app/safemess-release.jks` so every OTA update upgrades in-place without uninstalling or losing local `SharedPreferences` keys and cached media.
    - Built via `./gradlew assembleRelease --max-workers=1 --console=plain` (`-Xmx3072m` configured in `gradle.properties` for smooth Fedora laptop builds).

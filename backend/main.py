@@ -1,19 +1,26 @@
+import asyncio
 import hashlib
 import hmac
 import json
 import re
 import secrets
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Dict, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from starlette.websockets import WebSocketState
+from fallback_sync import (
+    build_client_fallback_config,
+    drain_fallback_into_sqlite,
+    sync_directory_async,
+    sync_directory_to_supabase_sync,
+)
 from google_auth import google_auth_router
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -128,12 +135,16 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
             if "uid" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+            if "inbox_key" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN inbox_key TEXT NOT NULL DEFAULT ''")
 
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uid ON users (uid) WHERE uid != ''"
             )
             for missing in conn.execute("SELECT id, username FROM users WHERE uid = '' OR uid IS NULL OR uid LIKE 'SM-%'").fetchall():
                 conn.execute("UPDATE users SET uid = ? WHERE id = ?", (_generate_unique_uid(conn, missing["username"]), missing["id"]))
+            for missing_inbox in conn.execute("SELECT id FROM users WHERE inbox_key = '' OR inbox_key IS NULL").fetchall():
+                conn.execute("UPDATE users SET inbox_key = ? WHERE id = ?", (secrets.token_hex(16), missing_inbox["id"]))
 
             conn.execute(
                 """
@@ -196,9 +207,17 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
             if "reply_to_id" not in msg_cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
+            if "client_msg_id" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN client_msg_id TEXT DEFAULT NULL")
 
             conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
 
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg_id
+                ON messages (client_msg_id) WHERE client_msg_id IS NOT NULL
+                """
+            )
             conn.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_messages_pair_time
@@ -367,18 +386,46 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
+async def _fallback_sync_loop() -> None:
+    await sync_directory_async(get_db_connection)
+    await drain_fallback_into_sqlite(get_db_connection, manager, _serialize_message)
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await drain_fallback_into_sqlite(get_db_connection, manager, _serialize_message)
+            await sync_directory_async(get_db_connection)
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    yield
+    sync_task = asyncio.create_task(_fallback_sync_loop())
+    try:
+        yield
+    finally:
+        sync_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await sync_task
 
 
 app = FastAPI(
     title="safeMess Zero-Knowledge E2EE Backend",
-    version="2.0.0",
+    version="2.3.0",
     lifespan=lifespan,
 )
-app.include_router(google_auth_router(get_db_connection, verify_password, create_session))
+app.include_router(
+    google_auth_router(
+        get_db_connection,
+        hash_password,
+        create_session,
+        _generate_unique_uid,
+        require_auth_user,
+        build_client_fallback_config,
+        lambda: sync_directory_to_supabase_sync(get_db_connection),
+    )
+)
 
 
 class ReactRequest(BaseModel):
@@ -561,7 +608,7 @@ def health_check() -> dict:
 
 
 @app.post("/api/register")
-def register_user(payload: RegisterRequest) -> dict:
+def register_user(payload: RegisterRequest, background_tasks: BackgroundTasks) -> dict:
     conn = get_db_connection()
     try:
         # Enforce strict case-insensitive username uniqueness
@@ -577,11 +624,12 @@ def register_user(payload: RegisterRequest) -> dict:
 
         pw_hash = hash_password(payload.password)
         user_uid = _generate_unique_uid(conn, payload.username)
+        inbox_key = secrets.token_hex(16)
         with conn:
             conn.execute(
                 """
-                INSERT INTO users (username, password_hash, public_key, encrypted_private_key, key_salt, key_iv, uid)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO users (username, password_hash, public_key, encrypted_private_key, key_salt, key_iv, uid, inbox_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.username,
@@ -591,6 +639,7 @@ def register_user(payload: RegisterRequest) -> dict:
                     payload.key_salt.strip(),
                     payload.key_iv.strip(),
                     user_uid,
+                    inbox_key,
                 ),
             )
         token = create_session(conn, payload.username)
@@ -601,9 +650,11 @@ def register_user(payload: RegisterRequest) -> dict:
             """,
             (payload.username,),
         ).fetchone()
+        fallback_cfg = build_client_fallback_config(conn, payload.username)
     finally:
         conn.close()
 
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {
         "status": "ok",
         "token": token,
@@ -616,12 +667,14 @@ def register_user(payload: RegisterRequest) -> dict:
         "key_iv": row["key_iv"],
         "avatar": row["avatar"],
         "created_at": row["created_at"],
+        "fallback": fallback_cfg,
     }
 
 
 @app.post("/api/login")
-def login_user(payload: LoginRequest) -> dict:
+def login_user(payload: LoginRequest, background_tasks: BackgroundTasks) -> dict:
     conn = get_db_connection()
+    key_updated = False
     try:
         row = conn.execute(
             """
@@ -637,6 +690,7 @@ def login_user(payload: LoginRequest) -> dict:
         if not row["encrypted_private_key"] and payload.public_key and payload.public_key.strip():
             new_pub = payload.public_key.strip()
             if new_pub != row["public_key"]:
+                key_updated = True
                 with conn:
                     conn.execute(
                         "UPDATE users SET public_key = ? WHERE username = ?",
@@ -650,9 +704,12 @@ def login_user(payload: LoginRequest) -> dict:
             """,
             (actual_username,),
         ).fetchone()
+        fallback_cfg = build_client_fallback_config(conn, actual_username)
     finally:
         conn.close()
 
+    if key_updated:
+        background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {
         "status": "ok",
         "token": token,
@@ -665,6 +722,7 @@ def login_user(payload: LoginRequest) -> dict:
         "key_iv": updated["key_iv"],
         "avatar": updated["avatar"],
         "created_at": updated["created_at"],
+        "fallback": fallback_cfg,
     }
 
 
@@ -679,6 +737,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=401, detail="User no longer exists")
+        fallback_cfg = build_client_fallback_config(conn, current_user)
     finally:
         conn.close()
     return {
@@ -689,7 +748,26 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         "public_key": row["public_key"],
         "avatar": row["avatar"],
         "created_at": row["created_at"],
+        "fallback": fallback_cfg,
     }
+
+
+@app.get("/api/fallback/config")
+def get_fallback_config(authorization: Optional[str] = Header(default=None)) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        return build_client_fallback_config(conn, current_user)
+    finally:
+        conn.close()
+
+
+@app.post("/api/fallback/sync")
+async def sync_fallback_now(authorization: Optional[str] = Header(default=None)) -> dict:
+    require_auth_user(authorization)
+    imported = await drain_fallback_into_sqlite(get_db_connection, manager, _serialize_message)
+    await sync_directory_async(get_db_connection)
+    return {"status": "ok", "imported": imported}
 
 
 @app.post("/api/logout")
@@ -708,6 +786,7 @@ def logout_user(authorization: Optional[str] = Header(default=None)) -> dict:
 @app.post("/api/keys/backup")
 def save_key_backup(
     payload: KeyBackupRequest,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
@@ -730,12 +809,14 @@ def save_key_backup(
             )
     finally:
         conn.close()
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {"status": "ok"}
 
 
 @app.put("/api/profile/avatar")
 def update_avatar(
     payload: AvatarRequest,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
@@ -748,6 +829,7 @@ def update_avatar(
             )
     finally:
         conn.close()
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {"status": "ok", "avatar": payload.avatar}
 
 
@@ -808,6 +890,7 @@ class AddContactRequest(BaseModel):
 @app.post("/api/contacts/add")
 def add_contact_by_uid(
     payload: AddContactRequest,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     current_user = require_auth_user(authorization)
@@ -827,9 +910,14 @@ def add_contact_by_uid(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
                 (current_user, peer_name),
             )
+            conn.execute(
+                "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
+                (peer_name, current_user),
+            )
     finally:
         conn.close()
 
+    background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {
         "status": "ok",
         "user": {
@@ -1371,14 +1459,21 @@ async def websocket_endpoint(
                         "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
                         (recipient, cleaned_user),
                     )
+                    client_msg_id = str(data.get("client_msg_id") or "").strip() or f"{cleaned_user}:{iv}"
                     cursor = conn.execute(
                         """
-                        INSERT INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT OR IGNORE INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0, reply_to_id),
+                        (cleaned_user, recipient, ciphertext, iv, 1 if is_media else 0, reply_to_id, client_msg_id),
                     )
                     msg_id = cursor.lastrowid
+                    if not msg_id:
+                        existing_row = conn.execute(
+                            "SELECT id FROM messages WHERE client_msg_id = ?",
+                            (client_msg_id,),
+                        ).fetchone()
+                        msg_id = existing_row["id"] if existing_row else 0
                 row = conn.execute(
                     """
                     SELECT id, sender, recipient, ciphertext, iv, edited, is_media,

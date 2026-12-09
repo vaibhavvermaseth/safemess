@@ -89,6 +89,7 @@ fun ChatsScreen(
     onOpenMenu: () -> Unit,
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onRetryConnection: () -> Unit,
     onAddByUid: (String) -> Unit,
     onCopyOwnUid: () -> Unit,
     onSelectUser: (String) -> Unit,
@@ -239,9 +240,9 @@ fun ChatsScreen(
                 }
             }
 
-            // Quiet connection strip shown only while offline / reconnecting
+            // Quiet connection strip shown only when backup relay is active or server unreachable > 15s
             AnimatedVisibility(
-                visible = !state.wsConnected,
+                visible = state.isFallbackActive || state.showConnectionBanner,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -249,7 +250,7 @@ fun ChatsScreen(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onRefresh)
+                        .clickable(onClick = onRetryConnection)
                 ) {
                     Row(
                         modifier = Modifier
@@ -259,12 +260,16 @@ fun ChatsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Connecting to server...",
+                            text = if (state.isFallbackActive) {
+                                "Backup relay active (Supabase) — waiting for server"
+                            } else {
+                                "Connecting to server..."
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = "Retry",
+                            text = if (state.isFallbackActive) "Check" else "Retry",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary

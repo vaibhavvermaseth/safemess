@@ -315,6 +315,8 @@ fun DrawerMenuContent(
 fun AccountSecuritySheet(
     state: SafeMessUiState,
     onSaveServerUrl: (String) -> Unit,
+    onLinkGoogle: () -> Unit,
+    onUnlinkGoogle: () -> Unit,
     onCopyUid: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -358,8 +360,27 @@ fun AccountSecuritySheet(
             )
             SheetDetailRow(
                 label = "Connection",
-                value = if (state.wsConnected) "Connected (WebSocket)" else "Offline / Reconnecting"
+                value = when {
+                    state.isFallbackActive -> "Backup Relay (Supabase)"
+                    state.wsConnected -> "Connected (WebSocket)"
+                    else -> "Offline / Reconnecting"
+                }
             )
+
+            if (state.googleEnabled) {
+                HorizontalDivider(color = colors.hairlineDivider)
+                SheetDetailRow(
+                    label = "Google sign-in",
+                    value = if (state.googleLinked) "Linked" else "Not linked"
+                )
+                OutlinedButton(
+                    onClick = if (state.googleLinked) onUnlinkGoogle else onLinkGoogle,
+                    enabled = !state.isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (state.googleLinked) "Unlink Google account" else "Link Google account")
+                }
+            }
 
             HorizontalDivider(color = colors.hairlineDivider)
 

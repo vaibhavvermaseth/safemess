@@ -20,7 +20,7 @@ A self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 messaging a
 | **Backend & DB** | Python, FastAPI, Uvicorn, WebSockets, SQLite (`chat.db`) |
 | **Web Client** | Vanilla HTML5, CSS3 (Claymorphism + Dark Mode), Vanilla JS, Web Crypto API, IndexedDB |
 | **Android App** | Kotlin, Jetpack Compose (Material 3), OkHttp (REST + WebSockets), Java `KeyAgreement` / `Cipher` |
-| **Tunneling & Alerts** | Cloudflare Tunnel (`cloudflared` over HTTP/2), `ntfy.sh` / Telegram notifications |
+| **Tunneling & Domain** | Cloudflare Tunnel (`cloudflared` over HTTP/2) on `https://safemess.d1vy.in` with Supabase Realtime backup relay |
 | **Local Admin** | FastAPI (`dev-admin/`) bound strictly to `127.0.0.1:8001` |
 
 ---
@@ -57,18 +57,18 @@ cd safeMess
 ```
 Open **`http://localhost:8000`** in your browser. FastAPI serves both the web frontend and the backend API from the same origin.
 
-### 2. Expose Over HTTPS Across Any Network (Optional)
-Install `cloudflared` and run:
+### 2. Expose Over HTTPS on `https://safemess.d1vy.in` (Cloudflare Tunnel)
+Install `cloudflared`, configure your named tunnel (via `~/.cloudflared/config.yml`, `SAFEMESS_CLOUDFLARE_TUNNEL`, or `SAFEMESS_CLOUDFLARE_TOKEN`) pointing `safemess.d1vy.in` to `http://127.0.0.1:8000`, and run:
 ```bash
 ./start.sh --tunnel
 ```
-This opens a public `https://....trycloudflare.com` tunnel (using `--protocol http2`) so both the web app and Android app can connect from any network.
+This exposes safeMess permanently at **`https://safemess.d1vy.in`** over HTTP/2 so both the web app and Android app connect from any network without Tailscale. (Pass `./start.sh --tunnel --quick` if you ever want a temporary `trycloudflare.com` quick tunnel.)
 
 ---
 
-## Google sign-in with Supabase Auth
+## Google sign-in & Supabase Realtime fallback
 
-Both clients open Google sign-in in a browser and return to the existing SafeMess account. Create a SafeMess account with the regular sign-up form before linking Google. To link for the first time, enter the existing SafeMess username and password and choose **Sign in with Google**. After linking, the password unlocks the encrypted private-key backup on the device.
+Both clients support **Sign up with Google** and **Sign in with Google** directly on the auth screen. Existing username/password accounts can link or unlink Google only **after signing in** from Settings (**UID, Keys & Server** on Android, **Account & Security** on Web). When `instabox.sh` is suspended or unreachable, clients automatically fall back to an authenticated **Supabase Realtime** backup relay (`safemess-relay` Edge Function + ES256 signed tokens) while keeping messages E2EE, and automatically sync and return to `instabox.sh` as soon as it recovers.
 
 1. Enable Google in the Supabase project's [Auth providers](https://supabase.com/dashboard/project/_/auth/providers). Enter the Google OAuth Web client ID and secret there, and register Supabase's callback URL with Google.
 2. Add `<SafeMess origin>/api/oauth/google/callback` to [Supabase Auth redirect URLs](https://supabase.com/dashboard/project/_/auth/url-configuration).
@@ -78,7 +78,8 @@ Both clients open Google sign-in in a browser and return to the existing SafeMes
    | --- | --- |
    | `SUPABASE_URL` | The Supabase project's HTTPS URL |
    | `SUPABASE_PUBLISHABLE_KEY` | The project's publishable API key |
-   | `SAFEMESS_OAUTH_BASE_URL` | The SafeMess origin that browsers and Android can reach, such as `https://chat.example.com` |
+   | `SAFEMESS_OAUTH_BASE_URL` | The SafeMess origin that browsers and Android can reach, such as `https://safemess.d1vy.in` |
+   | `SAFEMESS_FALLBACK_PRIVATE_KEY_PATH` | Path to the ES256 PEM private key used to sign fallback relay tokens (defaults to `/etc/safemess-fallback.pem`) |
 
 The SafeMess origin uses HTTPS. Loopback HTTP is available for local development. The sign-in button appears when the FastAPI settings are present.
 

@@ -85,6 +85,25 @@ class E2eeCryptoManager(context: Context) {
         )
     }
 
+    fun getStoredIdentityIfMatches(username: String, expectedPublicKeyB64: String): StoredIdentity? {
+        val privKeyB64 = prefs.getString("priv_$username", null) ?: return null
+        val pubKeyB64 = prefs.getString("pub_$username", null) ?: return null
+        if (pubKeyB64 != expectedPublicKeyB64) return null
+        return runCatching {
+            val keyFactory = KeyFactory.getInstance("EC")
+            val privBytes = Base64.decode(privKeyB64, Base64.NO_WRAP)
+            val pubBytes = Base64.decode(pubKeyB64, Base64.NO_WRAP)
+            val privateKey = keyFactory.generatePrivate(PKCS8EncodedKeySpec(privBytes))
+            val publicKey = keyFactory.generatePublic(X509EncodedKeySpec(pubBytes))
+            StoredIdentity(
+                keyPair = KeyPair(publicKey, privateKey),
+                publicKeyBase64 = pubKeyB64,
+                fingerprint = computeFingerprint(pubBytes),
+                fromCache = true
+            )
+        }.getOrNull()
+    }
+
     fun computeFingerprint(spkiBase64: String): String {
         val raw = Base64.decode(spkiBase64, Base64.NO_WRAP)
         return computeFingerprint(raw)

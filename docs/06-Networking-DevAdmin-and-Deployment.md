@@ -9,25 +9,25 @@ Here is how **safeMess** solves all three.
 
 ---
 
-## 6.1 Getting a Permanent Public URL (Cloudflare vs. `playit.gg` vs. Tailscale Funnel)
+## 6.1 Getting a Permanent Public URL (Cloudflare Named Tunnel vs. Quick Tunnels & Tailscale)
 
 | Approach | How It Works | Pros & Cons for **safeMess** |
 | :--- | :--- | :--- |
-| **Cloudflare Quick Tunnel** (`*.trycloudflare.com`) | `cloudflared` opens an outbound HTTP/2 tunnel without login | Zero setup, **but generates a brand-new random URL every restart**, forcing you to re-paste links in the Android app. |
-| **`playit.gg`** | TCP/UDP game-server tunnel (great for Minecraft) | Free tier gives raw `host:port` TCP without HTTPS/TLS, which **breaks WebCrypto (`crypto.subtle`) in browsers** and exposes unencrypted WebSockets at the transport layer. |
-| **Tailscale Funnel** (**Current Solution**) | Proxies `https://fedora.tail6fe4b7.ts.net` → `127.0.0.1:8000` with automatic Let's Encrypt TLS | **100% free, unlimited bandwidth, permanent HTTPS + WSS URL**, works from any phone/browser without installing Tailscale on friends' phones. |
+| **Cloudflare Quick Tunnel** (`*.trycloudflare.com`) | `cloudflared` opens an outbound HTTP/2 tunnel without login | Zero setup, **but generates a brand-new random URL every restart**, forcing you to re-paste links in clients. |
+| **Tailscale Funnel** (Legacy) | Exposed `fedora.tail6fe4b7.ts.net` from a personal host | Worked while tied to a personal laptop, replaced when moving the primary backend to `instabox.sh`. |
+| **Cloudflare Named Tunnel + Supabase Fallback** (**Current Solution**) | Proxies `https://safemess.d1vy.in` -> `127.0.0.1:8000` on `instabox.sh` with Cloudflare TLS; falls back to Supabase Edge Function `safemess-relay` + Realtime WS during idle suspension | **Permanent domain (`safemess.d1vy.in`), zero-knowledge E2EE continuity even during `instabox.sh` suspension, and automatic drain back to SQLite when `instabox.sh` wakes.** |
 
 ### How [start.sh](../start.sh) Connects Everything
 Running `safemess` (or `safemess --tunnel`):
-1. Ensures `backend/.venv` exists and has `fastapi`, `uvicorn[standard]`, and `websockets` installed.
-2. In `--tunnel` mode, inspects `tailscale status --json`: if `BackendState == "Running"`, it launches `uvicorn` on `127.0.0.1:8000` and exposes it permanently via `tailscale funnel 8000` (with `safemess --tunnel --cloudflare` kept only as an offline fallback).
+1. Ensures `backend/.venv` exists and has `fastapi`, `uvicorn[standard]`, `websockets`, and `cryptography` installed.
+2. In `--tunnel` mode, launches `uvicorn` on `127.0.0.1:8000` and exposes it through `cloudflared` (named tunnel when configured, or quick tunnel as local dev fallback).
 
 ---
 
 ## 6.2 `dev safeMess`: Local-Only Admin Dashboard (`127.0.0.1:8001`)
 
 Security rule: **Admin tools must never share the same public tunnel port as user traffic.**
-Even if someone accesses `https://fedora.tail6fe4b7.ts.net`, none of the `/api/dev/*` routes exist on port `8000`. Instead, [dev-safemess.sh](../dev-safemess.sh) binds [dev-admin/main.py](../dev-admin/main.py) strictly to loopback **`127.0.0.1:8001`**.
+Even if someone accesses `https://safemess.d1vy.in`, none of the `/api/dev/*` routes exist on port `8000`. Instead, [dev-safemess.sh](../dev-safemess.sh) binds [dev-admin/main.py](../dev-admin/main.py) strictly to loopback **`127.0.0.1:8001`**.
 
 ### What [dev-admin/main.py](../dev-admin/main.py) & [dev-admin/index.html](../dev-admin/index.html) Give You
 1. **Storage & Server Caps Monitor**:
@@ -47,19 +47,18 @@ Even if someone accesses `https://fedora.tail6fe4b7.ts.net`, none of the `/api/d
 
 ## 6.3 Automatic Startup on Laptop Reboot (`systemd --user`)
 
-You should never have to remember to open a terminal and type `safemess --tunnel` after restarting Fedora. We configured a **systemd user service** (`~/.config/systemd/user/safemess.service`):
+You should never have to remember to open a terminal and type `safemess --tunnel` after restarting Fedora. We run **two `systemd` services** on `instabox.sh`: `safemess.service` (FastAPI/Uvicorn on `127.0.0.1:8000` with `SAFEMESS_OAUTH_BASE_URL=https://safemess.d1vy.in` and ES256 fallback signing key `/etc/safemess-fallback.pem`) and `safemess-tunnel.service` (`cloudflared tunnel run`). For local Fedora user-session setups, an equivalent unit uses:
 
 ```ini
 [Unit]
-Description=safeMess E2EE Server & Tailscale Funnel
-After=network-online.target tailscaled.service
+Description=safeMess E2EE Server & Cloudflare Tunnel
+After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=/home/vaibhavseth/Documents/liveProjects/safeMess/backend
 ExecStart=/home/vaibhavseth/Documents/liveProjects/safeMess/backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --ws-max-size 16777216 --log-level warning
-ExecStartPost=-/usr/bin/tailscale funnel --bg 8000
 Restart=always
 RestartSec=3
 
@@ -68,7 +67,7 @@ WantedBy=default.target
 ```
 
 Two Linux features make this rock-solid:
-1. **`systemctl --user enable safemess.service`** + **`Restart=always`**: Launches `uvicorn` cleanly and restarts it within 3 seconds if it ever crashes, while `tailscale funnel --bg 8000` ensures Tailscale's persistent proxy points to port `8000`.
-2. **`loginctl enable-linger "$USER"` (`Linger=yes`)**: Normally, user systemd services only start after you log into the desktop. With **linger enabled**, Fedora starts your user manager — and therefore **safeMess** — **immediately on boot before anyone even logs in**!
+1. **`systemctl enable` / `systemctl --user enable` + `Restart=always`**: Launches `uvicorn` cleanly and restarts it automatically if it ever exits, while `cloudflared` keeps the Cloudflare Named Tunnel pointing to `127.0.0.1:8000`.
+2. **`loginctl enable-linger "$USER"` (`Linger=yes`)** on desktop hosts ensures user services start at boot. On `instabox.sh`, whenever an idle sandbox suspends after 30 minutes (producing Cloudflare HTTP 530), clients transparently switch to Supabase Realtime fallback until `instabox.sh` wakes and drains messages back to SQLite.
 
 Next up: **[Appendix: Glossary, API & Methods Reference](./07-Appendix-Glossary-and-Methods-Reference.md)**.

@@ -18,7 +18,7 @@ if [ ! -d "$VENV_DIR" ]; then
   python3 -m venv "$VENV_DIR"
 fi
 
-if ! "$VENV_DIR/bin/python" -c "import fastapi, uvicorn, websockets" >/dev/null 2>&1; then
+if ! "$VENV_DIR/bin/python" -c "import fastapi, uvicorn, websockets, cryptography" >/dev/null 2>&1; then
   echo "[safeMess] Installing backend dependencies..."
   "$VENV_DIR/bin/pip" install -r "$BACKEND_DIR/requirements.txt"
 fi
@@ -35,14 +35,15 @@ copy_to_clipboard() {
 
 cd "$BACKEND_DIR"
 
+DOMAIN_URL="${SAFEMESS_PUBLIC_URL:-https://safemess.d1vy.in}"
+
 if [[ "${1:-}" == "--tunnel" ]]; then
-  USE_TAILSCALE=0
-  TS_DNS=""
-  if [[ "${2:-}" != "--cloudflare" ]] && command -v tailscale >/dev/null 2>&1; then
-    TS_DNS="$(tailscale status --json 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print((d.get("Self",{}).get("DNSName") or "").rstrip(".")) if d.get("BackendState")=="Running" else print("")' 2>/dev/null || true)"
-    if [[ -n "$TS_DNS" ]]; then
-      USE_TAILSCALE=1
-    fi
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    echo ""
+    echo "Error: cloudflared is not installed."
+    echo "Install cloudflared to expose safeMess on $DOMAIN_URL."
+    echo ""
+    exit 1
   fi
 
   "$VENV_DIR/bin/uvicorn" main:app --host 127.0.0.1 --port "$PORT" --ws-max-size 16777216 --log-level warning &
@@ -52,38 +53,17 @@ if [[ "${1:-}" == "--tunnel" ]]; then
 
   echo "[safeMess] Local server ready on http://localhost:$PORT"
 
-  if [[ "$USE_TAILSCALE" -eq 1 ]]; then
-    URL="https://$TS_DNS"
-    echo "[safeMess] Starting permanent Tailscale Funnel (Ctrl+C to stop)..."
-    echo ""
-    echo "============================================================"
-    echo "  safeMess is LIVE!"
-    echo "  Permanent URL: $URL"
-    if copy_to_clipboard "$URL"; then
-      echo "  (Copied to clipboard)"
-    fi
-    echo "============================================================"
-    echo ""
-    tailscale funnel "$PORT"
-  else
-    if ! command -v cloudflared >/dev/null 2>&1; then
-      echo ""
-      echo "Neither Tailscale Funnel nor cloudflared is ready."
-      echo "Install Tailscale or cloudflared to expose safeMess publicly."
-      echo ""
-      exit 1
-    fi
-
-    echo "[safeMess] Opening public Cloudflare HTTPS tunnel (Ctrl+C to stop)..."
+  if [[ "${2:-}" == "--quick" ]]; then
+    echo "[safeMess] Opening temporary Cloudflare quick tunnel (Ctrl+C to stop)..."
     PRINTED_URL=0
-    cloudflared tunnel --protocol http2 --url "http://127.0.0.1:$PORT" 2>&1 | while IFS= read -r line; do
+    cloudflared tunnel --no-autoupdate --protocol http2 --url "http://127.0.0.1:$PORT" 2>&1 | while IFS= read -r line; do
       if [[ "$PRINTED_URL" -eq 0 ]] && [[ "$line" =~ (https://[a-zA-Z0-9-]+\.trycloudflare\.com) ]]; then
         URL="${BASH_REMATCH[1]}"
         PRINTED_URL=1
         echo ""
         echo "============================================================"
         echo "  safeMess is LIVE!"
-        echo "  URL: $URL"
+        echo "  Quick Tunnel URL: $URL"
         if copy_to_clipboard "$URL"; then
           echo "  (Copied to clipboard)"
         fi
@@ -93,9 +73,29 @@ if [[ "${1:-}" == "--tunnel" ]]; then
         echo "[tunnel] $line"
       fi
     done
+  else
+    echo "[safeMess] Starting Cloudflare Tunnel for $DOMAIN_URL (Ctrl+C to stop)..."
+    echo ""
+    echo "============================================================"
+    echo "  safeMess is LIVE!"
+    echo "  Permanent URL: $DOMAIN_URL"
+    if copy_to_clipboard "$DOMAIN_URL"; then
+      echo "  (Copied to clipboard)"
+    fi
+    echo "============================================================"
+    echo ""
+    if [[ -n "${SAFEMESS_CLOUDFLARE_TOKEN:-}" ]]; then
+      cloudflared tunnel --no-autoupdate --protocol http2 run --token "$SAFEMESS_CLOUDFLARE_TOKEN"
+    elif [[ -n "${SAFEMESS_CLOUDFLARE_TUNNEL:-}" ]]; then
+      cloudflared tunnel --no-autoupdate --protocol http2 run "$SAFEMESS_CLOUDFLARE_TUNNEL"
+    elif [[ -f "$HOME/.cloudflared/config.yml" ]] || [[ -f "/etc/cloudflared/config.yml" ]]; then
+      cloudflared tunnel --no-autoupdate --protocol http2 run
+    else
+      cloudflared tunnel --no-autoupdate --protocol http2 run safemess
+    fi
   fi
 else
   echo "[safeMess] Starting locally on http://localhost:$PORT"
-  echo "[safeMess] Tip: run 'safemess --tunnel' for your public HTTPS endpoint."
+  echo "[safeMess] Tip: run './start.sh --tunnel' to expose $DOMAIN_URL via cloudflared."
   exec "$VENV_DIR/bin/uvicorn" main:app --host "$HOST" --port "$PORT" --ws-max-size 16777216
 fi

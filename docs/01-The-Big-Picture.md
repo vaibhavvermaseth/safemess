@@ -20,9 +20,10 @@ Imagine mailing a locked metal briefcase through a post office:
 
 ```mermaid
 flowchart LR
-    A["Phone A / Browser A<br/>(Encrypts with Shared AES Key)"] -->|"Locked Box: {ciphertext, iv}"| S["Fedora Laptop<br/>FastAPI + SQLite<br/>(Zero Knowledge Relay)"]
+    A["Phone A / Browser A<br/>(Encrypts with Shared AES Key)"] -->|"Locked Box: {ciphertext, iv}"| S["instabox.sh / Server<br/>FastAPI + SQLite<br/>(Zero Knowledge Primary)"]
     S -->|"Locked Box: {ciphertext, iv}"| B["Phone B / Browser B<br/>(Decrypts with Same AES Key)"]
-    T["Tailscale Funnel<br/>https://fedora.tail6fe4b7.ts.net"] -.->|"Permanent HTTPS / WSS"| S
+    T["Cloudflare Named Tunnel<br/>https://safemess.d1vy.in"] -.->|"Permanent HTTPS / WSS"| S
+    R["Supabase Realtime Relay<br/>(Zero-Knowledge Fallback)"] -.->|"Sync & Drain on Recovery"| S
     D["dev safeMess<br/>http://127.0.0.1:8001"] -.->|"Local-Only Admin"| S
 ```
 

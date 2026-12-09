@@ -17,6 +17,42 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+data class FallbackConfig(
+    val enabled: Boolean,
+    val supabaseUrl: String,
+    val supabaseKey: String,
+    val relayUrl: String,
+    val fallbackToken: String,
+    val inboxKey: String
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("enabled", enabled)
+        put("supabase_url", supabaseUrl)
+        put("supabase_key", supabaseKey)
+        put("relay_url", relayUrl)
+        put("fallback_token", fallbackToken)
+        put("inbox_key", inboxKey)
+    }.toString()
+
+    companion object {
+        fun fromJson(obj: JSONObject?): FallbackConfig? {
+            if (obj == null || !obj.optBoolean("enabled", false)) return null
+            val url = obj.optString("supabase_url", "")
+            val key = obj.optString("supabase_key", "")
+            val relay = obj.optString("relay_url", "")
+            val token = obj.optString("fallback_token", "")
+            val inbox = obj.optString("inbox_key", "")
+            if (url.isBlank() || key.isBlank() || relay.isBlank() || token.isBlank() || inbox.isBlank()) return null
+            return FallbackConfig(true, url, key, relay, token, inbox)
+        }
+
+        fun fromJsonString(raw: String?): FallbackConfig? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching { fromJson(JSONObject(raw)) }.getOrNull()
+        }
+    }
+}
+
 data class AuthResult(
     val username: String,
     val token: String,
@@ -25,8 +61,14 @@ data class AuthResult(
     val keySalt: String = "",
     val keyIv: String = "",
     val avatar: String = "",
-    val uid: String = ""
+    val uid: String = "",
+    val fallback: FallbackConfig? = null
 )
+
+sealed class GoogleAuthOutcome {
+    data class Success(val auth: AuthResult) : GoogleAuthOutcome()
+    data class SignupRequired(val ticket: String, val suggestedUsername: String) : GoogleAuthOutcome()
+}
 
 data class UserSummary(
     val username: String,
@@ -91,8 +133,15 @@ class SafeMessApi {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .pingInterval(45, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    private val healthClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
 
     private fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')
@@ -130,10 +179,8 @@ class SafeMessApi {
 
     suspend fun loginWithGoogle(
         baseUrl: String,
-        username: String,
-        password: String,
         openBrowser: (String) -> Unit
-    ): AuthResult {
+    ): GoogleAuthOutcome {
         val (startStatus, flow) = postAuth(baseUrl, "/api/oauth/google/start", JSONObject())
         requireAuthSuccess(startStatus, flow)
         val ticket = flow.getString("ticket")
@@ -145,21 +192,89 @@ class SafeMessApi {
             when (status) {
                 202 -> delay(1500)
                 428 -> {
-                    check(username.isNotBlank()) { "Enter your SafeMess username to link Google." }
-                    val (linkStatus, linked) = postAuth(
-                        baseUrl, "/api/oauth/google/finish",
-                        JSONObject().put("ticket", ticket).put("username", username).put("password", password)
+                    return GoogleAuthOutcome.SignupRequired(
+                        ticket = ticket,
+                        suggestedUsername = result.optString("suggested_username", "")
                     )
-                    requireAuthSuccess(linkStatus, linked)
-                    return parseAuth(linked)
                 }
                 else -> {
                     requireAuthSuccess(status, result)
-                    return parseAuth(result)
+                    return GoogleAuthOutcome.Success(parseAuth(result))
                 }
             }
         }
         error("Google sign-in expired.")
+    }
+
+    suspend fun completeGoogleSignup(
+        baseUrl: String,
+        ticket: String,
+        username: String,
+        password: String,
+        publicKey: String,
+        encryptedPrivateKey: String,
+        keySalt: String,
+        keyIv: String
+    ): AuthResult {
+        val bodyJson = JSONObject().apply {
+            put("ticket", ticket)
+            put("username", username)
+            put("password", password)
+            put("public_key", publicKey)
+            put("encrypted_private_key", encryptedPrivateKey)
+            put("key_salt", keySalt)
+            put("key_iv", keyIv)
+        }
+        val (status, result) = postAuth(baseUrl, "/api/oauth/google/signup", bodyJson)
+        requireAuthSuccess(status, result)
+        return parseAuth(result)
+    }
+
+    suspend fun getGoogleLinkStatus(baseUrl: String, token: String): Pair<Boolean, Boolean> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/oauth/google/status")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext (false to false)
+            val obj = JSONObject(res.body?.string().orEmpty())
+            obj.optBoolean("enabled", false) to obj.optBoolean("linked", false)
+        }
+    }
+
+    suspend fun linkGoogle(
+        baseUrl: String,
+        token: String,
+        openBrowser: (String) -> Unit
+    ) {
+        val (startStatus, flow) = postAuthWithToken(baseUrl, "/api/oauth/google/link/start", token, JSONObject())
+        requireAuthSuccess(startStatus, flow)
+        val ticket = flow.getString("ticket")
+        openBrowser(flow.getString("url"))
+        val poll = JSONObject().put("ticket", ticket)
+        val expires = SystemClock.elapsedRealtime() + 300_000
+        while (SystemClock.elapsedRealtime() < expires) {
+            val (status, result) = postAuthWithToken(baseUrl, "/api/oauth/google/link/finish", token, poll)
+            if (status == 202) {
+                delay(1500)
+                continue
+            }
+            requireAuthSuccess(status, result)
+            return
+        }
+        error("Google link session expired.")
+    }
+
+    suspend fun unlinkGoogle(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/oauth/google/link")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Failed to unlink Google (${res.code})")
+        }
     }
 
     private suspend fun authenticate(
@@ -202,6 +317,28 @@ class SafeMessApi {
         }
     }
 
+    private suspend fun postAuthWithToken(
+        baseUrl: String,
+        path: String,
+        token: String,
+        body: JSONObject
+    ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}$path")
+            .header("Authorization", "Bearer $token")
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            val fallback = if (response.isSuccessful) "Empty response from server" else "Request failed (${response.code})"
+            val json = runCatching { JSONObject(text) }.getOrElse {
+                throw IllegalStateException(fallback, it)
+            }
+            response.code to json
+        }
+    }
+
     private fun requireAuthSuccess(status: Int, result: JSONObject) {
         if (status !in 200..299) {
             throw IllegalStateException(result.optString("detail").ifBlank { "Request failed ($status)" })
@@ -216,7 +353,8 @@ class SafeMessApi {
                 keySalt = parsed.optString("key_salt", ""),
                 keyIv = parsed.optString("key_iv", ""),
                 avatar = parsed.optString("avatar", ""),
-                uid = parsed.optString("uid", "")
+                uid = parsed.optString("uid", ""),
+                fallback = FallbackConfig.fromJson(parsed.optJSONObject("fallback"))
     )
 
     suspend fun uploadKeyBackup(
@@ -383,16 +521,193 @@ class SafeMessApi {
             .get()
             .build()
         client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) return@withContext null
+            if (res.code == 401 || res.code == 403) return@withContext null
+            if (!res.isSuccessful) throw IllegalStateException("Server unavailable (${res.code})")
             val obj = JSONObject(res.body?.string().orEmpty())
             AuthResult(
                 username = obj.getString("username"),
                 token = token,
                 publicKey = obj.getString("public_key"),
                 avatar = obj.optString("avatar", ""),
-                uid = obj.optString("uid", "")
+                uid = obj.optString("uid", ""),
+                fallback = FallbackConfig.fromJson(obj.optJSONObject("fallback"))
             )
         }
+    }
+
+    suspend fun isServerHealthy(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/health")
+                .get()
+                .build()
+            healthClient.newCall(request).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun syncFallbackNow(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${normalizeBaseUrl(baseUrl)}/api/fallback/sync")
+                .header("Authorization", "Bearer $token")
+                .post("".toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
+    private suspend fun callRelay(
+        cfg: FallbackConfig,
+        action: String,
+        params: JSONObject = JSONObject()
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val body = JSONObject(params.toString()).put("action", action)
+        val request = Request.Builder()
+            .url(cfg.relayUrl)
+            .header("apikey", cfg.supabaseKey)
+            .header("Authorization", "Bearer ${cfg.supabaseKey}")
+            .header("x-safemess-token", cfg.fallbackToken)
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj.optString("detail").ifBlank { "Backup relay error (${res.code})" })
+            }
+            obj
+        }
+    }
+
+    suspend fun relaySearchUsers(cfg: FallbackConfig, query: String): List<UserSummary> {
+        val obj = callRelay(cfg, "search_users", JSONObject().put("query", query))
+        val arr = obj.optJSONArray("users") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val u = arr.getJSONObject(i)
+                add(
+                    UserSummary(
+                        username = u.getString("username"),
+                        online = false,
+                        avatar = u.optString("avatar", "")
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun relayAddContactByUid(cfg: FallbackConfig, uid: String): UserSummary {
+        val obj = callRelay(cfg, "add_contact_by_uid", JSONObject().put("uid", uid.trim().lowercase()))
+        val u = obj.getJSONObject("user")
+        return UserSummary(
+            username = u.getString("username"),
+            online = false,
+            avatar = u.optString("avatar", "")
+        )
+    }
+
+    suspend fun relayPeerProfile(cfg: FallbackConfig, username: String): PeerProfile {
+        val obj = callRelay(cfg, "peer_profile", JSONObject().put("username", username))
+        return PeerProfile(
+            username = obj.getString("username"),
+            publicKey = obj.getString("public_key"),
+            avatar = obj.optString("avatar", "")
+        )
+    }
+
+    suspend fun relayGetMessages(cfg: FallbackConfig, peer: String, afterId: Long = 0L): List<WireMessage> {
+        val obj = callRelay(cfg, "history", JSONObject().put("peer", peer).put("after_id", afterId))
+        val arr = obj.optJSONArray("messages") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) add(parseWireMessage(arr.getJSONObject(i)))
+        }
+    }
+
+    suspend fun relaySendMessage(
+        cfg: FallbackConfig,
+        recipient: String,
+        ciphertext: String,
+        iv: String,
+        isMedia: Boolean,
+        replyToId: Long?,
+        clientMsgId: String
+    ): WireMessage {
+        val params = JSONObject().apply {
+            put("recipient", recipient)
+            put("ciphertext", ciphertext)
+            put("iv", iv)
+            put("is_media", isMedia)
+            put("client_msg_id", clientMsgId)
+            if (replyToId != null && replyToId > 0L) put("reply_to_id", replyToId)
+        }
+        val obj = callRelay(cfg, "send", params)
+        return parseWireMessage(obj.getJSONObject("message"))
+    }
+
+    suspend fun relaySendTyping(cfg: FallbackConfig, recipient: String, isTyping: Boolean) {
+        runCatching {
+            callRelay(cfg, "typing", JSONObject().put("recipient", recipient).put("is_typing", isTyping))
+        }
+    }
+
+    fun connectSupabaseRealtime(
+        cfg: FallbackConfig,
+        onConnected: (WebSocket) -> Unit,
+        onMessage: (WireMessage) -> Unit,
+        onTyping: (String, Boolean) -> Unit,
+        onDisconnected: (WebSocket, String) -> Unit
+    ): WebSocket {
+        val host = Uri.parse(cfg.supabaseUrl).host ?: cfg.supabaseUrl.removePrefix("https://").trimEnd('/')
+        val wsUrl = "wss://$host/realtime/v1/websocket?apikey=${encodeQuery(cfg.supabaseKey)}&vsn=1.0.0"
+        val request = Request.Builder().url(wsUrl).build()
+        return client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val join = JSONObject().apply {
+                        put("topic", "realtime:inbox:${cfg.inboxKey}")
+                        put("event", "phx_join")
+                        put(
+                            "payload",
+                            JSONObject().put(
+                                "config",
+                                JSONObject()
+                                    .put("broadcast", JSONObject().put("ack", false).put("self", false))
+                                    .put("presence", JSONObject().put("enabled", false))
+                                    .put("private", false)
+                            )
+                        )
+                        put("ref", "1")
+                        put("join_ref", "1")
+                    }
+                    webSocket.send(join.toString())
+                    onConnected(webSocket)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val frame = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    if (frame.optString("event") != "broadcast") return
+                    val outer = frame.optJSONObject("payload") ?: return
+                    val innerEvent = outer.optString("event")
+                    val innerPayload = outer.optJSONObject("payload") ?: return
+                    when (innerEvent) {
+                        "message" -> runCatching { parseWireMessage(innerPayload) }.getOrNull()?.let(onMessage)
+                        "typing" -> onTyping(
+                            innerPayload.optString("sender", ""),
+                            innerPayload.optBoolean("is_typing", false)
+                        )
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    onDisconnected(webSocket, reason.ifBlank { "Closed ($code)" })
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    onDisconnected(webSocket, t.message ?: "Realtime relay disconnected")
+                }
+            }
+        )
     }
 
     suspend fun logoutSession(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
@@ -667,9 +982,9 @@ class SafeMessApi {
         username: String,
         token: String,
         mode: String = "foreground",
-        onConnected: () -> Unit,
+        onConnected: (WebSocket) -> Unit,
         onEvent: (WsEvent) -> Unit,
-        onDisconnected: (String) -> Unit
+        onDisconnected: (WebSocket, String) -> Unit
     ): WebSocket {
         val clean = normalizeBaseUrl(baseUrl)
         val wsBase = when {
@@ -684,7 +999,7 @@ class SafeMessApi {
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onConnected()
+                    onConnected(webSocket)
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -754,11 +1069,11 @@ class SafeMessApi {
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    onDisconnected(reason.ifBlank { "Closed ($code)" })
+                    onDisconnected(webSocket, reason.ifBlank { "Closed ($code)" })
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onDisconnected(t.message ?: "WebSocket connection failed")
+                    onDisconnected(webSocket, t.message ?: "WebSocket connection failed")
                 }
             }
         )

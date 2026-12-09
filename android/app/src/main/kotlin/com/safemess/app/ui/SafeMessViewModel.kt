@@ -11,9 +11,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -29,6 +32,9 @@ import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.AppVersionInfo
+import com.safemess.app.network.AuthResult
+import com.safemess.app.network.FallbackConfig
+import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.network.MessageInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
@@ -102,6 +108,12 @@ data class SafeMessUiState(
     val avatar: String = "",
     val isBusy: Boolean = false,
     val wsConnected: Boolean = false,
+    val showConnectionBanner: Boolean = false,
+    val isFallbackActive: Boolean = false,
+    val googleEnabled: Boolean = false,
+    val googleLinked: Boolean = false,
+    val pendingGoogleSignup: GoogleAuthOutcome.SignupRequired? = null,
+    val pendingGoogleKeyUnlock: AuthResult? = null,
     val notificationsEnabled: Boolean = true,
     val statusMessage: String? = null,
     val isError: Boolean = false,
@@ -157,20 +169,107 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var authToken: String = ""
     private var identity: StoredIdentity? = null
     private var sharedSecret: SecretKeySpec? = null
+    private var fallbackConfig: FallbackConfig? = null
     private var webSocket: WebSocket? = null
+    private var isWsConnecting: Boolean = false
+    private var activeWsParams: Triple<String, String, String>? = null
+    private var supabaseWs: WebSocket? = null
+    private var supabaseHeartbeatJob: Job? = null
+    private var instaboxProbeJob: Job? = null
     private var isAppForeground: Boolean = true
     private var reconnectJob: Job? = null
-    private var reconnectDelayMs: Long = 2000L
+    private var reconnectDelayMs: Long = 1500L
+    private var unreachableBannerJob: Job? = null
+    private var lastUsersRefreshAtMs: Long = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     companion object {
         private const val NOTIF_CHANNEL_ID = "safemess_messages"
+        private const val CONNECTION_BANNER_DELAY_MS = 15_000L
     }
 
     init {
         createNotificationChannel()
+        registerNetworkCallback()
         flushPendingCrashLog()
         restoreSavedSession()
         checkForUpdates(manual = false)
+    }
+
+    private fun registerNetworkCallback() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    viewModelScope.launch {
+                        if (isAppForeground && authToken.isNotBlank()) {
+                            if (_uiState.value.isFallbackActive) {
+                                if (api.isServerHealthy(_uiState.value.serverUrl)) {
+                                    recoverToPrimaryInstabox()
+                                }
+                            } else if (!_uiState.value.wsConnected) {
+                                reconnectDelayMs = 1500L
+                                connectWs(_uiState.value.serverUrl, _uiState.value.username, authToken)
+                                refreshUsers(silent = true)
+                            }
+                        }
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun scheduleUnreachableBannerIfNeeded() {
+        if (_uiState.value.wsConnected || _uiState.value.isFallbackActive || _uiState.value.showConnectionBanner) return
+        if (unreachableBannerJob?.isActive == true) return
+        unreachableBannerJob = viewModelScope.launch {
+            delay(CONNECTION_BANNER_DELAY_MS)
+            if (isAppForeground && authToken.isNotBlank() && !_uiState.value.wsConnected && !_uiState.value.isFallbackActive) {
+                _uiState.update { it.copy(showConnectionBanner = true) }
+            }
+        }
+    }
+
+    private fun markServerContacted() {
+        unreachableBannerJob?.cancel()
+        unreachableBannerJob = null
+        if (_uiState.value.showConnectionBanner) {
+            _uiState.update { it.copy(showConnectionBanner = false) }
+        }
+    }
+
+    fun retryConnection() {
+        val state = _uiState.value
+        if (authToken.isBlank() || state.username.isBlank()) return
+        reconnectDelayMs = 1500L
+        if (state.isFallbackActive) {
+            viewModelScope.launch {
+                if (api.isServerHealthy(state.serverUrl)) {
+                    recoverToPrimaryInstabox()
+                } else {
+                    refreshUsers(silent = false)
+                }
+            }
+            return
+        }
+        connectWs(state.serverUrl, state.username, authToken, force = true)
+        refreshUsers(silent = true)
+    }
+
+    private fun persistFallbackConfig(cfg: FallbackConfig?) {
+        if (cfg != null && cfg.enabled) {
+            fallbackConfig = cfg
+            prefs.edit().putString("fallback_config", cfg.toJsonString()).apply()
+        }
+    }
+
+    private fun loadStoredFallbackConfig(): FallbackConfig? {
+        return fallbackConfig ?: FallbackConfig.fromJsonString(prefs.getString("fallback_config", null))?.also {
+            fallbackConfig = it
+        }
     }
 
     private fun flushPendingCrashLog() {
@@ -267,15 +366,32 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         if (foreground) {
             app.stopService(Intent(app, SafeMessNotificationService::class.java))
             if (authToken.isNotBlank()) {
-                connectWs(_uiState.value.serverUrl, _uiState.value.username, authToken)
-                refreshUsers()
-                syncActiveConversationQuietly()
+                val st = _uiState.value
+                if (st.isFallbackActive) {
+                    viewModelScope.launch {
+                        if (api.isServerHealthy(st.serverUrl)) {
+                            recoverToPrimaryInstabox()
+                        } else {
+                            startSupabaseFallback()
+                        }
+                    }
+                } else {
+                    connectWs(st.serverUrl, st.username, authToken)
+                    refreshUsers(silent = true)
+                    syncActiveConversationQuietly()
+                }
             }
         } else if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
             reconnectJob?.cancel()
-            webSocket?.close(1000, "Moved to background")
+            unreachableBannerJob?.cancel()
+            unreachableBannerJob = null
+            stopSupabaseFallback(clearState = false)
+            val prev = webSocket
             webSocket = null
-            _uiState.update { it.copy(wsConnected = false) }
+            activeWsParams = null
+            isWsConnecting = false
+            prev?.close(1000, "Moved to background")
+            _uiState.update { it.copy(wsConnected = false, showConnectionBanner = false) }
             runCatching {
                 ContextCompat.startForegroundService(
                     app,
@@ -341,7 +457,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         if (savedToken.isBlank() || savedUser.isBlank()) return
 
         val savedUid = prefs.getString("auth_uid", "") ?: ""
-        // Optimistically restore immediately from local identity so app restart has zero wait
+        loadStoredFallbackConfig()
         val localId = runCatching { crypto.ensureUserKeyPair(savedUser) }.getOrNull()
         if (localId != null) {
             identity = localId
@@ -356,16 +472,21 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             connectWs(serverUrl, savedUser, savedToken)
-            refreshUsers()
+            refreshUsers(silent = true)
         }
 
         viewModelScope.launch {
             try {
                 val me = api.getSessionMe(serverUrl, savedToken)
                 if (me == null) {
-                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").apply()
-                    webSocket?.close(1000, "Session expired")
+                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").remove("fallback_config").apply()
+                    fallbackConfig = null
+                    stopSupabaseFallback(clearState = true)
+                    val prev = webSocket
                     webSocket = null
+                    activeWsParams = null
+                    isWsConnecting = false
+                    prev?.close(1000, "Session expired")
                     authToken = ""
                     identity = null
                     _uiState.update {
@@ -379,6 +500,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 val id = crypto.ensureUserKeyPair(me.username)
                 identity = id
                 authToken = savedToken
+                persistFallbackConfig(me.fallback)
                 if (me.uid.isNotBlank()) prefs.edit().putString("auth_uid", me.uid).apply()
 
                 _uiState.update {
@@ -390,12 +512,16 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         myFingerprint = id.fingerprint
                     )
                 }
+                refreshGoogleLinkStatus()
                 if (localId == null) {
                     connectWs(serverUrl, me.username, savedToken)
-                    refreshUsers()
+                    refreshUsers(silent = true)
                 }
             } catch (_: Exception) {
-                // Keep saved credentials if offline/tunnel temporarily unreachable
+                if (loadStoredFallbackConfig() != null && !api.isServerHealthy(serverUrl)) {
+                    startSupabaseFallback()
+                    refreshUsers(silent = true)
+                }
             }
         }
     }
@@ -428,11 +554,206 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     suspend fun googleSignInEnabled(serverUrl: String): Boolean =
         runCatching { api.googleSignInEnabled(serverUrl) }.getOrDefault(false)
 
-    fun authenticate(usernameInput: String, password: String, isRegister: Boolean, useGoogle: Boolean = false) {
+    private suspend fun finishAuthenticatedSession(
+        serverUrl: String,
+        result: AuthResult,
+        resolvedIdentity: StoredIdentity,
+        statusLabel: String
+    ) {
+        identity = resolvedIdentity
+        authToken = result.token
+        sharedSecret = null
+        persistFallbackConfig(result.fallback)
+
+        prefs.edit()
+            .putString("auth_token", result.token)
+            .putString("auth_username", result.username)
+            .putString("auth_uid", result.uid)
+            .apply()
+
+        _uiState.update {
+            it.copy(
+                screen = AppScreen.PEOPLE,
+                serverUrl = serverUrl,
+                username = result.username,
+                myUid = result.uid,
+                avatar = result.avatar,
+                myFingerprint = resolvedIdentity.fingerprint,
+                pendingGoogleSignup = null,
+                pendingGoogleKeyUnlock = null,
+                isBusy = false,
+                statusMessage = statusLabel
+            )
+        }
+
+        api.sendDiagnosticLog(
+            serverUrl,
+            result.token,
+            "info",
+            "Android Auth OK",
+            "syncedKey=true"
+        )
+
+        refreshGoogleLinkStatus()
+        connectWs(serverUrl, result.username, result.token)
+        refreshUsers(silent = true)
+    }
+
+    fun startGoogleAuth() {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            setError("Server URL must start with https:// or http://")
+            return
+        }
+        prefs.edit().putString("server_url", serverUrl).apply()
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+
+        viewModelScope.launch {
+            try {
+                val outcome = api.loginWithGoogle(serverUrl) { url ->
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    getApplication<Application>().startActivity(intent)
+                }
+                when (outcome) {
+                    is GoogleAuthOutcome.SignupRequired -> {
+                        _uiState.update {
+                            it.copy(isBusy = false, pendingGoogleSignup = outcome)
+                        }
+                    }
+                    is GoogleAuthOutcome.Success -> {
+                        val result = outcome.auth
+                        val existing = crypto.getStoredIdentityIfMatches(result.username, result.publicKey)
+                        if (existing != null) {
+                            finishAuthenticatedSession(serverUrl, result, existing, "Signed in with Google.")
+                        } else if (result.encryptedPrivateKey.isNotEmpty() && result.keySalt.isNotEmpty() && result.keyIv.isNotEmpty()) {
+                            _uiState.update {
+                                it.copy(isBusy = false, pendingGoogleKeyUnlock = result)
+                            }
+                        } else {
+                            throw IllegalStateException("Sign in with your SafeMess password once to set up your key backup.")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Google sign-in failed")
+            }
+        }
+    }
+
+    fun completeGoogleSignup(usernameInput: String, password: String) {
+        val pending = _uiState.value.pendingGoogleSignup ?: return
+        val username = usernameInput.trim()
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (username.isEmpty()) {
+            setError("Please enter a username.")
+            return
+        }
+        if (password.length < 4) {
+            setError("Password must be at least 4 characters.")
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                val created = crypto.ensureUserKeyPair(username)
+                val wrapped = crypto.wrapPrivateKey(created.keyPair.private, password)
+                val result = api.completeGoogleSignup(
+                    baseUrl = serverUrl,
+                    ticket = pending.ticket,
+                    username = username,
+                    password = password,
+                    publicKey = created.publicKeyBase64,
+                    encryptedPrivateKey = wrapped.encryptedPrivateKey,
+                    keySalt = wrapped.keySalt,
+                    keyIv = wrapped.keyIv
+                )
+                finishAuthenticatedSession(serverUrl, result, created, "Google account created.")
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not complete Google sign-up")
+            }
+        }
+    }
+
+    fun unlockGoogleKeys(password: String) {
+        val pending = _uiState.value.pendingGoogleKeyUnlock ?: return
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (password.length < 4) {
+            setError("Password must be at least 4 characters.")
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                val unwrapped = crypto.unwrapAndStoreIdentity(
+                    pending.username,
+                    pending.encryptedPrivateKey,
+                    pending.keySalt,
+                    pending.keyIv,
+                    pending.publicKey,
+                    password
+                )
+                finishAuthenticatedSession(serverUrl, pending, unwrapped, "Signed in with Google.")
+            } catch (e: Exception) {
+                setError(e.message ?: "Incorrect backup password")
+            }
+        }
+    }
+
+    fun dismissPendingGoogleFlow() {
+        _uiState.update { it.copy(pendingGoogleSignup = null, pendingGoogleKeyUnlock = null, isBusy = false) }
+    }
+
+    fun refreshGoogleLinkStatus() {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (authToken.isBlank()) return
+        viewModelScope.launch {
+            val (enabled, linked) = runCatching { api.getGoogleLinkStatus(serverUrl, authToken) }.getOrDefault(false to false)
+            _uiState.update { it.copy(googleEnabled = enabled, googleLinked = linked) }
+        }
+    }
+
+    fun linkGoogleAccount() {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (authToken.isBlank()) return
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                api.linkGoogle(serverUrl, authToken) { url ->
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    getApplication<Application>().startActivity(intent)
+                }
+                _uiState.update {
+                    it.copy(isBusy = false, googleLinked = true, statusMessage = "Google account linked.", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to link Google account")
+            }
+        }
+    }
+
+    fun unlinkGoogleAccount() {
+        val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
+        if (authToken.isBlank()) return
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
+        viewModelScope.launch {
+            try {
+                api.unlinkGoogle(serverUrl, authToken)
+                _uiState.update {
+                    it.copy(isBusy = false, googleLinked = false, statusMessage = "Google account unlinked.", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to unlink Google account")
+            }
+        }
+    }
+
+    fun authenticate(usernameInput: String, password: String, isRegister: Boolean) {
         val username = usernameInput.trim()
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
 
-        if (username.isEmpty() && !useGoogle) {
+        if (username.isEmpty()) {
             setError("Please enter a username.")
             return
         }
@@ -450,7 +771,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             try {
-                val result: com.safemess.app.network.AuthResult
+                val result: AuthResult
                 val resolvedIdentity: StoredIdentity
 
                 if (isRegister) {
@@ -467,15 +788,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     )
                     resolvedIdentity = created
                 } else {
-                    result = if (useGoogle) {
-                        api.loginWithGoogle(serverUrl, username, password) { url ->
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            getApplication<Application>().startActivity(intent)
-                        }
-                    } else {
-                        api.login(serverUrl, username, password)
-                    }
+                    result = api.login(serverUrl, username, password)
                     resolvedIdentity = if (
                         result.encryptedPrivateKey.isNotEmpty() &&
                         result.keySalt.isNotEmpty() &&
@@ -490,7 +803,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             password
                         )
                     } else {
-                        check(!useGoogle) { "Sign in with your SafeMess password to restore your key backup." }
                         val localId = crypto.ensureUserKeyPair(result.username)
                         val wrapped = crypto.wrapPrivateKey(localId.keyPair.private, password)
                         api.uploadKeyBackup(
@@ -505,42 +817,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
-                identity = resolvedIdentity
-                authToken = result.token
-                sharedSecret = null
-
-                prefs.edit()
-                    .putString("auth_token", result.token)
-                    .putString("auth_username", result.username)
-                    .putString("auth_uid", result.uid)
-                    .apply()
-
-                _uiState.update {
-                    it.copy(
-                        screen = AppScreen.PEOPLE,
-                        serverUrl = serverUrl,
-                        username = result.username,
-                        myUid = result.uid,
-                        avatar = result.avatar,
-                        myFingerprint = resolvedIdentity.fingerprint,
-                        isBusy = false,
-                        statusMessage = if (isRegister) "Account created." else "Signed in."
-                    )
-                }
-
-                api.sendDiagnosticLog(
+                finishAuthenticatedSession(
                     serverUrl,
-                    result.token,
-                    "info",
-                    "Android Auth ${if (isRegister) "Register" else "Login"} OK",
-                    "syncedKey=true"
+                    result,
+                    resolvedIdentity,
+                    if (isRegister) "Account created." else "Signed in."
                 )
-
-                connectWs(serverUrl, result.username, result.token)
-                refreshUsers()
             } catch (e: Exception) {
-                val msg = e.message ?: "Authentication failed"
-                setError(msg)
+                setError(e.message ?: "Authentication failed")
             }
         }
     }
@@ -604,42 +888,174 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun connectWs(serverUrl: String, username: String, token: String) {
+    private fun stopSupabaseFallback(clearState: Boolean = true) {
+        supabaseHeartbeatJob?.cancel()
+        supabaseHeartbeatJob = null
+        instaboxProbeJob?.cancel()
+        instaboxProbeJob = null
+        val prev = supabaseWs
+        supabaseWs = null
+        prev?.close(1000, "Returned to primary")
+        if (clearState) {
+            _uiState.update { it.copy(isFallbackActive = false) }
+        }
+    }
+
+    private fun startSupabaseFallback(): Boolean {
+        val cfg = loadStoredFallbackConfig() ?: return false
+        if (authToken.isBlank() || !isAppForeground) return false
+        if (supabaseWs != null && _uiState.value.isFallbackActive) return true
+
+        unreachableBannerJob?.cancel()
+        unreachableBannerJob = null
+        _uiState.update { it.copy(isFallbackActive = true, showConnectionBanner = false) }
+
+        val prev = supabaseWs
+        supabaseWs = null
+        prev?.close(1000, "Relay reconnect")
+        supabaseWs = api.connectSupabaseRealtime(
+            cfg = cfg,
+            onConnected = { rws ->
+                viewModelScope.launch {
+                    if (rws !== supabaseWs) return@launch
+                    supabaseHeartbeatJob?.cancel()
+                    supabaseHeartbeatJob = viewModelScope.launch {
+                        var ref = 2
+                        while (rws === supabaseWs && _uiState.value.isFallbackActive) {
+                            delay(25_000L)
+                            if (rws !== supabaseWs) break
+                            rws.send(JSONObject().apply {
+                                put("topic", "phoenix")
+                                put("event", "heartbeat")
+                                put("payload", JSONObject())
+                                put("ref", (ref++).toString())
+                            }.toString())
+                        }
+                    }
+                }
+            },
+            onMessage = { wireMsg ->
+                viewModelScope.launch { handleWsEvent(WsEvent.Message(wireMsg)) }
+            },
+            onTyping = { sender, typing ->
+                viewModelScope.launch { handleWsEvent(WsEvent.Typing(sender, typing)) }
+            },
+            onDisconnected = { rws, _ ->
+                viewModelScope.launch {
+                    if (rws !== supabaseWs) return@launch
+                    supabaseWs = null
+                    supabaseHeartbeatJob?.cancel()
+                    if (isAppForeground && authToken.isNotBlank() && _uiState.value.isFallbackActive) {
+                        delay(3000L)
+                        if (isAppForeground && authToken.isNotBlank() && _uiState.value.isFallbackActive && supabaseWs == null) {
+                            startSupabaseFallback()
+                        }
+                    }
+                }
+            }
+        )
+
+        if (instaboxProbeJob?.isActive != true) {
+            instaboxProbeJob = viewModelScope.launch {
+                while (isAppForeground && authToken.isNotBlank() && _uiState.value.isFallbackActive) {
+                    delay(15_000L)
+                    if (!isAppForeground || authToken.isBlank() || !_uiState.value.isFallbackActive) break
+                    if (api.isServerHealthy(_uiState.value.serverUrl)) {
+                        recoverToPrimaryInstabox()
+                        break
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private suspend fun recoverToPrimaryInstabox() {
+        val state = _uiState.value
+        if (authToken.isBlank() || state.username.isBlank()) return
+        api.syncFallbackNow(state.serverUrl, authToken)
+        stopSupabaseFallback(clearState = true)
+        reconnectDelayMs = 1500L
+        connectWs(state.serverUrl, state.username, authToken, force = true)
+        refreshUsers(silent = true)
+        if (state.screen == AppScreen.CHAT && state.peerUsername.isNotBlank()) {
+            syncActiveConversationQuietly()
+        }
+    }
+
+    private fun connectWs(serverUrl: String, username: String, token: String, force: Boolean = false) {
+        if (!isAppForeground || authToken.isBlank()) return
+        if (_uiState.value.isFallbackActive && !force) return
+        val params = Triple(serverUrl, username, token)
+        if (!force && activeWsParams == params && (webSocket != null && (_uiState.value.wsConnected || isWsConnecting))) {
+            return
+        }
+
         reconnectJob?.cancel()
-        webSocket?.close(1000, "Reconnect")
+        val prev = webSocket
+        webSocket = null
+        activeWsParams = params
+        isWsConnecting = true
+        prev?.close(1000, "Reconnect")
+        scheduleUnreachableBannerIfNeeded()
+
         webSocket = api.connectWebSocket(
             baseUrl = serverUrl,
             username = username,
             token = token,
-            onConnected = {
-                reconnectDelayMs = 2000L
-                _uiState.update { it.copy(wsConnected = true) }
-                syncActiveConversationQuietly()
-            },
-            onEvent = { event -> handleWsEvent(event) },
-            onDisconnected = { reason ->
-                _uiState.update { it.copy(wsConnected = false) }
-                if (authToken.isNotBlank()) {
-                    val waitMs = reconnectDelayMs
-                    reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(10_000L)
-                    reconnectJob?.cancel()
-                    reconnectJob = viewModelScope.launch {
-                        delay(waitMs)
-                        if (authToken.isNotBlank() && !_uiState.value.wsConnected) {
-                            connectWs(serverUrl, username, authToken)
-                        }
+            onConnected = { ws ->
+                viewModelScope.launch {
+                    if (ws !== webSocket) return@launch
+                    isWsConnecting = false
+                    reconnectDelayMs = 1500L
+                    markServerContacted()
+                    if (_uiState.value.isFallbackActive) {
+                        recoverToPrimaryInstabox()
+                        return@launch
+                    }
+                    _uiState.update { it.copy(wsConnected = true, showConnectionBanner = false) }
+                    syncActiveConversationQuietly()
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastUsersRefreshAtMs > 10_000L) {
+                        lastUsersRefreshAtMs = now
+                        refreshUsers(silent = true)
                     }
                 }
-                val expectedReasons = setOf(
-                    "Replaced by new connection",
-                    "Reconnect",
-                    "Logout",
-                    "Cleared",
-                    "Backgrounded",
-                    "Moved to background"
-                )
-                if (reason !in expectedReasons) {
-                    viewModelScope.launch {
+            },
+            onEvent = { event -> handleWsEvent(event) },
+            onDisconnected = { ws, reason ->
+                viewModelScope.launch {
+                    if (ws !== webSocket) return@launch
+                    webSocket = null
+                    isWsConnecting = false
+                    activeWsParams = null
+                    _uiState.update { it.copy(wsConnected = false) }
+
+                    if (isAppForeground && authToken.isNotBlank() && reason != "Replaced by new connection") {
+                        if (!api.isServerHealthy(serverUrl) && startSupabaseFallback()) {
+                            return@launch
+                        }
+                        scheduleUnreachableBannerIfNeeded()
+                        val waitMs = reconnectDelayMs
+                        reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(10_000L)
+                        reconnectJob?.cancel()
+                        reconnectJob = viewModelScope.launch {
+                            delay(waitMs)
+                            if (isAppForeground && authToken.isNotBlank() && !_uiState.value.wsConnected && !_uiState.value.isFallbackActive) {
+                                connectWs(serverUrl, username, authToken)
+                            }
+                        }
+                    }
+
+                    val expectedReasons = setOf(
+                        "Replaced by new connection",
+                        "Reconnect",
+                        "Logout",
+                        "Cleared",
+                        "Backgrounded",
+                        "Moved to background"
+                    )
+                    if (reason !in expectedReasons) {
                         api.sendDiagnosticLog(serverUrl, token, "warn", "Android WS Disconnected", reason)
                     }
                 }
@@ -654,7 +1070,49 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             runCatching {
+                if (state.isFallbackActive) {
+                    val cfg = loadStoredFallbackConfig() ?: return@launch
+                    val history = api.relayGetMessages(cfg, state.peerUsername, afterId = 0L)
+                    val existing = _uiState.value.messages
+                    val seenIvs = existing.mapNotNull { it.iv.takeIf(String::isNotBlank)?.let { iv -> "${it.sender}:$iv" } }.toSet()
+                    val fresh = history.filter { "${it.sender}:${it.iv}" !in seenIvs }.map { item ->
+                        runCatching {
+                            val plain = crypto.decrypt(secret, item.ciphertext, item.iv)
+                            buildBubbleFromPlaintext(
+                                id = item.id,
+                                localKey = "fb_${item.id}_${item.iv}",
+                                sender = item.sender,
+                                plaintext = plain,
+                                timestamp = item.timestamp,
+                                edited = item.edited,
+                                iv = item.iv,
+                                replyToId = item.replyToId
+                            ).also { b ->
+                                if (b.mediaKind != null) saveBubbleToMediaCache(state.username, state.peerUsername, b)
+                            }
+                        }.getOrElse {
+                            ChatBubble(
+                                id = item.id,
+                                localKey = "err_${item.id}_${item.iv}",
+                                sender = item.sender,
+                                text = "[Unable to decrypt — key mismatch]",
+                                timestamp = item.timestamp,
+                                isDecryptionError = true
+                            )
+                        }
+                    }
+                    if (fresh.isNotEmpty()) {
+                        val merged = mergeServerAndCachedMessages(existing + fresh, loadCachedMediaForPair(state.username, state.peerUsername))
+                        _uiState.update { current ->
+                            if (current.screen == AppScreen.CHAT && current.peerUsername == state.peerUsername) {
+                                current.copy(messages = merged)
+                            } else current
+                        }
+                    }
+                    return@launch
+                }
                 val history = api.getMessages(state.serverUrl, authToken, state.username, state.peerUsername)
+                markServerContacted()
                 val bubbles = history.map { item ->
                     try {
                         val plain = crypto.decrypt(secret, item.ciphertext, item.iv)
@@ -842,30 +1300,55 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     showMessageNotification(wireMsg.sender, preview)
                 }
                 val st = _uiState.value
+                val isDuplicate = st.messages.any {
+                    (wireMsg.id > 0L && it.id == wireMsg.id && !st.isFallbackActive) ||
+                        (wireMsg.iv.isNotBlank() && it.iv == wireMsg.iv && it.sender == wireMsg.sender)
+                }
+                if (isDuplicate) return
                 if (bubble.mediaKind != null) {
                     saveBubbleToMediaCache(st.username, currentPeer, bubble)
                 }
-                ackMediaViaWsOrHttp(st.serverUrl, wireMsg.id)
-                if (isAppForeground) {
-                    sendSeenAck(st.serverUrl, currentPeer)
+                if (!st.isFallbackActive) {
+                    ackMediaViaWsOrHttp(st.serverUrl, wireMsg.id)
+                    if (isAppForeground) {
+                        sendSeenAck(st.serverUrl, currentPeer)
+                    }
                 }
                 _uiState.update { state -> state.copy(peerTyping = false, messages = state.messages + bubble) }
             }
         }
     }
 
-    fun refreshUsers() {
+    fun refreshUsers(silent: Boolean = false) {
         val state = _uiState.value
         if (authToken.isBlank()) return
         viewModelScope.launch {
             try {
-                val list = api.searchUsers(state.serverUrl, authToken, state.searchQuery)
+                val list = if (state.isFallbackActive) {
+                    val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable")
+                    api.relaySearchUsers(cfg, state.searchQuery)
+                } else {
+                    try {
+                        api.searchUsers(state.serverUrl, authToken, state.searchQuery).also {
+                            markServerContacted()
+                        }
+                    } catch (e: Exception) {
+                        if (!api.isServerHealthy(state.serverUrl) && startSupabaseFallback()) {
+                            val cfg = loadStoredFallbackConfig()!!
+                            api.relaySearchUsers(cfg, state.searchQuery)
+                        } else {
+                            throw e
+                        }
+                    }
+                }
                 val previews = withContext(Dispatchers.Default) {
                     buildChatPreviews(state.username, list)
                 }
                 _uiState.update { it.copy(users = list, chatPreviews = previews) }
             } catch (e: Exception) {
-                setError(e.message ?: "Failed to load users")
+                if (!silent) {
+                    setError(e.message ?: "Failed to load users")
+                }
             }
         }
     }
@@ -899,8 +1382,22 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(isBusy = true, statusMessage = null, isError = false) }
         viewModelScope.launch {
             try {
-                val added = api.addContactByUid(state.serverUrl, authToken, cleaned)
-                refreshUsers()
+                val added = if (state.isFallbackActive) {
+                    val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable")
+                    api.relayAddContactByUid(cfg, cleaned)
+                } else {
+                    try {
+                        api.addContactByUid(state.serverUrl, authToken, cleaned)
+                    } catch (e: Exception) {
+                        if (!api.isServerHealthy(state.serverUrl) && startSupabaseFallback()) {
+                            val cfg = loadStoredFallbackConfig()!!
+                            api.relayAddContactByUid(cfg, cleaned)
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+                refreshUsers(silent = true)
                 openConversation(added.username)
             } catch (e: Exception) {
                 setError(e.message ?: "Could not add UID")
@@ -950,22 +1447,45 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(isBusy = true) }
                 }
 
-                // 2. Background incremental sync (after_id = maxCachedId)
-                val peer = api.getPeerProfile(state.serverUrl, peerUsername)
+                // 2. Background incremental sync (after_id = maxCachedId, or Supabase fallback)
+                val useFallbackNow = _uiState.value.isFallbackActive ||
+                    (!api.isServerHealthy(state.serverUrl) && startSupabaseFallback())
+                val peer = if (useFallbackNow) {
+                    val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable")
+                    api.relayPeerProfile(cfg, peerUsername)
+                } else {
+                    api.getPeerProfile(state.serverUrl, peerUsername)
+                }
                 val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
                 val peerFp = crypto.computeFingerprint(peer.publicKey)
                 sharedSecret = derived
 
                 val maxCachedId = cached?.messages?.maxOfOrNull { it.id } ?: 0L
-                val history = api.getMessages(state.serverUrl, authToken, state.username, peerUsername, afterId = maxCachedId)
+                val history = if (useFallbackNow) {
+                    val cfg = loadStoredFallbackConfig()!!
+                    api.relayGetMessages(cfg, peerUsername, afterId = 0L)
+                } else {
+                    api.getMessages(state.serverUrl, authToken, state.username, peerUsername, afterId = maxCachedId).also {
+                        markServerContacted()
+                    }
+                }
 
                 val merged = withContext(Dispatchers.Default) {
-                    val newBubbles = history.map { item ->
+                    val cachedIvKeys = cached?.messages
+                        ?.mapNotNull { m -> m.iv.takeIf(String::isNotBlank)?.let { "${m.sender}:$it" } }
+                        ?.toSet()
+                        .orEmpty()
+                    val filteredHistory = if (useFallbackNow) {
+                        history.filter { "${it.sender}:${it.iv}" !in cachedIvKeys }
+                    } else {
+                        history
+                    }
+                    val newBubbles = filteredHistory.map { item ->
                         try {
                             val plain = crypto.decrypt(derived, item.ciphertext, item.iv)
                             val bubble = buildBubbleFromPlaintext(
                                 id = item.id,
-                                localKey = "srv_${item.id}",
+                                localKey = "${if (useFallbackNow) "fb" else "srv"}_${item.id}_${item.iv}",
                                 sender = item.sender,
                                 plaintext = plain,
                                 timestamp = item.timestamp,
@@ -979,7 +1499,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             )
                             if (bubble.mediaKind != null) {
                                 saveBubbleToMediaCache(state.username, peerUsername, bubble)
-                                if (item.sender != state.username) {
+                                if (!useFallbackNow && item.sender != state.username) {
                                     ackMediaViaWsOrHttp(state.serverUrl, item.id)
                                 }
                             }
@@ -998,8 +1518,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
                     val byId = linkedMapOf<Long, ChatBubble>()
                     cached?.messages?.forEach { if (it.id > 0L) byId[it.id] = it }
-                    newBubbles.forEach { if (it.id > 0L) byId[it.id] = it }
-                    val combined = byId.values.toList() + newBubbles.filter { it.id <= 0L }
+                    val fallbackExtras = mutableListOf<ChatBubble>()
+                    newBubbles.forEach { b ->
+                        if (useFallbackNow) {
+                            fallbackExtras.add(b)
+                        } else if (b.id > 0L) {
+                            byId[b.id] = b
+                        }
+                    }
+                    val combined = byId.values.toList() + fallbackExtras + newBubbles.filter { it.id <= 0L }
 
                     saveChatCache(state.username, peerUsername, peer.publicKey, peer.avatar, combined)
 
@@ -1024,7 +1551,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false
                     )
                 }
-                sendSeenAck(state.serverUrl, peerUsername)
+                if (!useFallbackNow) {
+                    sendSeenAck(state.serverUrl, peerUsername)
+                }
             } catch (e: Exception) {
                 if (_uiState.value.screen != AppScreen.CHAT) {
                     setError(e.message ?: "Could not open chat")
@@ -1048,8 +1577,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun notifyTyping(isTyping: Boolean) {
-        val peer = _uiState.value.peerUsername
+        val state = _uiState.value
+        val peer = state.peerUsername
         if (peer.isBlank()) return
+        if (state.isFallbackActive) {
+            val cfg = loadStoredFallbackConfig() ?: return
+            viewModelScope.launch { api.relaySendTyping(cfg, peer, isTyping) }
+            return
+        }
         webSocket?.send(JSONObject().apply {
             put("type", "typing")
             put("recipient", peer)
@@ -1209,36 +1744,77 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        val ws = webSocket ?: return setError("WebSocket not connected.")
-        try {
-            val encrypted = crypto.encrypt(secret, trimmed)
-            val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
-            val payload = JSONObject().apply {
-                put("sender", state.username)
-                put("recipient", state.peerUsername)
-                put("ciphertext", encrypted.ciphertext)
-                put("iv", encrypted.iv)
-                if (replyId != null) put("reply_to_id", replyId)
-            }
-            val sent = ws.send(payload.toString())
-            if (!sent) {
-                connectWs(state.serverUrl, state.username, authToken)
-                setError("Connection lost — reconnecting. Please tap Send again.")
+        val ws = webSocket
+        if (!state.isFallbackActive && ws != null) {
+            try {
+                val encrypted = crypto.encrypt(secret, trimmed)
+                val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+                val clientMsgId = "${state.username}:${encrypted.iv}"
+                val payload = JSONObject().apply {
+                    put("sender", state.username)
+                    put("recipient", state.peerUsername)
+                    put("ciphertext", encrypted.ciphertext)
+                    put("iv", encrypted.iv)
+                    put("client_msg_id", clientMsgId)
+                    if (replyId != null) put("reply_to_id", replyId)
+                }
+                val sent = ws.send(payload.toString())
+                if (sent) {
+                    val localBubble = ChatBubble(
+                        id = 0L,
+                        localKey = "local_${System.nanoTime()}",
+                        sender = state.username,
+                        text = trimmed,
+                        timestamp = "Just now",
+                        iv = encrypted.iv,
+                        replyToId = replyId
+                    )
+                    _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
+                    return
+                }
+            } catch (e: Exception) {
+                setError("Encryption failed: ${e.message}")
                 return
             }
+        }
 
-            val localBubble = ChatBubble(
-                id = 0L,
-                localKey = "local_${System.nanoTime()}",
-                sender = state.username,
-                text = trimmed,
-                timestamp = "Just now",
-                iv = encrypted.iv,
-                replyToId = replyId
-            )
-            _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
-        } catch (e: Exception) {
-            setError("Encryption failed: ${e.message}")
+        viewModelScope.launch {
+            if (!state.isFallbackActive && api.isServerHealthy(state.serverUrl)) {
+                connectWs(state.serverUrl, state.username, authToken)
+                setError("Reconnecting to server — please tap Send again.")
+                return@launch
+            }
+            if (!state.isFallbackActive && !startSupabaseFallback()) {
+                setError("Server unreachable — reconnecting.")
+                return@launch
+            }
+            val cfg = loadStoredFallbackConfig() ?: return@launch setError("Backup relay unavailable.")
+            try {
+                val encrypted = crypto.encrypt(secret, trimmed)
+                val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+                val clientMsgId = "${state.username}:${encrypted.iv}"
+                val sentMsg = api.relaySendMessage(
+                    cfg = cfg,
+                    recipient = state.peerUsername,
+                    ciphertext = encrypted.ciphertext,
+                    iv = encrypted.iv,
+                    isMedia = false,
+                    replyToId = replyId,
+                    clientMsgId = clientMsgId
+                )
+                val localBubble = ChatBubble(
+                    id = sentMsg.id,
+                    localKey = "fb_${sentMsg.id}_${encrypted.iv}",
+                    sender = state.username,
+                    text = trimmed,
+                    timestamp = sentMsg.timestamp.ifBlank { "Just now" },
+                    iv = encrypted.iv,
+                    replyToId = replyId
+                )
+                _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
+            } catch (e: Exception) {
+                setError("Send failed: ${e.message}")
+            }
         }
     }
 
@@ -1299,7 +1875,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun sendAttachment(uri: Uri) {
         val state = _uiState.value
         val secret = sharedSecret ?: return setError("Shared secret not derived.")
-        val ws = webSocket ?: return setError("WebSocket not connected.")
+        val ws = webSocket
+        if (!state.isFallbackActive && ws == null && loadStoredFallbackConfig() == null) {
+            return setError("WebSocket not connected.")
+        }
 
         viewModelScope.launch {
             try {
@@ -1355,24 +1934,52 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }.toString()
 
                 val encrypted = crypto.encrypt(secret, envelope)
-                val wirePayload = JSONObject().apply {
-                    put("sender", state.username)
-                    put("recipient", state.peerUsername)
-                    put("ciphertext", encrypted.ciphertext)
-                    put("iv", encrypted.iv)
-                    put("is_media", true)
-                }
-                ws.send(wirePayload.toString())
-
+                val clientMsgId = "${state.username}:${encrypted.iv}"
+                var msgId = 0L
                 val nowUtc = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply {
                     timeZone = java.util.TimeZone.getTimeZone("UTC")
                 }.format(java.util.Date())
+                var timestampStr = nowUtc
+
+                val sentOverPrimary = !state.isFallbackActive && ws?.send(
+                    JSONObject().apply {
+                        put("sender", state.username)
+                        put("recipient", state.peerUsername)
+                        put("ciphertext", encrypted.ciphertext)
+                        put("iv", encrypted.iv)
+                        put("is_media", true)
+                        put("client_msg_id", clientMsgId)
+                    }.toString()
+                ) == true
+
+                if (!sentOverPrimary) {
+                    if (!state.isFallbackActive && api.isServerHealthy(state.serverUrl)) {
+                        connectWs(state.serverUrl, state.username, authToken)
+                        throw IllegalStateException("Reconnecting to server — please try again.")
+                    }
+                    if (!state.isFallbackActive && !startSupabaseFallback()) {
+                        throw IllegalStateException("Server unreachable — reconnecting.")
+                    }
+                    val cfg = loadStoredFallbackConfig() ?: throw IllegalStateException("Backup relay unavailable.")
+                    val sentMsg = api.relaySendMessage(
+                        cfg = cfg,
+                        recipient = state.peerUsername,
+                        ciphertext = encrypted.ciphertext,
+                        iv = encrypted.iv,
+                        isMedia = true,
+                        replyToId = null,
+                        clientMsgId = clientMsgId
+                    )
+                    msgId = sentMsg.id
+                    if (sentMsg.timestamp.isNotBlank()) timestampStr = sentMsg.timestamp
+                }
+
                 val localBubble = buildBubbleFromPlaintext(
-                    id = 0L,
-                    localKey = "local_${System.nanoTime()}",
+                    id = msgId,
+                    localKey = if (msgId > 0L) "fb_${msgId}_${encrypted.iv}" else "local_${System.nanoTime()}",
                     sender = state.username,
                     plaintext = envelope,
-                    timestamp = nowUtc,
+                    timestamp = timestampStr,
                     edited = false,
                     iv = encrypted.iv
                 )
@@ -1659,12 +2266,20 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         app.stopService(Intent(app, SafeMessNotificationService::class.java))
         val oldToken = authToken
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        prefs.edit().remove("auth_token").remove("auth_username").apply()
+        prefs.edit().remove("auth_token").remove("auth_username").remove("auth_uid").remove("fallback_config").apply()
+        fallbackConfig = null
         if (oldToken.isNotBlank()) {
             viewModelScope.launch { api.logoutSession(serverUrl, oldToken) }
         }
-        webSocket?.close(1000, "Logout")
+        reconnectJob?.cancel()
+        unreachableBannerJob?.cancel()
+        unreachableBannerJob = null
+        stopSupabaseFallback(clearState = true)
+        val prev = webSocket
         webSocket = null
+        activeWsParams = null
+        isWsConnecting = false
+        prev?.close(1000, "Logout")
         authToken = ""
         identity = null
         sharedSecret = null
@@ -1681,8 +2296,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
         reconnectJob?.cancel()
-        webSocket?.close(1000, "Cleared")
+        unreachableBannerJob?.cancel()
+        stopSupabaseFallback(clearState = false)
+        val prev = webSocket
+        webSocket = null
+        prev?.close(1000, "Cleared")
         if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
             val app = getApplication<Application>()
             runCatching {

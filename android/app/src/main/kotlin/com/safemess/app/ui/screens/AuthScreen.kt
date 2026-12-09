@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.safemess.app.network.AuthResult
+import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.ui.SafeMessIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,11 +61,16 @@ import com.safemess.app.ui.SafeMessIcons
 fun AuthScreen(
     serverUrl: String,
     isBusy: Boolean,
+    pendingGoogleSignup: GoogleAuthOutcome.SignupRequired?,
+    pendingGoogleKeyUnlock: AuthResult?,
     onUpdateServerUrl: (String) -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String) -> Unit,
     googleSignInEnabled: suspend (String) -> Boolean,
-    onGoogleSignIn: (String, String) -> Unit,
+    onGoogleSignIn: () -> Unit,
+    onCompleteGoogleSignup: (String, String) -> Unit,
+    onUnlockGoogleKeys: (String) -> Unit,
+    onDismissGoogleFlow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var username by rememberSaveable { mutableStateOf("") }
@@ -221,9 +228,9 @@ fun AuthScreen(
                 }
             }
 
-            if (showGoogleSignIn && !isCreateMode) {
-                TextButton(onClick = { onGoogleSignIn(username, password) }, enabled = !isBusy) {
-                    Text("Sign in with Google")
+            if (showGoogleSignIn) {
+                TextButton(onClick = onGoogleSignIn, enabled = !isBusy) {
+                    Text(if (isCreateMode) "Sign up with Google" else "Continue with Google")
                 }
             }
 
@@ -245,6 +252,95 @@ fun AuthScreen(
                 }
             }
         }
+    }
+
+    if (pendingGoogleSignup != null) {
+        var newUsername by remember(pendingGoogleSignup.ticket) {
+            mutableStateOf(pendingGoogleSignup.suggestedUsername)
+        }
+        var backupPassword by remember(pendingGoogleSignup.ticket) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) onDismissGoogleFlow() },
+            title = { Text("Complete Google sign-up") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Choose a SafeMess username and an encryption backup password for your E2EE keys.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newUsername,
+                        onValueChange = { newUsername = it },
+                        singleLine = true,
+                        label = { Text("Username") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        singleLine = true,
+                        label = { Text("Backup password (min 4 chars)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onCompleteGoogleSignup(newUsername, backupPassword) },
+                    enabled = !isBusy && newUsername.isNotBlank() && backupPassword.length >= 4
+                ) {
+                    Text(if (isBusy) "Creating..." else "Create account")
+                }
+            },
+            dismissButton = {
+                if (!isBusy) {
+                    TextButton(onClick = onDismissGoogleFlow) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    if (pendingGoogleKeyUnlock != null) {
+        var unlockPassword by remember(pendingGoogleKeyUnlock.username) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) onDismissGoogleFlow() },
+            title = { Text("Unlock encrypted keys") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Signed in via Google as @${pendingGoogleKeyUnlock.username}. Enter your SafeMess encryption backup password to unlock your chats on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = unlockPassword,
+                        onValueChange = { unlockPassword = it },
+                        singleLine = true,
+                        label = { Text("Backup password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onUnlockGoogleKeys(unlockPassword) },
+                    enabled = !isBusy && unlockPassword.length >= 4
+                ) {
+                    Text(if (isBusy) "Unlocking..." else "Unlock")
+                }
+            },
+            dismissButton = {
+                if (!isBusy) {
+                    TextButton(onClick = onDismissGoogleFlow) { Text("Cancel") }
+                }
+            }
+        )
     }
 
     if (showServerDialog) {

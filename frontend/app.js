@@ -40,6 +40,12 @@
     peerTypingTimer: null,
     notificationsEnabled: localStorage.getItem("safemess_notifications") === "true",
     debugEntries: [],
+    transportMode: "primary",
+    fallbackConfig: null,
+    supabaseWs: null,
+    supabaseHeartbeatTimer: null,
+    instaboxProbeTimer: null,
+    pendingGoogleFlow: null,
   };
 
   // DOM
@@ -122,6 +128,18 @@
   const currentPwInput = document.getElementById("currentPwInput");
   const newPwInput = document.getElementById("newPwInput");
   const logoutBtn = document.getElementById("logoutBtn");
+  const googleLinkSection = document.getElementById("googleLinkSection");
+  const googleLinkStatus = document.getElementById("googleLinkStatus");
+  const googleLinkActionBtn = document.getElementById("googleLinkActionBtn");
+  const googleFlowBackdrop = document.getElementById("googleFlowBackdrop");
+  const closeGoogleFlowBtn = document.getElementById("closeGoogleFlowBtn");
+  const googleFlowTitle = document.getElementById("googleFlowTitle");
+  const googleFlowHint = document.getElementById("googleFlowHint");
+  const googleFlowForm = document.getElementById("googleFlowForm");
+  const googleFlowUsernameWrap = document.getElementById("googleFlowUsernameWrap");
+  const googleFlowUsername = document.getElementById("googleFlowUsername");
+  const googleFlowPassword = document.getElementById("googleFlowPassword");
+  const googleFlowSubmitBtn = document.getElementById("googleFlowSubmitBtn");
 
   const paletteBackdrop = document.getElementById("paletteBackdrop");
   const paletteInput = document.getElementById("paletteInput");
@@ -1096,7 +1114,89 @@
 
   // ---------- Auth ----------
 
-  async function googleSignIn(popup, username, password) {
+  function persistFallbackConfig(cfg) {
+    if (cfg && cfg.enabled && cfg.relay_url && cfg.fallback_token) {
+      state.fallbackConfig = cfg;
+      localStorage.setItem("safemess_fallback", JSON.stringify(cfg));
+    }
+  }
+
+  function loadStoredFallbackConfig() {
+    try {
+      const raw = localStorage.getItem("safemess_fallback");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.enabled && parsed.relay_url && parsed.fallback_token ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function finalizeLoginSuccess(data, resolvedKeys, statusLabel) {
+    state.username = data.username;
+    state.uid = data.uid || "";
+    state.avatar = data.avatar || "";
+    state.token = data.token;
+    state.keyPair = resolvedKeys.keyPair;
+    state.publicKeyBase64 = resolvedKeys.publicKeyBase64;
+    state.publicKeyFingerprint = await computeFingerprint(resolvedKeys.publicKeyBase64);
+    persistFallbackConfig(data.fallback);
+
+    localStorage.setItem("safemess_session", JSON.stringify({ username: state.username, token: state.token }));
+    setAuthenticatedUI(true);
+    updateDebugCryptoPanel();
+    refreshGoogleLinkStatus();
+    connectWebSocket(state.backendUrl, state.username, state.token);
+    await searchUsers();
+    showToast(statusLabel || `Signed in as ${state.username}`);
+  }
+
+  async function refreshGoogleLinkStatus() {
+    if (!state.token || !googleLinkSection) return;
+    try {
+      const res = await fetch(`${state.backendUrl}/api/oauth/google/status`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) {
+        googleLinkSection.classList.add("hidden");
+        return;
+      }
+      const data = await res.json();
+      if (!data.enabled) {
+        googleLinkSection.classList.add("hidden");
+        return;
+      }
+      googleLinkSection.classList.remove("hidden");
+      googleLinkSection.dataset.linked = String(Boolean(data.linked));
+      googleLinkStatus.textContent = data.linked
+        ? "Your Google account is linked for quick sign-in."
+        : "Not linked yet. Link your Google account for one-click sign-in.";
+      googleLinkActionBtn.textContent = data.linked ? "Unlink Google Account" : "Link Google Account";
+    } catch {
+      googleLinkSection.classList.add("hidden");
+    }
+  }
+
+  function openGoogleFlowModal(flowState) {
+    state.pendingGoogleFlow = flowState;
+    googleFlowPassword.value = "";
+    if (flowState.mode === "signup") {
+      googleFlowTitle.textContent = "Complete Google Sign-Up";
+      googleFlowHint.textContent = "Pick your SafeMess username and an encryption backup password (used to wrap your E2EE private key).";
+      googleFlowUsernameWrap.classList.remove("hidden");
+      googleFlowUsername.value = flowState.suggestedUsername || "";
+      googleFlowSubmitBtn.textContent = "Create Encrypted Account";
+    } else {
+      googleFlowTitle.textContent = "Unlock Your Encrypted Keys";
+      googleFlowHint.textContent = `Signed in via Google as @${flowState.data.username}. Enter your SafeMess encryption backup password to unlock your chats on this device.`;
+      googleFlowUsernameWrap.classList.add("hidden");
+      googleFlowSubmitBtn.textContent = "Unlock Keys";
+    }
+    googleFlowBackdrop.classList.remove("hidden");
+    (flowState.mode === "signup" ? googleFlowUsername : googleFlowPassword).focus();
+  }
+
+  async function googleSignIn(popup) {
     const post = (path, payload) => fetch(state.backendUrl + "/api/oauth/google/" + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1110,32 +1210,89 @@
 
     const expires = Date.now() + 300_000;
     while (Date.now() < expires && !state.token) {
-      let result = await post("finish", { ticket: flow.ticket });
+      const result = await post("finish", { ticket: flow.ticket });
       if (result.status === 202) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         continue;
       }
-      if (result.status === 428 && username) {
-        result = await post("finish", { ticket: flow.ticket, username, password });
-      }
-      if (result.status === 428) throw new Error("Enter your SafeMess username to link Google.");
       const data = await result.json();
+      if (result.status === 428 && data.status === "signup_required") {
+        return { signupRequired: true, ticket: flow.ticket, suggestedUsername: data.suggested_username || "" };
+      }
       if (!result.ok) throw new Error(data.detail || "Google sign-in failed.");
-      return data;
+      return { signupRequired: false, data };
     }
-    throw new Error("Google sign-in expired or another sign-in completed.");
+    throw new Error("Google sign-in expired or was canceled.");
+  }
+
+  async function linkGoogleAuthenticated() {
+    if (!state.token) return;
+    if (googleLinkSection.dataset.linked === "true") {
+      try {
+        const res = await fetch(`${state.backendUrl}/api/oauth/google/link`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error("Could not unlink Google");
+        showToast("Google account unlinked");
+        await refreshGoogleLinkStatus();
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+      return;
+    }
+
+    const popup = window.open("about:blank", "_blank");
+    if (!popup) return showBanner("Allow pop-ups to link your Google account.", "error");
+    googleLinkActionBtn.disabled = true;
+    try {
+      const startRes = await fetch(`${state.backendUrl}/api/oauth/google/link/start`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      const flow = await startRes.json();
+      if (!startRes.ok) throw new Error(flow.detail || "Could not start Google link");
+      popup.opener = null;
+      popup.location.replace(flow.url);
+
+      const expires = Date.now() + 300_000;
+      while (Date.now() < expires && state.token) {
+        const finRes = await fetch(`${state.backendUrl}/api/oauth/google/link/finish`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ ticket: flow.ticket }),
+        });
+        if (finRes.status === 202) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        const finData = await finRes.json();
+        if (!finRes.ok) throw new Error(finData.detail || "Could not link Google account");
+        showToast("Google account linked");
+        await refreshGoogleLinkStatus();
+        return;
+      }
+      throw new Error("Google link session expired.");
+    } catch (err) {
+      showBanner(err.message || "Failed to link Google account", "error");
+    } finally {
+      popup.close();
+      googleLinkActionBtn.disabled = false;
+    }
   }
 
   async function authenticate(mode) {
     hideBanner();
     const username = usernameInput.value.trim();
     const password = passwordInput.value;
-    if (!username && mode !== "google") return showBanner("Please enter a username.", "error");
-    if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
+    if (mode !== "google") {
+      if (!username) return showBanner("Please enter a username.", "error");
+      if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
+    }
 
     const googleButton = document.getElementById("googleLoginBtn");
     const popup = mode === "google" ? window.open("about:blank", "_blank") : null;
-    if (mode === "google" && !popup) return showBanner("Allow pop-ups to sign in with Google.", "error");
+    if (mode === "google" && !popup) return showBanner("Allow pop-ups to continue with Google.", "error");
     if (popup) googleButton.disabled = true;
     try {
       const endpoint = mode === "register" ? "/api/register" : "/api/login";
@@ -1146,13 +1303,28 @@
         resolvedKeys = await ensureUserKeyPair(username);
         const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
         payload = { username, password, public_key: resolvedKeys.publicKeyBase64, ...wrapped };
-      } else {
+      } else if (mode === "login") {
         payload = { username, password };
       }
 
       let data;
       if (popup) {
-        data = await googleSignIn(popup, username, password);
+        const gRes = await googleSignIn(popup);
+        popup.close();
+        if (gRes.signupRequired) {
+          openGoogleFlowModal({ mode: "signup", ticket: gRes.ticket, suggestedUsername: gRes.suggestedUsername });
+          return;
+        }
+        data = gRes.data;
+        const localStored = await loadStoredKeyPair(data.username);
+        if (localStored && localStored.privateKey && localStored.publicKeyBase64 === data.public_key) {
+          resolvedKeys = { keyPair: { privateKey: localStored.privateKey, publicKey: localStored.publicKey }, publicKeyBase64: localStored.publicKeyBase64 };
+        } else if (data.encrypted_private_key && data.key_salt && data.key_iv) {
+          openGoogleFlowModal({ mode: "unlock", data });
+          return;
+        } else {
+          throw new Error("Sign in with your SafeMess password once to set up your key backup.");
+        }
       } else {
         const res = await fetch(`${state.backendUrl}${endpoint}`, {
           method: "POST",
@@ -1163,7 +1335,7 @@
         if (!res.ok) throw new Error(data.detail || `Authentication failed (${res.status})`);
       }
 
-      if (mode !== "register") {
+      if (mode === "login") {
         if (data.encrypted_private_key && data.key_salt && data.key_iv) {
           const kp = await unwrapKeyPairFromBackup(
             data.encrypted_private_key,
@@ -1175,7 +1347,6 @@
           await saveStoredKeyPair(data.username, kp, data.public_key);
           resolvedKeys = { keyPair: kp, publicKeyBase64: data.public_key };
         } else {
-          if (mode === "google") throw new Error("Sign in with your SafeMess password to restore your key backup.");
           resolvedKeys = await ensureUserKeyPair(data.username);
           const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
           await fetch(`${state.backendUrl}/api/keys/backup`, {
@@ -1186,20 +1357,7 @@
         }
       }
 
-      state.username = data.username;
-      state.uid = data.uid || "";
-      state.avatar = data.avatar || "";
-      state.token = data.token;
-      state.keyPair = resolvedKeys.keyPair;
-      state.publicKeyBase64 = resolvedKeys.publicKeyBase64;
-      state.publicKeyFingerprint = await computeFingerprint(resolvedKeys.publicKeyBase64);
-
-      localStorage.setItem("safemess_session", JSON.stringify({ username: state.username, token: state.token }));
-      setAuthenticatedUI(true);
-      updateDebugCryptoPanel();
-      connectWebSocket(state.backendUrl, state.username, state.token);
-      await searchUsers();
-      showToast(`Signed in as ${state.username}`);
+      await finalizeLoginSuccess(data, resolvedKeys);
     } catch (err) {
       showBanner(err.message || "Authentication failed.", "error");
     } finally {
@@ -1213,6 +1371,8 @@
   async function logout() {
     const oldToken = state.token;
     localStorage.removeItem("safemess_session");
+    localStorage.removeItem("safemess_fallback");
+    stopSupabaseFallback();
     if (oldToken) {
       fetch(`${state.backendUrl}/api/logout`, {
         method: "POST",
@@ -1227,6 +1387,8 @@
     state.username = "";
     state.avatar = "";
     state.token = "";
+    state.fallbackConfig = null;
+    state.transportMode = "primary";
     state.recipient = "";
     state.messages = [];
     state.keyPair = null;
@@ -1300,26 +1462,223 @@
     }
   }
 
-  // ---------- Search & Messaging ----------
+  // ---------- Search, Fallback & Messaging ----------
+
+  async function isInstaboxHealthy() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const res = await fetch(`${state.backendUrl}/api/health`, { signal: ctrl.signal, cache: "no-store" });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function callSupabaseRelay(action, payload = {}) {
+    const cfg = state.fallbackConfig || loadStoredFallbackConfig();
+    if (!cfg || !cfg.enabled) throw new Error("Backup relay is not configured.");
+    state.fallbackConfig = cfg;
+    const res = await fetch(cfg.relay_url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: cfg.supabase_key,
+        Authorization: `Bearer ${cfg.supabase_key}`,
+        "x-safemess-token": cfg.fallback_token,
+      },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Relay request failed (${res.status})`);
+    return data;
+  }
+
+  function stopSupabaseFallback() {
+    clearInterval(state.supabaseHeartbeatTimer);
+    state.supabaseHeartbeatTimer = null;
+    clearInterval(state.instaboxProbeTimer);
+    state.instaboxProbeTimer = null;
+    if (state.supabaseWs) {
+      state.supabaseWs.onclose = null;
+      state.supabaseWs.close(1000, "Returned to primary");
+      state.supabaseWs = null;
+    }
+  }
+
+  async function handleIncomingRelayMessage(msg) {
+    if (!msg || !msg.sender || !msg.ciphertext || !msg.iv) return;
+    if (msg.sender !== state.recipient) {
+      maybeNotify(msg.sender, "Sent you an encrypted message");
+      showToast(`New message from ${msg.sender}`);
+      searchUsers();
+      return;
+    }
+    if (!state.sharedSecretKey) return;
+    const exists = state.messages.some((m) => m.iv === msg.iv && m.sender === msg.sender);
+    if (exists) return;
+    try {
+      const plaintext = await decryptCiphertext(state.sharedSecretKey, msg.ciphertext, msg.iv);
+      maybeNotify(msg.sender, parseMediaPayload(plaintext) ? "Sent an attachment" : plaintext);
+      if (msg.is_media || parseMediaPayload(plaintext)) {
+        const pair = [state.username, state.recipient].sort().join("::");
+        await saveCachedMedia(pair, msg.id, msg.sender, plaintext, msg.timestamp);
+      }
+      appendMessageBubble({
+        id: msg.id,
+        sender: msg.sender,
+        text: plaintext,
+        timestamp: msg.timestamp,
+        edited: Boolean(msg.edited),
+        reactions: msg.reactions || {},
+        pinned: Boolean(msg.pinned),
+        reply_to_id: msg.reply_to_id || null,
+        iv: msg.iv,
+      });
+    } catch {
+      appendMessageBubble({
+        id: msg.id,
+        sender: msg.sender,
+        text: "[Unable to decrypt — key mismatch]",
+        timestamp: msg.timestamp,
+        isError: true,
+      });
+    }
+  }
+
+  function startSupabaseFallback() {
+    const cfg = state.fallbackConfig || loadStoredFallbackConfig();
+    if (!cfg || !cfg.enabled || !state.token) return false;
+    state.fallbackConfig = cfg;
+    if (state.transportMode === "supabase" && state.supabaseWs && state.supabaseWs.readyState === WebSocket.OPEN) {
+      return true;
+    }
+    state.transportMode = "supabase";
+    clearTimeout(wsUnreachableTimer);
+    wsUnreachableTimer = null;
+    wsStatusBadge.textContent = `${state.username} · Backup Relay`;
+    wsDot.style.background = "#f59e0b";
+
+    if (state.supabaseWs) {
+      state.supabaseWs.onclose = null;
+      state.supabaseWs.close();
+    }
+    const rtHost = new URL(cfg.supabase_url).host;
+    const rtUrl = `wss://${rtHost}/realtime/v1/websocket?apikey=${encodeURIComponent(cfg.supabase_key)}&vsn=1.0.0`;
+    const rws = new WebSocket(rtUrl);
+    state.supabaseWs = rws;
+    let refCounter = 1;
+
+    rws.onopen = () => {
+      if (state.supabaseWs !== rws) return;
+      const ref = String(refCounter++);
+      rws.send(JSON.stringify({
+        topic: `realtime:inbox:${cfg.inbox_key}`,
+        event: "phx_join",
+        payload: { config: { broadcast: { ack: false, self: false }, presence: { enabled: false }, private: false } },
+        ref,
+        join_ref: ref,
+      }));
+      clearInterval(state.supabaseHeartbeatTimer);
+      state.supabaseHeartbeatTimer = setInterval(() => {
+        if (rws.readyState === WebSocket.OPEN) {
+          rws.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter++) }));
+        }
+      }, 25000);
+    };
+
+    rws.onmessage = async (event) => {
+      let frame;
+      try { frame = JSON.parse(event.data); } catch { return; }
+      if (frame.event === "broadcast" && frame.payload) {
+        const innerEvent = frame.payload.event;
+        const innerPayload = frame.payload.payload;
+        if (innerEvent === "message") {
+          await handleIncomingRelayMessage(innerPayload);
+        } else if (innerEvent === "typing" && innerPayload?.sender === state.recipient) {
+          clearTimeout(state.peerTypingTimer);
+          if (innerPayload.is_typing) {
+            peerSubStatus.textContent = "typing...";
+            state.peerTypingTimer = setTimeout(() => { peerSubStatus.textContent = "End-to-end encrypted"; }, 3000);
+          } else {
+            peerSubStatus.textContent = "End-to-end encrypted";
+          }
+        }
+      }
+    };
+
+    rws.onclose = () => {
+      clearInterval(state.supabaseHeartbeatTimer);
+      if (state.supabaseWs === rws && state.transportMode === "supabase" && state.token) {
+        setTimeout(() => {
+          if (state.transportMode === "supabase" && state.token) startSupabaseFallback();
+        }, 3000);
+      }
+    };
+
+    clearInterval(state.instaboxProbeTimer);
+    state.instaboxProbeTimer = setInterval(async () => {
+      if (!state.token || state.transportMode !== "supabase") return;
+      if (await isInstaboxHealthy()) {
+        await recoverToPrimaryInstabox();
+      }
+    }, 15000);
+
+    return true;
+  }
+
+  async function recoverToPrimaryInstabox() {
+    if (!state.token) return;
+    if (state.transportMode !== "supabase") return;
+    await fetch(`${state.backendUrl}/api/fallback/sync`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${state.token}` },
+    }).catch(() => {});
+    stopSupabaseFallback();
+    state.transportMode = "primary";
+    wsReconnectDelay = 1500;
+    connectWebSocket(state.backendUrl, state.username, state.token);
+    await searchUsers();
+    if (state.recipient) {
+      await selectRecipientAndLoadChat(state.recipient);
+    }
+    showToast("Reconnected to primary server");
+  }
 
   async function searchUsers() {
     if (!state.token) return;
     const q = userSearchInput.value.trim();
+    if (state.transportMode === "supabase") {
+      try {
+        const data = await callSupabaseRelay("search_users", { query: q });
+        renderUserResults(data.users || []);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+      return;
+    }
     try {
       const res = await fetch(`${state.backendUrl}/api/users/search?q=${encodeURIComponent(q)}`, {
         headers: { Authorization: `Bearer ${state.token}` },
       });
-      if (!res.ok) throw new Error(`Search failed (${res.status})`);
+      if (!res.ok) {
+        if (res.status >= 500 && startSupabaseFallback()) return searchUsers();
+        throw new Error(`Search failed (${res.status})`);
+      }
       const data = await res.json();
       renderUserResults(data.users || []);
     } catch (err) {
+      if (!(await isInstaboxHealthy()) && startSupabaseFallback()) return searchUsers();
       showBanner(err.message, "error");
     }
   }
 
   let wsPingTimer = null;
   let wsReconnectTimer = null;
-  let wsReconnectDelay = 2000;
+  let wsUnreachableTimer = null;
+  let wsReconnectDelay = 1500;
 
   function connectWebSocket(backendUrl, username, token) {
     clearInterval(wsPingTimer);
@@ -1331,13 +1690,32 @@
     const ws = new WebSocket(buildWsUrl(backendUrl, username, token));
     state.ws = ws;
 
+    if (!wsUnreachableTimer && state.transportMode !== "supabase") {
+      wsUnreachableTimer = setTimeout(async () => {
+        wsUnreachableTimer = null;
+        if (state.token && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
+          if (!(await isInstaboxHealthy()) && startSupabaseFallback()) return;
+          wsStatusBadge.textContent = "Reconnecting...";
+          wsDot.style.background = "var(--danger)";
+        }
+      }, 15000);
+    }
+
     ws.onopen = () => {
-      wsReconnectDelay = 2000;
+      if (state.ws !== ws) return;
+      wsReconnectDelay = 1500;
+      clearTimeout(wsUnreachableTimer);
+      wsUnreachableTimer = null;
+      if (state.transportMode === "supabase") {
+        recoverToPrimaryInstabox();
+        return;
+      }
+      state.transportMode = "primary";
       wsStatusBadge.textContent = `${state.username} · Synced`;
       wsDot.style.background = "var(--accent)";
       wsPingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
-      }, 25000);
+      }, 20000);
     };
 
     ws.onmessage = async (event) => {
@@ -1481,15 +1859,19 @@
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = async () => {
       clearInterval(wsPingTimer);
       if (state.ws === ws && state.token) {
-        wsStatusBadge.textContent = "Reconnecting...";
-        wsDot.style.background = "var(--danger)";
+        if (state.transportMode !== "supabase" && !(await isInstaboxHealthy())) {
+          startSupabaseFallback();
+          return;
+        }
         const delay = wsReconnectDelay;
         wsReconnectDelay = Math.min(wsReconnectDelay * 2, 10000);
         wsReconnectTimer = setTimeout(() => {
-          if (state.token && state.username) connectWebSocket(state.backendUrl, state.username, state.token);
+          if (state.token && state.username && state.transportMode !== "supabase") {
+            connectWebSocket(state.backendUrl, state.username, state.token);
+          }
         }, delay);
       }
     };
@@ -1526,10 +1908,36 @@
         renderMessages();
       }
 
-      // 2. Sync peer profile + only NEW messages (after_id) from server
-      const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`);
-      if (!keyRes.ok) throw new Error(`Could not find user '${recipient}'`);
-      const keyData = await keyRes.json();
+      // 2. Sync peer profile + only NEW messages (after_id) from server (or Supabase fallback)
+      let keyData;
+      let serverMessages = [];
+      const maxCachedId = (cached?.messages || []).reduce(
+        (mx, m) => (Number(m.id) > mx ? Number(m.id) : mx),
+        0
+      );
+      if (state.transportMode === "supabase") {
+        keyData = await callSupabaseRelay("peer_profile", { username: recipient });
+        const histData = await callSupabaseRelay("history", { peer: keyData.username, after_id: 0 });
+        serverMessages = histData.messages || [];
+      } else {
+        try {
+          const keyRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(recipient)}/public-key`);
+          if (!keyRes.ok) {
+            if (keyRes.status >= 500 && startSupabaseFallback()) return selectRecipientAndLoadChat(recipient);
+            throw new Error(`Could not find user '${recipient}'`);
+          }
+          keyData = await keyRes.json();
+          const histRes = await fetch(
+            `${state.backendUrl}/api/messages/${encodeURIComponent(state.username)}/${encodeURIComponent(keyData.username)}?after_id=${maxCachedId}`,
+            { headers: { Authorization: `Bearer ${state.token}` } }
+          );
+          const histData = await histRes.json();
+          serverMessages = histData.messages || [];
+        } catch (netErr) {
+          if (!(await isInstaboxHealthy()) && startSupabaseFallback()) return selectRecipientAndLoadChat(recipient);
+          throw netErr;
+        }
+      }
 
       state.recipient = keyData.username;
       state.recipientAvatar = keyData.avatar || "";
@@ -1551,30 +1959,26 @@
       updateDebugCryptoPanel();
       searchUsers();
 
-      const maxCachedId = (cached?.messages || []).reduce(
-        (mx, m) => (Number(m.id) > mx ? Number(m.id) : mx),
-        0
-      );
-      const histRes = await fetch(
-        `${state.backendUrl}/api/messages/${encodeURIComponent(state.username)}/${encodeURIComponent(state.recipient)}?after_id=${maxCachedId}`,
-        { headers: { Authorization: `Bearer ${state.token}` } }
-      );
-      const histData = await histRes.json();
-      const serverMessages = histData.messages || [];
       const cachedMedia = await loadCachedMediaForPair(pair);
 
       const byId = new Map();
+      const seenIvs = new Set();
       for (const m of (cached?.messages || [])) {
         if (m.id) byId.set(String(m.id), m);
+        if (m.iv) seenIvs.add(`${m.sender}:${m.iv}`);
       }
 
       for (const item of serverMessages) {
+        if (state.transportMode === "supabase" && item.iv && seenIvs.has(`${item.sender}:${item.iv}`)) {
+          continue;
+        }
         try {
           const plaintext = await decryptCiphertext(state.sharedSecretKey, item.ciphertext, item.iv);
           if ((item.is_media || parseMediaPayload(plaintext)) && item.sender !== state.username) {
             await saveCachedMedia(pair, item.id, item.sender, plaintext, item.timestamp);
-            ackMediaDelivered(item.id);
+            if (state.transportMode !== "supabase") ackMediaDelivered(item.id);
           }
+          if (item.iv) seenIvs.add(`${item.sender}:${item.iv}`);
           byId.set(String(item.id), {
             id: item.id,
             sender: item.sender,
@@ -1615,14 +2019,16 @@
         messages: mergedItems.slice(-250),
       });
 
-      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: "seen_ack", peer: state.recipient }));
-      } else {
-        fetch(`${state.backendUrl}/api/messages/mark-seen`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
-          body: JSON.stringify({ peer: state.recipient }),
-        }).catch(() => {});
+      if (state.transportMode !== "supabase") {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          state.ws.send(JSON.stringify({ type: "seen_ack", peer: state.recipient }));
+        } else {
+          fetch(`${state.backendUrl}/api/messages/mark-seen`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+            body: JSON.stringify({ peer: state.recipient }),
+          }).catch(() => {});
+        }
       }
       messageInput.focus();
     } catch (err) {
@@ -1658,24 +2064,49 @@
       return;
     }
 
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      return showBanner("WebSocket is not connected.", "error");
+    if (state.transportMode !== "supabase" && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
+      if (!(await isInstaboxHealthy()) && startSupabaseFallback()) {
+        // Switched to Supabase backup relay
+      } else {
+        return showBanner("WebSocket is not connected.", "error");
+      }
     }
     try {
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, plaintext);
       const replyId = state.replyingTo && Number(state.replyingTo.id) > 0 ? Number(state.replyingTo.id) : null;
-      const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, reply_to_id: replyId };
-      state.ws.send(JSON.stringify(wirePayload));
-      appendDebugLog("WS Sent", wirePayload);
+      const clientMsgId = `${state.username}:${iv}`;
+      if (state.transportMode === "supabase") {
+        const res = await callSupabaseRelay("send", {
+          recipient: state.recipient,
+          ciphertext,
+          iv,
+          reply_to_id: replyId,
+          client_msg_id: clientMsgId,
+        });
+        const msgId = res?.message?.id || `fb_${Date.now()}`;
+        const ts = res?.message?.timestamp || new Date().toISOString().slice(0, 19);
+        appendMessageBubble({
+          id: msgId,
+          sender: state.username,
+          text: plaintext,
+          timestamp: ts,
+          reply_to_id: replyId,
+          iv,
+        });
+      } else {
+        const wirePayload = { sender: state.username, recipient: state.recipient, ciphertext, iv, reply_to_id: replyId, client_msg_id: clientMsgId };
+        state.ws.send(JSON.stringify(wirePayload));
+        appendDebugLog("WS Sent", wirePayload);
 
-      appendMessageBubble({
-        id: `local_${Date.now()}`,
-        sender: state.username,
-        text: plaintext,
-        timestamp: new Date().toISOString().slice(0, 19),
-        reply_to_id: replyId,
-        iv,
-      });
+        appendMessageBubble({
+          id: `local_${Date.now()}`,
+          sender: state.username,
+          text: plaintext,
+          timestamp: new Date().toISOString().slice(0, 19),
+          reply_to_id: replyId,
+          iv,
+        });
+      }
       cancelReply();
       messageInput.value = "";
       messageInput.style.height = "auto";
@@ -1714,8 +2145,12 @@
 
   async function handleAttachmentSelected(file) {
     if (!file || !state.sharedSecretKey || !state.recipient) return;
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      return showBanner("WebSocket is not connected.", "error");
+    if (state.transportMode !== "supabase" && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
+      if (!(await isInstaboxHealthy()) && startSupabaseFallback()) {
+        // Switched to Supabase backup relay
+      } else {
+        return showBanner("WebSocket is not connected.", "error");
+      }
     }
     if (file.size > 5 * 1024 * 1024) return showBanner("File too large (max 5 MB).", "error");
 
@@ -1740,13 +2175,27 @@
       });
 
       const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, envelope);
-      state.ws.send(JSON.stringify({ sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true }));
+      const clientMsgId = `${state.username}:${iv}`;
+      let msgId = `local_${Date.now()}`;
+      let localTs = new Date().toISOString().slice(0, 19);
+      if (state.transportMode === "supabase") {
+        const res = await callSupabaseRelay("send", {
+          recipient: state.recipient,
+          ciphertext,
+          iv,
+          is_media: true,
+          client_msg_id: clientMsgId,
+        });
+        if (res?.message?.id) msgId = res.message.id;
+        if (res?.message?.timestamp) localTs = res.message.timestamp;
+      } else {
+        state.ws.send(JSON.stringify({ sender: state.username, recipient: state.recipient, ciphertext, iv, is_media: true, client_msg_id: clientMsgId }));
+      }
       const pair = [state.username, state.recipient].sort().join("::");
-      const localTs = new Date().toISOString().slice(0, 19);
-      await saveCachedMedia(pair, `local_${Date.now()}`, state.username, envelope, localTs);
+      await saveCachedMedia(pair, msgId, state.username, envelope, localTs);
 
       appendMessageBubble({
-        id: `local_${Date.now()}`,
+        id: msgId,
         sender: state.username,
         text: envelope,
         timestamp: localTs,
@@ -1802,6 +2251,61 @@
     .catch(() => {});
   registerBtn.addEventListener("click", () => authenticate("register"));
   logoutBtn.addEventListener("click", logout);
+  googleLinkActionBtn.addEventListener("click", linkGoogleAuthenticated);
+  closeGoogleFlowBtn.addEventListener("click", () => {
+    googleFlowBackdrop.classList.add("hidden");
+    state.pendingGoogleFlow = null;
+  });
+  googleFlowForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pending = state.pendingGoogleFlow;
+    if (!pending) return;
+    const password = googleFlowPassword.value;
+    if (password.length < 4) return showBanner("Password must be at least 4 characters.", "error");
+    googleFlowSubmitBtn.disabled = true;
+    try {
+      if (pending.mode === "signup") {
+        const username = googleFlowUsername.value.trim();
+        if (!username) return showBanner("Please choose a username.", "error");
+        const resolvedKeys = await ensureUserKeyPair(username);
+        const wrapped = await wrapPrivateKey(resolvedKeys.keyPair.privateKey, password);
+        const res = await fetch(`${state.backendUrl}/api/oauth/google/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ticket: pending.ticket,
+            username,
+            password,
+            public_key: resolvedKeys.publicKeyBase64,
+            ...wrapped,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not complete Google sign-up.");
+        googleFlowBackdrop.classList.add("hidden");
+        state.pendingGoogleFlow = null;
+        await finalizeLoginSuccess(data, resolvedKeys, "Google account created!");
+      } else {
+        const data = pending.data;
+        const kp = await unwrapKeyPairFromBackup(
+          data.encrypted_private_key,
+          data.key_salt,
+          data.key_iv,
+          data.public_key,
+          password
+        );
+        await saveStoredKeyPair(data.username, kp, data.public_key);
+        const resolvedKeys = { keyPair: kp, publicKeyBase64: data.public_key };
+        googleFlowBackdrop.classList.add("hidden");
+        state.pendingGoogleFlow = null;
+        await finalizeLoginSuccess(data, resolvedKeys);
+      }
+    } catch (err) {
+      showBanner(err.message || "Could not complete Google auth.", "error");
+    } finally {
+      googleFlowSubmitBtn.disabled = false;
+    }
+  });
 
   myUidChip.addEventListener("click", async () => {
     if (!state.uid) return;
@@ -1813,13 +2317,22 @@
     const uid = addUidInput.value.trim().toLowerCase();
     if (!uid || !state.token) return;
     try {
-      const res = await fetch(`${state.backendUrl}/api/contacts/add`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
-        body: JSON.stringify({ uid }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Could not add UID");
+      let data;
+      if (state.transportMode === "supabase") {
+        data = await callSupabaseRelay("add_contact_by_uid", { uid });
+      } else {
+        const res = await fetch(`${state.backendUrl}/api/contacts/add`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ uid }),
+        });
+        if (res.status >= 500 && startSupabaseFallback()) {
+          data = await callSupabaseRelay("add_contact_by_uid", { uid });
+        } else {
+          data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Could not add UID");
+        }
+      }
       addUidInput.value = "";
       await searchUsers();
       await selectRecipientAndLoadChat(data.user.username);
@@ -1857,7 +2370,15 @@
   messageInput.addEventListener("input", () => {
     messageInput.style.height = "auto";
     messageInput.style.height = `${Math.min(messageInput.scrollHeight, 150)}px`;
-    if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
+    if (state.transportMode === "supabase" && state.recipient) {
+      callSupabaseRelay("typing", { recipient: state.recipient, is_typing: true }).catch(() => {});
+      clearTimeout(state.typingTimer);
+      state.typingTimer = setTimeout(() => {
+        if (state.transportMode === "supabase" && state.recipient) {
+          callSupabaseRelay("typing", { recipient: state.recipient, is_typing: false }).catch(() => {});
+        }
+      }, 2000);
+    } else if (state.ws && state.ws.readyState === WebSocket.OPEN && state.recipient) {
       state.ws.send(JSON.stringify({ type: "typing", recipient: state.recipient, is_typing: true }));
       clearTimeout(state.typingTimer);
       state.typingTimer = setTimeout(() => {
@@ -1996,19 +2517,24 @@
     try { saved = JSON.parse(raw); } catch { return; }
     if (!saved || !saved.username || !saved.token) return;
 
+    const storedKeys = await loadStoredKeyPair(saved.username).catch(() => null);
+    if (!storedKeys || !storedKeys.privateKey || !storedKeys.publicKey) {
+      localStorage.removeItem("safemess_session");
+      return;
+    }
+
+    state.fallbackConfig = loadStoredFallbackConfig();
+
     try {
-      const storedKeys = await loadStoredKeyPair(saved.username);
-      if (!storedKeys || !storedKeys.privateKey || !storedKeys.publicKey) {
-        localStorage.removeItem("safemess_session");
-        return;
-      }
       const res = await fetch(`${state.backendUrl}/api/auth/me`, {
         headers: { Authorization: `Bearer ${saved.token}` },
       });
-      if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
         localStorage.removeItem("safemess_session");
+        localStorage.removeItem("safemess_fallback");
         return;
       }
+      if (!res.ok) throw new Error(`Server unavailable (${res.status})`);
       const me = await res.json();
       state.username = me.username;
       state.uid = me.uid || "";
@@ -2017,12 +2543,26 @@
       state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
       state.publicKeyBase64 = storedKeys.publicKeyBase64;
       state.publicKeyFingerprint = await computeFingerprint(storedKeys.publicKeyBase64);
+      persistFallbackConfig(me.fallback);
 
       setAuthenticatedUI(true);
       updateDebugCryptoPanel();
+      refreshGoogleLinkStatus();
       connectWebSocket(state.backendUrl, state.username, state.token);
       await searchUsers();
-    } catch {}
+    } catch {
+      if (state.fallbackConfig?.enabled) {
+        state.username = saved.username;
+        state.token = saved.token;
+        state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
+        state.publicKeyBase64 = storedKeys.publicKeyBase64;
+        state.publicKeyFingerprint = await computeFingerprint(storedKeys.publicKeyBase64);
+        setAuthenticatedUI(true);
+        updateDebugCryptoPanel();
+        startSupabaseFallback();
+        await searchUsers();
+      }
+    }
   }
 
   restoreSavedSession();

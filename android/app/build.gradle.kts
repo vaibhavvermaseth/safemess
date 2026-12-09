@@ -6,13 +6,13 @@ plugins {
 
 android {
   namespace = "com.safemess.app"
-  compileSdk = 37
+  compileSdk = 36
   defaultConfig {
     applicationId = "com.safemess.app"
     minSdk = 26
-    targetSdk = 37
-    versionCode = 21
-    versionName = "2.2.2"
+    targetSdk = 36
+    versionCode = 22
+    versionName = "2.3.0"
   }
 
   signingConfigs {
