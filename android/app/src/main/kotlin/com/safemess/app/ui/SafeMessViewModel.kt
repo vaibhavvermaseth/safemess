@@ -43,6 +43,8 @@ import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WireMessage
 import com.safemess.app.network.WsEvent
 import com.safemess.app.service.SafeMessNotificationService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -190,6 +192,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var reconnectDelayMs: Long = 1500L
     private var unreachableBannerJob: Job? = null
     private var googlePollJob: Job? = null
+    private var googlePollWakeup: CompletableDeferred<Unit>? = null
     private var pendingGoogleTicket: String? = null
     private var pendingGoogleIsLink: Boolean = false
     private var pendingGoogleServerUrl: String? = null
@@ -696,9 +699,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }.apply()
     }
 
-    private fun clearPendingGoogleOAuth() {
-        googlePollJob?.cancel()
-        googlePollJob = null
+    private fun clearPendingGoogleOAuth(cancelJob: Boolean = true) {
+        if (cancelJob) {
+            googlePollJob?.cancel()
+            googlePollJob = null
+        }
+        googlePollWakeup?.complete(Unit)
+        googlePollWakeup = null
         savePendingGoogleOAuth(null, false, "", 0L)
     }
 
@@ -733,9 +740,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val serverUrl = (pendingGoogleServerUrl ?: _uiState.value.serverUrl).trim().trimEnd('/')
         val isLink = pendingGoogleIsLink
         val expiresWall = pendingGoogleExpiresAtWallMs
-        if (immediate) {
-            googlePollJob?.cancel()
-        } else if (googlePollJob?.isActive == true) {
+        if (googlePollJob?.isActive == true) {
+            if (immediate) {
+                googlePollWakeup?.complete(Unit)
+            }
             return
         }
         googlePollJob = viewModelScope.launch {
@@ -743,13 +751,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 try {
                     if (isLink) {
                         if (authToken.isBlank()) {
-                            clearPendingGoogleOAuth()
+                            clearPendingGoogleOAuth(cancelJob = false)
                             _uiState.update { it.copy(isBusy = false) }
                             return@launch
                         }
                         val done = api.pollGoogleLinkOnce(serverUrl, authToken, ticket)
                         if (done) {
-                            clearPendingGoogleOAuth()
+                            clearPendingGoogleOAuth(cancelJob = false)
                             _uiState.update {
                                 it.copy(
                                     isBusy = false,
@@ -764,7 +772,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         when (val step = api.pollGoogleSignInOnce(serverUrl, ticket)) {
                             GooglePollStep.Pending -> Unit
                             is GooglePollStep.Outcome -> {
-                                clearPendingGoogleOAuth()
+                                clearPendingGoogleOAuth(cancelJob = false)
                                 when (val outcome = step.value) {
                                     is GoogleAuthOutcome.SignupRequired -> {
                                         _uiState.update {
@@ -789,24 +797,28 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
                     }
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (httpErr: ApiHttpException) {
                     if (httpErr.statusCode in 400..499) {
-                        clearPendingGoogleOAuth()
+                        clearPendingGoogleOAuth(cancelJob = false)
                         setError(httpErr.message ?: "Google verification failed")
                         return@launch
                     }
                 } catch (e: Exception) {
                     // Android 15/16 restricts background sockets while browser is active; keep waiting for foreground resume.
                     if (e !is java.io.IOException && isAppForeground) {
-                        clearPendingGoogleOAuth()
+                        clearPendingGoogleOAuth(cancelJob = false)
                         setError(e.message ?: "Google verification failed")
                         return@launch
                     }
                 }
-                delay(1500)
+                val wakeup = CompletableDeferred<Unit>()
+                googlePollWakeup = wakeup
+                kotlinx.coroutines.withTimeoutOrNull(1500) { wakeup.await() }
             }
             if (pendingGoogleTicket == ticket) {
-                clearPendingGoogleOAuth()
+                clearPendingGoogleOAuth(cancelJob = false)
                 setError("Google verification expired.")
             }
         }

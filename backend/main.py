@@ -417,7 +417,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="safeMess Zero-Knowledge E2EE Backend",
-    version="2.3.2",
+    version="2.3.3",
     lifespan=lifespan,
 )
 app.include_router(
