@@ -111,3 +111,41 @@ export function previewTextFor(msg) {
   }
   return msg.text;
 }
+
+export function parseUtcDate(raw) {
+  if (!raw) return null;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  const s = String(raw).trim();
+  if (!s || s === "Just now") return null;
+  let iso = s.includes(" ") && !s.includes("T") ? s.replace(" ", "T") : s;
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) {
+    iso += "Z";
+  }
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+export function formatLocalTime(raw) {
+  const d = parseUtcDate(raw);
+  if (!d) {
+    const now = new Date();
+    return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  }
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function formatLocalDateKey(raw) {
+  const d = parseUtcDate(raw);
+  if (!d) return "";
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export function formatLocalDateTime(raw) {
+  const d = parseUtcDate(raw);
+  if (!d) return String(raw || "");
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}

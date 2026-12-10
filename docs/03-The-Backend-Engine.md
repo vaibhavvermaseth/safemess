@@ -32,6 +32,9 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
 4. **`messages`**:
    - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `expires_at`, `timestamp`
    - Indexed by `idx_messages_pair_time`, `idx_messages_client_id`, `idx_messages_expires_at`, and covering `idx_messages_recipient_seen`; `purge_expired_messages(conn)` deletes expired disappearing messages before queries and inside `enforce_storage_limits`.
+5. **`scheduled_messages`**:
+   - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `is_media`, `reply_to_id`, `expires_in_seconds`, `scheduled_for` (UTC), `status` (`'pending'`|`'sent'`|`'cancelled'`), `created_at` (indexed by `idx_scheduled_due`).
+   - FastAPI's `lifespan` runs a 5-second `_scheduled_dispatch_loop()` calling `flush_due_scheduled_messages()`, promoting due encrypted messages into `messages` and fanning out WS `"message"` + `"scheduled_sent"` events.
 5. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
    - `blocked_users` (`(blocker, blocked)` PRIMARY KEY, plus `idx_blocked_users_blocked`): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
    - `user_reports` (`id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`): accepts validated abuse reports (`spam`, `harassment`, `impersonation`, `other`) via `POST /api/contacts/report` with optional `also_block=true`.

@@ -35,16 +35,29 @@ async def _fallback_sync_loop() -> None:
             pass
 
 
+async def _scheduled_dispatch_loop() -> None:
+    while True:
+        await asyncio.sleep(5)
+        try:
+            await messages.flush_due_scheduled_messages()
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     sync_task = asyncio.create_task(_fallback_sync_loop())
+    sched_task = asyncio.create_task(_scheduled_dispatch_loop())
     try:
         yield
     finally:
         sync_task.cancel()
+        sched_task.cancel()
         with suppress(asyncio.CancelledError):
             await sync_task
+        with suppress(asyncio.CancelledError):
+            await sched_task
 
 
 app = FastAPI(

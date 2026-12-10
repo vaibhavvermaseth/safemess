@@ -3,7 +3,7 @@
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
 > **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
-> **Last Verified Baseline:** `v2.6.0` (`versionCode = 29`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Last Verified Baseline:** `v2.7.0` (`versionCode = 30`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -28,7 +28,7 @@
 | :--- | :--- |
 | `backend/security.py` | Argon2id password hashing + legacy PBKDF2 verification/rehash, `@username` Instagram-style handle validation & reserved blocklist, trusted `CF-Connecting-IP` extraction, sliding-window rate limiter, progressive per-account brute-force lockout (`auth_failures`), `security_audit_logs` writer |
 | `backend/main.py`, `config.py`, `db.py`, `schemas.py`, `ws_manager.py`, `routers/` | Modularized FastAPI REST + WebSocket server (`v2.4.1`): `routers/auth.py`, `contacts.py`, `messages.py`, `public.py`, `GZipMiddleware(minimum_size=512)`, SQLite WAL + covering indexes (`idx_messages_recipient_seen`, `idx_sessions_username`, `idx_contacts_peer`, `idx_blocked_users_blocked`), centralized Pydantic `schemas.py`, `ConnectionManager` |
-| `backend/tests/` | Modular pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, block/report, SQLite index, digest skip, WebSocket safety, online status privacy, and disappearing messages test suite (`14/14` passing) |
+| `backend/tests/` | Modular pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, block/report, SQLite index, digest skip, WebSocket safety, online status privacy, disappearing messages, and scheduled messages test suite (`15/15` passing) |
 | `backend/google_auth.py` | Supabase Google OAuth PKCE flow (`/api/oauth/google/*`) with strict `HTTPSConnection` exchange, Android deep-link callback (`safemess://oauth/google`), `428 signup_required`, authenticated link/unlink, audit logging |
 | `backend/fallback_sync.py` | ES256 (`P-256`) fallback token signer (`/etc/safemess-fallback.pem`, 7-day TTL + `token_version`), SHA-256 digest-skipped directory/contacts sync (`_last_directory_digest`), drain + `ack_drained` loop over verified HTTPS |
 | `backend/requirements.txt` | Python dependencies (`fastapi`, `uvicorn[standard]`, `websockets`, `cryptography`, `argon2-cffi>=23.1.0`) |
@@ -36,7 +36,7 @@
 | `frontend/privacy.html`, `frontend/delete-account.html`, `frontend/delete-account.js` | Public Privacy Policy (`divyanshlabs.support@gmail.com`) and self-service Account Deletion Portal served at `/privacy` and `/delete-account` (CSP `script-src 'self'` compliant) |
 | `frontend/index.html`, `app.js`, `crypto.js`, `storage.js`, `utils.js`, `style.css` | Zero-build ES module Web client (`v2.4.1`, unified Sapphire/Obsidian Material You UI theme parity, `@username` live checks, Block/Report drawer + Unblock settings, `IndexedDB` v5 [`keypairs`, `media_cache`, `users_cache`, `hidden_messages`], `sharedKeyCache` ECDH cache, multi-select 1 vs 2+ actions, in-app photo/video viewer, clickable avatar Crop/Rotate/Adjust editor, XSS-hardened DOM rendering & timer cleanup) |
 | `.github/workflows/ci.yml` | GitHub Actions CI running `pytest backend/tests`, `bandit -ll`, `pip-audit`, Node JS syntax checks, and `./gradlew testPlayDebugUnitTest lintPlayDebug` |
-| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.6.0` `versionCode = 29`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
+| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.7.0` `versionCode = 30`, ML Kit offline translation `mlkit-translate`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
 | `android/app/src/main/AndroidManifest.xml`, `src/sideload/AndroidManifest.xml` | Manifest permissions (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config`), with `REQUEST_INSTALL_PACKAGES` strictly isolated to `sideload` flavor |
 | `android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt`, `AppLockHelper.kt` | AndroidKeyStore AES-256-GCM encrypted SharedPreferences wrapper + App Lock salted SHA-256 PIN & `BiometricPrompt` helper |
 | `android/app/src/main/kotlin/com/safemess/app/ui/LocalCacheStore.kt`, `components/ImageBitmapCache.kt` | Persistent `chat_cache`, `media_cache`, `directory_cache`, and `hidden_messages` hydration/removal + bounded 12 MiB LRU bitmap cache (`RGB_565` avatars & subsampled message images) |
@@ -62,8 +62,8 @@
 - **Always-On Privacy Route (Cloudflare Worker):**
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.87 MB` R8-minified APK, `1,871,431` bytes)
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 29, "version_name": "2.6.0"}`)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`65.08 MB` R8-minified APK with ML Kit offline JNI, `65,075,683` bytes)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 30, "version_name": "2.7.0"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
 - **URL:** `https://qpmoqnamwfxqlnyjympv.supabase.co`
@@ -89,6 +89,7 @@
 - `contacts`: `(owner, peer)` PRIMARY KEY, `created_at`
 - `sessions`: `token` PRIMARY KEY (`sha256:<hex>`), `username`, `expires_at`, `token_version`, `created_at`
 - `messages`: `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id` (UNIQUE partial index), `expires_at` (`idx_messages_expires_at`), `timestamp`
+- `scheduled_messages`: `id`, `sender`, `recipient`, `ciphertext`, `iv`, `is_media`, `reply_to_id`, `expires_in_seconds`, `scheduled_for`, `status`, `created_at` (`idx_scheduled_due`)
 - `google_sign_in`: `ticket_hash`, `launch_hash`, `verifier`, `expires_at`, `subject`, `error`, `link_user_id`, `suggested_username`, `client_type`
 - `google_accounts`: `subject` PRIMARY KEY, `user_id` UNIQUE
 - `auth_failures`: `username` PRIMARY KEY, `fail_count`, `locked_until`, `last_failed_at`
@@ -125,4 +126,5 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.4.0` | `ce34ce4` | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, Block/Report UGC controls, live `@username` checks, SQLite WAL + WS/Bitmap/timer leak fixes |
 | `v2.4.1` | `ce34ce4`+ | Pre-Play OTA bump (`versionCode = 27`), daily WAL-safe `chat.db` zip backup, code/test/frontend/Android modularization, Lint cleanup (`31 -> 21` warnings), dead template removal, `PRODUCT.md`/`DESIGN.md` sync, GitHub Actions CI, multi-layer local caching & efficiency upgrades (`ImageBitmapCache`, `directory_cache`, IndexedDB v5 `users_cache`/`hidden_messages`, ECDH key cache, shared `OkHttpClient` pool, FastAPI GZip, SQLite covering indexes, SHA-256 sync skip), Web-Android UI theme parity, multi-select 1 vs 2+ actions + animations, in-app photo/video viewer, and clickable avatar Crop/Rotate/Adjust editor |
 | `v2.5.0` | `58f20bd` | Versioned release rollout of multi-select deletion (`1` vs `2+`), media viewer, avatar editor, and Web-Android UI parity (`versionCode = 28`) |
-| `v2.6.0` | HEAD | Privacy Controls (`App Lock + Biometric Auth` PIN + `BiometricPrompt`/WebAuthn, `Disappearing Messages` `Off`/`1m`/`1h`/`24h`/`7d` server + client expiry purge, `Online Status Privacy` `GET/PUT /api/profile/privacy`), `versionCode = 29` |
+| `v2.6.0` | `a96a566` | Privacy Controls (`App Lock + Biometric Auth` PIN + `BiometricPrompt`/WebAuthn, `Disappearing Messages` `Off`/`1m`/`1h`/`24h`/`7d` server + client expiry purge, `Online Status Privacy` `GET/PUT /api/profile/privacy`), `versionCode = 29` |
+| `v2.7.0` | HEAD | Zero-knowledge on-device **Real-time Translation** (Android ML Kit `com.google.mlkit:translate:17.0.3` + Web built-in `Translator`), E2EE **Schedule Messages** (`scheduled_messages` + 5s dispatcher + `POST/GET/DELETE /api/messages/schedule*`), and **Local Timezone Display (UTC -> IST / user location)** across Android & Web (`versionCode = 30`) |

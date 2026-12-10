@@ -1,12 +1,16 @@
 package com.safemess.app.security
 
 import com.safemess.app.crypto.AppLockHelper
+import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.ui.SafeMessViewModel
+import com.safemess.app.ui.components.formatLocalDateTime
+import com.safemess.app.ui.components.formatShortTimestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 class SecurityChecksTest {
 
@@ -54,5 +58,24 @@ class SecurityChecksTest {
         assertFalse(AppLockHelper.verifyPin("258095", salt1, hash1))
         assertFalse(AppLockHelper.verifyPin("", salt1, hash1))
         assertFalse(AppLockHelper.verifyPin("258096", "", hash1))
+    }
+
+    @Test
+    fun `utc timestamps convert to user local timezone such as IST`() {
+        val prev = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            assertEquals("10:57", formatShortTimestamp("2026-12-10 05:27:00"))
+            assertEquals("2026-12-10 10:57:00", formatLocalDateTime("2026-12-10 05:27:00"))
+            assertEquals("05:29", formatShortTimestamp("2026-12-09T23:59:00Z"))
+        } finally {
+            TimeZone.setDefault(prev)
+        }
+    }
+
+    @Test
+    fun `on device translator script detection identifies hindi and latin scripts`() {
+        assertEquals("hi", OnDeviceTranslator.detectScriptLanguage("नमस्ते दोस्त", "en"))
+        assertEquals("en", OnDeviceTranslator.detectScriptLanguage("Hello friend", "hi"))
     }
 }

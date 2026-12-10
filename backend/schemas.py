@@ -1,5 +1,6 @@
 """Pydantic request schemas with centralized input validation."""
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import HTTPException
@@ -273,6 +274,29 @@ class SendMessageRequest(BaseModel):
         if len(cleaned) > 128:
             raise ValueError("client_msg_id too long")
         return cleaned
+
+
+class ScheduleMessageRequest(SendMessageRequest):
+    scheduled_for: str
+
+    @field_validator("scheduled_for")
+    @classmethod
+    def validate_scheduled_for(cls, value: str) -> str:
+        raw = value.strip()
+        if not raw:
+            raise ValueError("scheduled_for is required")
+        normalized = raw.replace(" ", "T")
+        if normalized.endswith("Z"):
+            normalized = normalized[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(normalized)
+        except ValueError as exc:
+            raise ValueError("Invalid scheduled_for ISO timestamp") from exc
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
 class AddContactRequest(BaseModel):

@@ -133,6 +133,19 @@ data class MessageInfo(
     val reactions: Map<String, List<String>>
 )
 
+data class ScheduledMessageItem(
+    val id: Long,
+    val sender: String,
+    val recipient: String,
+    val ciphertext: String,
+    val iv: String,
+    val isMedia: Boolean,
+    val replyToId: Long?,
+    val expiresInSeconds: Int?,
+    val scheduledFor: String,
+    val status: String
+)
+
 data class AppVersionInfo(
     val available: Boolean,
     val versionCode: Int,
@@ -150,6 +163,7 @@ sealed class WsEvent {
     data class Reaction(val id: Long, val reactions: Map<String, List<String>>) : WsEvent()
     data class Pinned(val id: Long, val pinned: Boolean) : WsEvent()
     data class Typing(val sender: String, val isTyping: Boolean) : WsEvent()
+    data class ScheduledSent(val scheduledId: Long, val msg: WireMessage) : WsEvent()
 }
 
 class SafeMessApi {
@@ -1049,6 +1063,81 @@ class SafeMessApi {
         }
     }
 
+    private fun parseScheduledItem(obj: JSONObject): ScheduledMessageItem = ScheduledMessageItem(
+        id = obj.optLong("id", 0L),
+        sender = obj.optString("sender", ""),
+        recipient = obj.optString("recipient", ""),
+        ciphertext = obj.optString("ciphertext", ""),
+        iv = obj.optString("iv", ""),
+        isMedia = obj.optBoolean("is_media", false),
+        replyToId = if (obj.isNull("reply_to_id")) null else obj.optLong("reply_to_id", 0L).takeIf { it > 0L },
+        expiresInSeconds = if (obj.isNull("expires_in_seconds")) null else obj.optInt("expires_in_seconds", 0).takeIf { it > 0 },
+        scheduledFor = obj.optString("scheduled_for", ""),
+        status = obj.optString("status", "pending")
+    )
+
+    suspend fun scheduleMessage(
+        baseUrl: String,
+        token: String,
+        recipient: String,
+        ciphertext: String,
+        iv: String,
+        isMedia: Boolean = false,
+        replyToId: Long? = null,
+        expiresInSeconds: Int? = null,
+        scheduledForUtcIso: String
+    ): ScheduledMessageItem = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("recipient", recipient)
+            put("ciphertext", ciphertext)
+            put("iv", iv)
+            put("is_media", isMedia)
+            if (replyToId != null && replyToId > 0L) put("reply_to_id", replyToId)
+            if (expiresInSeconds != null && expiresInSeconds > 0) put("expires_in_seconds", expiresInSeconds)
+            put("scheduled_for", scheduledForUtcIso)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/schedule")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Schedule failed (${res.code})")
+            }
+            parseScheduledItem(JSONObject(raw).getJSONObject("scheduled"))
+        }
+    }
+
+    suspend fun listScheduledMessages(baseUrl: String, token: String, peer: String): List<ScheduledMessageItem> = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/messages/scheduled?peer=${java.net.URLEncoder.encode(peer, "UTF-8")}"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("scheduled") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseScheduledItem(arr.getJSONObject(i)))
+                }
+            }
+        }
+    }
+
+    suspend fun cancelScheduledMessage(baseUrl: String, token: String, scheduledId: Long): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/messages/scheduled/$scheduledId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { it.isSuccessful }
+    }
+
     suspend fun addContactByHandle(
         baseUrl: String,
         token: String,
@@ -1242,6 +1331,17 @@ class SafeMessApi {
                         "message" -> onEvent(
                             WsEvent.Message(parseWireMessage(obj))
                         )
+                        "scheduled_sent" -> {
+                            val msgObj = obj.optJSONObject("message")
+                            if (msgObj != null) {
+                                onEvent(
+                                    WsEvent.ScheduledSent(
+                                        scheduledId = obj.optLong("scheduled_id", 0L),
+                                        msg = parseWireMessage(msgObj)
+                                    )
+                                )
+                            }
+                        }
                         "ack" -> onEvent(
                             WsEvent.Ack(
                                 id = obj.optLong("id", 0L),

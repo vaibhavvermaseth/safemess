@@ -240,6 +240,7 @@
               </div>
               <div class="composer-submit">
                 <span class="shortcut-hint"><kbd>↵</kbd> send · <kbd>⇧↵</kbd> newline</span>
+                <button id="scheduleMsgBtn" type="button" class="icon-btn-sm" title="Schedule message (local time)" disabled>🕒</button>
                 <button id="sendBtn" type="submit" class="send-btn" disabled>Send ↑</button>
               </div>
             </div>
@@ -301,6 +302,29 @@
             <option value="86400">24 hours</option>
             <option value="604800">7 days</option>
           </select>
+        </div>
+        <div id="translateDrawerWrap" class="hidden" style="margin-top:6px;">
+          <label for="translateLangSelect" class="muted-small" style="display:block;margin-bottom:4px;">🌐 Auto-Translate (On-Device)</label>
+          <select id="translateLangSelect" class="drawer-select">
+            <option value="">Off</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+            <option value="de">German</option>
+            <option value="ar">Arabic</option>
+            <option value="ja">Japanese</option>
+            <option value="pt">Portuguese</option>
+            <option value="ru">Russian</option>
+            <option value="zh">Chinese</option>
+            <option value="ko">Korean</option>
+          </select>
+        </div>
+        <div id="scheduledDrawerWrap" class="hidden" style="margin-top:8px;">
+          <div class="drawer-section-label">Scheduled Messages (<span id="scheduledCountEl">0</span>)</div>
+          <div id="scheduledListEl" class="pinned-list">
+            <p class="muted-small">No scheduled messages.</p>
+          </div>
         </div>
         <a href="/privacy" target="_blank" rel="noopener noreferrer" class="drawer-action-btn" style="text-decoration:none;text-align:center;">Privacy Policy</a>
         <button id="blockPeerBtn" type="button" class="drawer-action-btn hidden" style="color:var(--danger);margin-top:6px;">Block User</button>
@@ -406,6 +430,27 @@
         <button id="closeMsgInfoBtn" type="button" class="icon-btn-sm">✕</button>
       </div>
       <div id="msgInfoBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Schedule Message Modal -->
+  <div id="scheduleBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span>Schedule Encrypted Message</span>
+        <button id="closeScheduleBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <form id="scheduleMsgForm" class="modal-body">
+        <p class="muted-small" style="margin:0 0 8px;">Encrypted on your device now; server delivers at your chosen local time.</p>
+        <div class="preset-chips-row">
+          <button type="button" class="btn-secondary sched-preset" data-mins="15">+15m</button>
+          <button type="button" class="btn-secondary sched-preset" data-mins="60">+1h</button>
+          <button type="button" class="btn-secondary sched-preset" data-mins="180">+3h</button>
+          <button type="button" class="btn-secondary sched-preset" data-tomorrow="9">Tomorrow 09:00</button>
+        </div>
+        <input id="scheduleDateTimeInput" type="datetime-local" required />
+        <button type="submit" class="btn-primary">Schedule Message</button>
+      </form>
     </div>
   </div>
 

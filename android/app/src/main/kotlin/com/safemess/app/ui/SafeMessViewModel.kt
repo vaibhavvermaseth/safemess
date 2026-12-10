@@ -32,6 +32,7 @@ import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.AppLockHelper
 import com.safemess.app.crypto.E2eeCryptoManager
+import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.crypto.SecurePrefs
 import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.ApiHttpException
@@ -107,6 +108,12 @@ data class ChatPreview(
     val seenAt: String?
 )
 
+data class ScheduledBubble(
+    val id: Long,
+    val preview: String,
+    val scheduledFor: String
+)
+
 private const val DEFAULT_SERVER_URL = "https://safemess.d1vy.in"
 private const val LEGACY_SERVER_URL = "https://fedora.tail6fe4b7.ts.net"
 
@@ -128,6 +135,10 @@ data class SafeMessUiState(
     val notificationsEnabled: Boolean = true,
     val showOnlineStatus: Boolean = true,
     val disappearTimerSecs: Int = 0,
+    val translateTargetLang: String = "",
+    val translations: Map<String, String> = emptyMap(),
+    val isTranslatingModel: Boolean = false,
+    val scheduledMessages: List<ScheduledBubble> = emptyList(),
     val appLockEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val canUseBiometrics: Boolean = false,
@@ -794,6 +805,129 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val normalized = if (seconds > 0) seconds else 0
         cacheStore.saveDisappearTimer(state.username, state.peerUsername, normalized)
         _uiState.update { it.copy(disappearTimerSecs = normalized) }
+    }
+
+    fun setTranslateLanguage(langCode: String) {
+        val cleaned = langCode.trim().lowercase()
+        _uiState.update { it.copy(translateTargetLang = cleaned) }
+        if (cleaned.isNotBlank()) {
+            val currentMsgs = _uiState.value.messages.takeLast(20)
+            currentMsgs.forEach { b ->
+                if (!b.isDecryptionError && b.mediaKind == null && b.text.isNotBlank()) {
+                    val key = "${b.localKey}::$cleaned"
+                    if (!_uiState.value.translations.containsKey(key)) {
+                        translateBubbleOnDevice(b, cleaned)
+                    }
+                }
+            }
+        }
+    }
+
+    fun translateBubbleOnDevice(bubble: ChatBubble, targetCode: String) {
+        val cleaned = targetCode.trim().lowercase().ifBlank { "en" }
+        if (bubble.text.isBlank() || bubble.mediaKind != null) return
+        val cacheKey = "${bubble.localKey}::$cleaned"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTranslatingModel = true) }
+            try {
+                val translated = OnDeviceTranslator.translateOnDevice(bubble.text, cleaned)
+                _uiState.update { cur ->
+                    cur.copy(
+                        isTranslatingModel = false,
+                        translateTargetLang = cur.translateTargetLang.ifBlank { cleaned },
+                        translations = cur.translations + (cacheKey to translated)
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isTranslatingModel = false) }
+                setError(e.message ?: "On-device translation failed")
+            }
+        }
+    }
+
+    fun loadScheduledMessages(peer: String) {
+        val state = _uiState.value
+        if (authToken.isBlank() || peer.isBlank() || state.isFallbackActive) return
+        viewModelScope.launch {
+            val rawList = runCatching { api.listScheduledMessages(state.serverUrl, authToken, peer) }.getOrDefault(emptyList())
+            val secret = sharedSecret
+            val items = rawList.map { item ->
+                val preview = if (secret != null) {
+                    runCatching {
+                        val plain = crypto.decrypt(secret, item.ciphertext, item.iv)
+                        val b = buildBubbleFromPlaintext(0L, "sched_${item.id}", item.sender, plain, item.scheduledFor, false, item.iv)
+                        b.text.ifBlank { b.fileName ?: "Attachment" }
+                    }.getOrDefault("[Encrypted]")
+                } else "[Encrypted]"
+                ScheduledBubble(id = item.id, preview = preview, scheduledFor = item.scheduledFor)
+            }
+            _uiState.update { cur ->
+                if (cur.peerUsername == peer) cur.copy(scheduledMessages = items) else cur
+            }
+        }
+    }
+
+    fun scheduleMessage(plaintext: String, scheduledForMillis: Long) {
+        val trimmed = plaintext.trim()
+        if (trimmed.isEmpty()) return
+        val state = _uiState.value
+        val secret = sharedSecret ?: return setError("Shared secret not derived.")
+        if (state.isFallbackActive) {
+            setError("Scheduling requires primary server connection.")
+            return
+        }
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val scheduledIso = fmt.format(java.util.Date(scheduledForMillis))
+        val disappearSecs = state.disappearTimerSecs.takeIf { it > 0 }
+        val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+
+        viewModelScope.launch {
+            try {
+                val encrypted = crypto.encrypt(secret, trimmed)
+                api.scheduleMessage(
+                    baseUrl = state.serverUrl,
+                    token = authToken,
+                    recipient = state.peerUsername,
+                    ciphertext = encrypted.ciphertext,
+                    iv = encrypted.iv,
+                    isMedia = false,
+                    replyToId = replyId,
+                    expiresInSeconds = disappearSecs,
+                    scheduledForUtcIso = scheduledIso
+                )
+                _uiState.update {
+                    it.copy(
+                        replyingToBubble = null,
+                        statusMessage = "Message scheduled!",
+                        isError = false
+                    )
+                }
+                loadScheduledMessages(state.peerUsername)
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to schedule message")
+            }
+        }
+    }
+
+    fun cancelScheduledMessage(scheduledId: Long) {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+        viewModelScope.launch {
+            val ok = runCatching { api.cancelScheduledMessage(state.serverUrl, authToken, scheduledId) }.getOrDefault(false)
+            if (ok) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        scheduledMessages = cur.scheduledMessages.filterNot { it.id == scheduledId },
+                        statusMessage = "Scheduled message cancelled.",
+                        isError = false
+                    )
+                }
+            } else {
+                setError("Could not cancel scheduled message")
+            }
+        }
     }
 
     fun clearStatus() {
@@ -1857,6 +1991,42 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(peerTyping = event.isTyping) }
                 }
             }
+            is WsEvent.ScheduledSent -> {
+                _uiState.update { cur ->
+                    cur.copy(scheduledMessages = cur.scheduledMessages.filterNot { it.id == event.scheduledId })
+                }
+                val wireMsg = event.msg
+                val st = _uiState.value
+                if (wireMsg.recipient == st.peerUsername) {
+                    val secret = sharedSecret
+                    if (secret != null) {
+                        val bubble = runCatching {
+                            val plain = crypto.decrypt(secret, wireMsg.ciphertext, wireMsg.iv)
+                            buildBubbleFromPlaintext(
+                                id = wireMsg.id,
+                                localKey = "srv_${wireMsg.id}",
+                                sender = wireMsg.sender,
+                                plaintext = plain,
+                                timestamp = wireMsg.timestamp,
+                                edited = wireMsg.edited,
+                                iv = wireMsg.iv,
+                                deliveredAt = wireMsg.deliveredAt,
+                                seenAt = wireMsg.seenAt,
+                                reactions = wireMsg.reactions,
+                                pinned = wireMsg.pinned,
+                                replyToId = wireMsg.replyToId,
+                                expiresAt = wireMsg.expiresAt
+                            )
+                        }.getOrNull()
+                        if (bubble != null) {
+                            _uiState.update { cur ->
+                                val dup = cur.messages.any { it.id == wireMsg.id || (wireMsg.iv.isNotBlank() && it.iv == wireMsg.iv) }
+                                if (dup) cur else cur.copy(messages = cur.messages + bubble)
+                            }
+                        }
+                    }
+                }
+            }
             is WsEvent.Message -> {
                 val wireMsg = event.msg
                 val myUsername = _uiState.value.username
@@ -2183,6 +2353,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (!useFallbackNow) {
                     sendSeenAck(state.serverUrl, peerUsername)
+                    loadScheduledMessages(peerUsername)
                 }
             } catch (e: Exception) {
                 if (_uiState.value.screen != AppScreen.CHAT) {
@@ -2824,6 +2995,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 editingMessageId = null,
                 replyingToBubble = null,
                 threadSearchQuery = "",
+                translateTargetLang = "",
+                translations = emptyMap(),
+                scheduledMessages = emptyList(),
                 messages = emptyList(),
                 chatPreviews = updatedPreviews
             )
@@ -2889,6 +3063,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
         expirySweepJob?.cancel()
+        OnDeviceTranslator.closeAll()
         unreachableBannerJob = null
         stopSupabaseFallback(clearState = true)
         val prev = webSocket
@@ -2927,6 +3102,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
         expirySweepJob?.cancel()
+        OnDeviceTranslator.closeAll()
         stopSupabaseFallback(clearState = false)
         val prev = webSocket
         webSocket = null

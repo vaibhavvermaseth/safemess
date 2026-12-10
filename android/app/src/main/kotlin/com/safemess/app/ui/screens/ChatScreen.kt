@@ -58,15 +58,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import com.safemess.app.ui.ChatBubble
 import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.SafeMessUiState
+import com.safemess.app.ui.ScheduledBubble
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.BubbleContent
 import com.safemess.app.ui.components.MediaViewerDialog
@@ -126,6 +132,10 @@ fun ChatScreen(
     onTypingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onDisappearTimerChange: (Int) -> Unit = {},
+    onTranslateLanguageChange: (String) -> Unit = {},
+    onTranslateMessage: (ChatBubble, String) -> Unit = { _, _ -> },
+    onScheduleMessage: (String, Long) -> Unit = { _, _ -> },
+    onCancelScheduledMessage: (Long) -> Unit = {},
     onWillOpenPicker: () -> Unit = {},
     onBlockUser: () -> Unit = {},
     onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> }
@@ -139,6 +149,7 @@ fun ChatScreen(
     var wasEditing by remember(state.peerUsername) { mutableStateOf(false) }
     var searchOpen by rememberSaveable(state.peerUsername) { mutableStateOf(false) }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
     var sheetMessage by remember { mutableStateOf<ChatBubble?>(null) }
     var viewingMediaKey by remember { mutableStateOf<String?>(null) }
     var selectedKeys by remember(state.peerUsername) { mutableStateOf(setOf<String>()) }
@@ -724,6 +735,8 @@ fun ChatScreen(
                                         }
                                     )
                             ) {
+                                val activeLang = state.translateTargetLang
+                                val translated = if (activeLang.isNotBlank()) state.translations["${msg.localKey}::$activeLang"] else null
                                 BubbleContent(
                                     msg = msg,
                                     isMine = isMine,
@@ -731,6 +744,8 @@ fun ChatScreen(
                                     quotedTarget = quotedTarget,
                                     bubbleFg = bubbleFg,
                                     metaFg = metaFg,
+                                    translatedText = translated,
+                                    translatedLangLabel = activeLang.uppercase().takeIf { it.isNotBlank() },
                                     onOpenMedia = {
                                         if (inSelectionMode && !msg.isDecryptionError) {
                                             toggleMsgSelection()
@@ -976,6 +991,19 @@ fun ChatScreen(
                 }
 
                 val hasDraft = draft.isNotBlank()
+                if (hasDraft && !isEditing) {
+                    IconButton(
+                        onClick = { showScheduleDialog = true },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = SafeMessIcons.Schedule,
+                            contentDescription = "Schedule message",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
                 val sendScale by animateFloatAsState(
                     targetValue = if (hasDraft) 1f else 0.92f,
                     animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
@@ -1025,10 +1053,26 @@ fun ChatScreen(
             isOnline = peerOnline,
             disappearTimerSecs = state.disappearTimerSecs,
             onDisappearTimerChange = onDisappearTimerChange,
+            translateTargetLang = state.translateTargetLang,
+            onTranslateLanguageChange = onTranslateLanguageChange,
+            scheduledMessages = state.scheduledMessages,
+            onCancelScheduledMessage = onCancelScheduledMessage,
             onSearchInChat = { searchOpen = true },
             onBlockUser = onBlockUser,
             onReportUser = onReportUser,
             onDismiss = { showSecuritySheet = false }
+        )
+    }
+
+    if (showScheduleDialog) {
+        ScheduleMessageDialog(
+            onDismiss = { showScheduleDialog = false },
+            onConfirm = { millis ->
+                onTypingChange(false)
+                onScheduleMessage(draft, millis)
+                draft = ""
+                showScheduleDialog = false
+            }
         )
     }
 
@@ -1113,6 +1157,14 @@ fun ChatScreen(
                 )
                 if (msg.mediaKind == null) {
                     SheetActionItem(
+                        icon = SafeMessIcons.Translate,
+                        label = "Translate on-device",
+                        onClick = {
+                            onTranslateMessage(msg, state.translateTargetLang.ifBlank { "en" })
+                            sheetMessage = null
+                        }
+                    )
+                    SheetActionItem(
                         icon = SafeMessIcons.ContentCopy,
                         label = "Copy text",
                         onClick = {
@@ -1174,4 +1226,125 @@ fun ChatScreen(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleMessageDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    val localTz = java.util.TimeZone.getDefault()
+    val tzLabel = localTz.getDisplayName(false, java.util.TimeZone.SHORT)
+    val defaultCal = remember {
+        java.util.Calendar.getInstance(localTz).apply { add(java.util.Calendar.MINUTE, 15) }
+    }
+    var selectedMillis by remember { mutableStateOf(defaultCal.timeInMillis) }
+    var customHour by remember { mutableStateOf(defaultCal.get(java.util.Calendar.HOUR_OF_DAY).toString().padStart(2, '0')) }
+    var customMin by remember { mutableStateOf(defaultCal.get(java.util.Calendar.MINUTE).toString().padStart(2, '0')) }
+    var daysAhead by remember { mutableStateOf(0) }
+
+    val fmt = remember {
+        java.text.SimpleDateFormat("EEE, dd MMM · HH:mm", java.util.Locale.getDefault()).apply {
+            timeZone = localTz
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Schedule message ($tzLabel)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Encrypted on your device now; server delivers at ${fmt.format(java.util.Date(selectedMillis))}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "+15m" to 15,
+                        "+1h" to 60,
+                        "+3h" to 180
+                    ).forEach { (label, mins) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val c = java.util.Calendar.getInstance(localTz).apply { add(java.util.Calendar.MINUTE, mins) }
+                                selectedMillis = c.timeInMillis
+                                daysAhead = 0
+                                customHour = c.get(java.util.Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
+                                customMin = c.get(java.util.Calendar.MINUTE).toString().padStart(2, '0')
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val c = java.util.Calendar.getInstance(localTz).apply {
+                                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                set(java.util.Calendar.HOUR_OF_DAY, 9)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                            }
+                            selectedMillis = c.timeInMillis
+                            daysAhead = 1
+                            customHour = "09"
+                            customMin = "00"
+                        },
+                        label = { Text("Tomorrow 09:00") }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customHour,
+                        onValueChange = { v ->
+                            val clean = v.filter { it.isDigit() }.take(2)
+                            customHour = clean
+                            val h = clean.toIntOrNull()?.coerceIn(0, 23) ?: 0
+                            val m = customMin.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                            selectedMillis = java.util.Calendar.getInstance(localTz).apply {
+                                add(java.util.Calendar.DAY_OF_YEAR, daysAhead)
+                                set(java.util.Calendar.HOUR_OF_DAY, h)
+                                set(java.util.Calendar.MINUTE, m)
+                                set(java.util.Calendar.SECOND, 0)
+                            }.timeInMillis
+                        },
+                        label = { Text("HH (24h)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = customMin,
+                        onValueChange = { v ->
+                            val clean = v.filter { it.isDigit() }.take(2)
+                            customMin = clean
+                            val h = customHour.toIntOrNull()?.coerceIn(0, 23) ?: 0
+                            val m = clean.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                            selectedMillis = java.util.Calendar.getInstance(localTz).apply {
+                                add(java.util.Calendar.DAY_OF_YEAR, daysAhead)
+                                set(java.util.Calendar.HOUR_OF_DAY, h)
+                                set(java.util.Calendar.MINUTE, m)
+                                set(java.util.Calendar.SECOND, 0)
+                            }.timeInMillis
+                        },
+                        label = { Text("MM") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedMillis) },
+                enabled = selectedMillis > System.currentTimeMillis() + 10_000L
+            ) {
+                Text("Schedule")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }

@@ -522,6 +522,7 @@ async def delete_own_account(
             conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
             conn.execute("DELETE FROM contacts WHERE owner = ? OR peer = ?", (current_user, current_user))
             conn.execute("DELETE FROM messages WHERE sender = ? OR recipient = ?", (current_user, current_user))
+            conn.execute("DELETE FROM scheduled_messages WHERE sender = ? OR recipient = ?", (current_user, current_user))
             conn.execute("DELETE FROM auth_failures WHERE LOWER(username) = LOWER(?)", (current_user,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         record_audit_event(conn, "delete_account", current_user, ip, "ok")

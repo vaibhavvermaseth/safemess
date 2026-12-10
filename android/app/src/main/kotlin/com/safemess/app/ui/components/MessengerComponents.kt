@@ -52,13 +52,21 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.ui.SafeMessIcons
+import com.safemess.app.ui.ScheduledBubble
 import com.safemess.app.ui.theme.AvatarPalette
 import com.safemess.app.ui.theme.LocalMessengerColors
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 fun deterministicAvatarColor(username: String): Color {
@@ -67,9 +75,41 @@ fun deterministicAvatarColor(username: String): Color {
     return AvatarPalette[index]
 }
 
+private fun parseUtcTimestampToDate(raw: String): Date? {
+    val cleaned = raw.trim()
+    if (cleaned.isEmpty() || cleaned.equals("Just now", ignoreCase = true)) return null
+    val patterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss.SSS",
+        "yyyy-MM-dd HH:mm:ss"
+    )
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }.parse(cleaned)
+        }.getOrNull()
+        if (parsed != null) return parsed
+    }
+    return runCatching {
+        val withTz = if (cleaned.endsWith("Z", ignoreCase = true)) cleaned else "${cleaned}Z"
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(withTz)
+    }.getOrNull()
+}
+
 fun formatShortTimestamp(raw: String): String {
     if (raw.isBlank()) return ""
-    // Supports ISO timestamps like "2026-12-03T14:22:10..." or "2026-12-03 14:22:10"
+    if (raw.equals("Just now", ignoreCase = true)) return "Just now"
+    val date = parseUtcTimestampToDate(raw)
+    if (date != null) {
+        return SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+            timeZone = TimeZone.getDefault()
+        }.format(date)
+    }
     return if (raw.length >= 16 && (raw[10] == 'T' || raw[10] == ' ')) {
         raw.substring(11, 16)
     } else {
@@ -77,7 +117,29 @@ fun formatShortTimestamp(raw: String): String {
     }
 }
 
+fun formatLocalDateTime(raw: String): String {
+    if (raw.isBlank()) return ""
+    if (raw.equals("Just now", ignoreCase = true)) return "Just now"
+    val date = parseUtcTimestampToDate(raw) ?: return raw
+    return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).apply {
+        timeZone = TimeZone.getDefault()
+    }.format(date)
+}
+
 fun formatDateGroupLabel(raw: String): String {
+    val date = parseUtcTimestampToDate(raw)
+    if (date != null) {
+        val localTz = TimeZone.getDefault()
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = localTz }
+        val msgDay = dayFmt.format(date)
+        val cal = Calendar.getInstance(localTz)
+        val today = dayFmt.format(cal.time)
+        if (msgDay == today) return "Today"
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = dayFmt.format(cal.time)
+        if (msgDay == yesterday) return "Yesterday"
+        return msgDay
+    }
     if (raw.length >= 10 && raw[4] == '-' && raw[7] == '-') {
         return raw.substring(0, 10)
     }
@@ -223,6 +285,10 @@ fun PeerSecuritySheet(
     isOnline: Boolean,
     disappearTimerSecs: Int = 0,
     onDisappearTimerChange: (Int) -> Unit = {},
+    translateTargetLang: String = "",
+    onTranslateLanguageChange: (String) -> Unit = {},
+    scheduledMessages: List<ScheduledBubble> = emptyList(),
+    onCancelScheduledMessage: (Long) -> Unit = {},
     onSearchInChat: () -> Unit,
     onBlockUser: () -> Unit,
     onReportUser: (String, String, Boolean) -> Unit,
@@ -343,6 +409,58 @@ fun PeerSecuritySheet(
                         onClick = { onDisappearTimerChange(secs) },
                         label = { Text(label) }
                     )
+                }
+            }
+
+            Text(
+                text = "Auto-translate (On-device · zero plaintext leaves device)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OnDeviceTranslator.SUPPORTED_LANGUAGES.take(7).forEach { opt ->
+                    FilterChip(
+                        selected = translateTargetLang == opt.code,
+                        onClick = { onTranslateLanguageChange(opt.code) },
+                        label = { Text(opt.label) }
+                    )
+                }
+            }
+
+            if (scheduledMessages.isNotEmpty()) {
+                HorizontalDivider(color = colors.hairlineDivider)
+                Text(
+                    text = "Scheduled messages (${scheduledMessages.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                scheduledMessages.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.preview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatLocalDateTime(item.scheduledFor),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onCancelScheduledMessage(item.id) }) {
+                            Text("Cancel", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
 

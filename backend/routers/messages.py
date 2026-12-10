@@ -1,6 +1,7 @@
 """Encrypted message REST endpoints and real-time WebSocket relay router."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -22,7 +23,7 @@ from db import (
     purge_expired_messages,
     require_auth_user,
 )
-from schemas import EditMessageRequest, MarkSeenRequest, ReactRequest, SendMessageRequest
+from schemas import EditMessageRequest, MarkSeenRequest, ReactRequest, ScheduleMessageRequest, SendMessageRequest
 from security import get_client_ip, normalize_handle, rate_limiter, record_audit_event, validate_base64_blob
 from ws_manager import manager
 
@@ -259,6 +260,99 @@ async def _store_and_dispatch_message(
     return outbound
 
 
+async def flush_due_scheduled_messages() -> int:
+    """Delivers any due scheduled messages from SQLite and pushes WS events."""
+    conn = get_db_connection()
+    delivered: list[tuple[int, str, str, dict]] = []
+    try:
+        due_rows = conn.execute(
+            """
+            SELECT id, sender, recipient, ciphertext, iv, is_media, reply_to_id, expires_in_seconds
+            FROM scheduled_messages
+            WHERE status = 'pending' AND scheduled_for <= CURRENT_TIMESTAMP
+            ORDER BY scheduled_for ASC, id ASC
+            LIMIT 50
+            """
+        ).fetchall()
+        if not due_rows:
+            return 0
+        with conn:
+            for item in due_rows:
+                sched_id = int(item["id"])
+                sender = item["sender"]
+                target_username = item["recipient"]
+                if _is_blocked(conn, sender, target_username) or not _is_pair_authorized(conn, sender, target_username):
+                    conn.execute("UPDATE scheduled_messages SET status = 'cancelled' WHERE id = ?", (sched_id,))
+                    continue
+                exp_sec = _safe_int(item["expires_in_seconds"]) if item["expires_in_seconds"] is not None else 0
+                c_msg_id = f"sched:{sched_id}:{sender}"
+                if exp_sec > 0:
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO messages (
+                            sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id, expires_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+                        """,
+                        (
+                            sender,
+                            target_username,
+                            item["ciphertext"],
+                            item["iv"],
+                            int(item["is_media"]),
+                            item["reply_to_id"],
+                            c_msg_id,
+                            f"+{exp_sec} seconds",
+                        ),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO messages (
+                            sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            sender,
+                            target_username,
+                            item["ciphertext"],
+                            item["iv"],
+                            int(item["is_media"]),
+                            item["reply_to_id"],
+                            c_msg_id,
+                        ),
+                    )
+                msg_id = cur.lastrowid
+                if not msg_id:
+                    existing = conn.execute("SELECT id FROM messages WHERE client_msg_id = ?", (c_msg_id,)).fetchone()
+                    msg_id = existing["id"] if existing else 0
+                conn.execute("UPDATE scheduled_messages SET status = 'sent' WHERE id = ?", (sched_id,))
+                if msg_id:
+                    msg_row = conn.execute(
+                        """
+                        SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
+                               delivered_at, seen_at, reactions_json, pinned, reply_to_id, expires_at, timestamp
+                        FROM messages WHERE id = ?
+                        """,
+                        (msg_id,),
+                    ).fetchone()
+                    if msg_row is not None:
+                        delivered.append((sched_id, sender, target_username, _serialize_message(msg_row)))
+    finally:
+        conn.close()
+
+    for sched_id, sender, target_username, msg_dict in delivered:
+        outbound = {"type": "message", **msg_dict}
+        if target_username != sender:
+            await manager.send_personal_json(target_username, outbound)
+        await manager.send_personal_json(
+            sender,
+            {"type": "scheduled_sent", "scheduled_id": sched_id, "message": msg_dict},
+        )
+    return len(delivered)
+
+
 @router.post("/api/messages/send")
 async def send_message_http(
     payload: SendMessageRequest,
@@ -277,6 +371,137 @@ async def send_message_http(
         expires_in_seconds=payload.expires_in_seconds,
     )
     return {"status": "ok", "message": outbound}
+
+
+@router.post("/api/messages/schedule")
+async def schedule_message(
+    payload: ScheduleMessageRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    rate_limiter.check("msg_schedule", current_user, limit=60, window_seconds=300)
+
+    due_dt = datetime.strptime(payload.scheduled_for, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    if due_dt < now_utc - timedelta(seconds=60):
+        raise HTTPException(status_code=400, detail="Scheduled time must be in the future")
+    if due_dt > now_utc + timedelta(days=365):
+        raise HTTPException(status_code=400, detail="Scheduled time cannot exceed 365 days ahead")
+
+    cleaned_recipient = normalize_handle(payload.recipient)
+    is_media_flag = bool(payload.is_media) or len(payload.ciphertext) > 8192
+    if len(payload.ciphertext) > MAX_CIPHERTEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Payload too large (max 8 MB encrypted)")
+
+    conn = get_db_connection()
+    try:
+        rec_row = conn.execute(
+            "SELECT username FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (cleaned_recipient, cleaned_recipient),
+        ).fetchone()
+        if rec_row is None:
+            raise HTTPException(status_code=404, detail="Recipient not found")
+        target_username = rec_row["username"]
+
+        if _is_blocked(conn, current_user, target_username):
+            raise HTTPException(status_code=403, detail="Unable to schedule message — user blocked")
+        if not _is_pair_authorized(conn, current_user, target_username):
+            raise HTTPException(status_code=403, detail="Add this user by @username before messaging")
+        if not enforce_storage_limits(conn):
+            raise HTTPException(status_code=507, detail="Server storage limit (10 GB) reached")
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scheduled_messages (
+                    sender, recipient, ciphertext, iv, is_media, reply_to_id, expires_in_seconds, scheduled_for
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    current_user,
+                    target_username,
+                    payload.ciphertext,
+                    payload.iv,
+                    1 if is_media_flag else 0,
+                    payload.reply_to_id,
+                    payload.expires_in_seconds,
+                    payload.scheduled_for,
+                ),
+            )
+            sched_id = cur.lastrowid
+        row = conn.execute(
+            """
+            SELECT id, sender, recipient, ciphertext, iv, is_media, reply_to_id,
+                   expires_in_seconds, scheduled_for, status, created_at
+            FROM scheduled_messages WHERE id = ?
+            """,
+            (sched_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    return {"status": "ok", "scheduled": dict(row)}
+
+
+@router.get("/api/messages/scheduled")
+async def list_scheduled_messages(
+    peer: Optional[str] = Query(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    await flush_due_scheduled_messages()
+    cleaned_peer = normalize_handle(peer) if peer else None
+    conn = get_db_connection()
+    try:
+        if cleaned_peer:
+            rows = conn.execute(
+                """
+                SELECT id, sender, recipient, ciphertext, iv, is_media, reply_to_id,
+                       expires_in_seconds, scheduled_for, status, created_at
+                FROM scheduled_messages
+                WHERE sender = ? AND LOWER(recipient) = LOWER(?) AND status = 'pending'
+                ORDER BY scheduled_for ASC, id ASC
+                """,
+                (current_user, cleaned_peer),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, sender, recipient, ciphertext, iv, is_media, reply_to_id,
+                       expires_in_seconds, scheduled_for, status, created_at
+                FROM scheduled_messages
+                WHERE sender = ? AND status = 'pending'
+                ORDER BY scheduled_for ASC, id ASC
+                """,
+                (current_user,),
+            ).fetchall()
+    finally:
+        conn.close()
+    return {"scheduled": [dict(r) for r in rows]}
+
+
+@router.delete("/api/messages/scheduled/{scheduled_id:int}")
+def cancel_scheduled_message(
+    scheduled_id: int,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, sender, status FROM scheduled_messages WHERE id = ?",
+            (scheduled_id,),
+        ).fetchone()
+        if row is None or row["sender"] != current_user:
+            raise HTTPException(status_code=404, detail="Scheduled message not found")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=400, detail="Scheduled message is already sent or cancelled")
+        with conn:
+            conn.execute("UPDATE scheduled_messages SET status = 'cancelled' WHERE id = ?", (scheduled_id,))
+    finally:
+        conn.close()
+    return {"status": "cancelled", "id": scheduled_id}
 
 
 @router.post("/api/messages/{message_id:int}/ack-delivered")

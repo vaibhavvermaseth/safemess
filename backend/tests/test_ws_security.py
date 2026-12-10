@@ -150,3 +150,53 @@ def test_disappearing_messages_expiry_and_purge(client: TestClient):
     assert hist2.status_code == 200
     assert hist2.json()["messages"] == []
     assert client.get(f"/api/messages/{msg['id']}/info", headers=h_bob).status_code == 404
+
+
+def test_schedule_and_deliver_message(client: TestClient):
+    from datetime import datetime, timedelta, timezone
+
+    alice = register_user(client, "sched.alice").json()
+    bob = register_user(client, "sched.bob", pk=VALID_PK_2).json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['token']}"}
+
+    assert client.post("/api/contacts/add", json={"username": "sched.bob"}, headers=h_alice).status_code == 200
+
+    future_iso = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    sched_res = client.post(
+        "/api/messages/schedule",
+        json={
+            "recipient": "sched.bob",
+            "ciphertext": VALID_CT,
+            "iv": VALID_IV,
+            "scheduled_for": future_iso,
+        },
+        headers=h_alice,
+    )
+    assert sched_res.status_code == 200
+    sched = sched_res.json()["scheduled"]
+    assert sched["status"] == "pending"
+
+    listed = client.get("/api/messages/scheduled?peer=sched.bob", headers=h_alice)
+    assert listed.status_code == 200
+    assert len(listed.json()["scheduled"]) == 1
+
+    # Bob cannot cancel Alice's scheduled message
+    assert client.delete(f"/api/messages/scheduled/{sched['id']}", headers=h_bob).status_code == 404
+
+    # Simulate due time reaching now and verify auto-delivery on scheduled flush
+    conn = app_main.get_db_connection()
+    with conn:
+        conn.execute(
+            "UPDATE scheduled_messages SET scheduled_for = datetime('now', '-2 seconds') WHERE id = ?",
+            (sched["id"],),
+        )
+    conn.close()
+
+    listed_after = client.get("/api/messages/scheduled?peer=sched.bob", headers=h_alice)
+    assert listed_after.status_code == 200
+    assert listed_after.json()["scheduled"] == []
+
+    hist = client.get("/api/messages/sched.alice/sched.bob", headers=h_bob)
+    assert hist.status_code == 200
+    assert len(hist.json()["messages"]) == 1

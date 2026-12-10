@@ -77,6 +77,7 @@ import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.ThemeMode
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.SheetDetailRow
+import com.safemess.app.ui.components.formatLocalDateTime
 import com.safemess.app.ui.theme.LocalMessengerColors
 
 @Composable
@@ -845,13 +846,13 @@ fun MessageInfoBottomSheet(
             )
             SheetDetailRow("Encryption", "AES-256-GCM (E2EE)")
             HorizontalDivider(color = colors.hairlineDivider)
-            SheetDetailRow("Sent", info.sentAt.ifBlank { "Just now" }, monospaceValue = true)
-            SheetDetailRow("Delivered", info.deliveredAt ?: "Pending", monospaceValue = true)
-            SheetDetailRow("Seen", info.seenAt ?: "Not seen yet", monospaceValue = true)
+            SheetDetailRow("Sent", formatLocalDateTime(info.sentAt.ifBlank { "Just now" }), monospaceValue = true)
+            SheetDetailRow("Delivered", info.deliveredAt?.let { formatLocalDateTime(it) } ?: "Pending", monospaceValue = true)
+            SheetDetailRow("Seen", info.seenAt?.let { formatLocalDateTime(it) } ?: "Not seen yet", monospaceValue = true)
             SheetDetailRow("Edited", if (info.edited) "Yes" else "No")
             SheetDetailRow("Pinned", if (info.pinned) "Yes" else "No")
             if (!info.expiresAt.isNullOrBlank()) {
-                SheetDetailRow("Disappears", info.expiresAt, monospaceValue = true)
+                SheetDetailRow("Disappears", formatLocalDateTime(info.expiresAt), monospaceValue = true)
             }
         }
     }

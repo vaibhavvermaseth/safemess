@@ -303,6 +303,26 @@ def init_db() -> None:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS scheduled_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sender TEXT NOT NULL,
+                    recipient TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    iv TEXT NOT NULL,
+                    is_media INTEGER NOT NULL DEFAULT 0,
+                    reply_to_id INTEGER DEFAULT NULL,
+                    expires_in_seconds INTEGER DEFAULT NULL,
+                    scheduled_for DATETIME NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages (status, scheduled_for)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS user_reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     reporter TEXT NOT NULL,

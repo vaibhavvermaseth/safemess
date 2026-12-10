@@ -28,6 +28,9 @@ import {
   buildWsUrl,
   detectBackendUrl,
   formatBytes,
+  formatLocalDateKey,
+  formatLocalDateTime,
+  formatLocalTime,
   isValidHandle,
   normalizeHandle,
   parseMediaPayload,
@@ -77,6 +80,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     threadSearchQuery: "",
     showOnlineStatus: true,
     disappearTimerSecs: 0,
+    translateTargetLang: "",
+    translations: new Map(),
+    scheduledMessages: [],
     appLocked: false,
     selectedMsgKeys: new Set(),
     hiddenMsgKeys: new Set(),
@@ -167,6 +173,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const attachmentInput = document.getElementById("attachmentInput");
   const attachBtn = document.getElementById("attachBtn");
   const messageInput = document.getElementById("messageInput");
+  const scheduleMsgBtn = document.getElementById("scheduleMsgBtn");
   const sendBtn = document.getElementById("sendBtn");
 
   const rightDrawer = document.getElementById("rightDrawer");
@@ -185,6 +192,15 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const darkModeToggle = document.getElementById("darkModeToggle");
   const disappearDrawerWrap = document.getElementById("disappearDrawerWrap");
   const disappearTimerSelect = document.getElementById("disappearTimerSelect");
+  const translateDrawerWrap = document.getElementById("translateDrawerWrap");
+  const translateLangSelect = document.getElementById("translateLangSelect");
+  const scheduledDrawerWrap = document.getElementById("scheduledDrawerWrap");
+  const scheduledCountEl = document.getElementById("scheduledCountEl");
+  const scheduledListEl = document.getElementById("scheduledListEl");
+  const scheduleBackdrop = document.getElementById("scheduleBackdrop");
+  const closeScheduleBtn = document.getElementById("closeScheduleBtn");
+  const scheduleMsgForm = document.getElementById("scheduleMsgForm");
+  const scheduleDateTimeInput = document.getElementById("scheduleDateTimeInput");
   const onlinePrivacyToggle = document.getElementById("onlinePrivacyToggle");
   const appLockStatusText = document.getElementById("appLockStatusText");
   const appLockForm = document.getElementById("appLockForm");
@@ -618,10 +634,11 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   function formatDateHeading(ts) {
     if (!ts) return "Today";
-    const dayStr = ts.slice(0, 10);
-    const today = new Date().toISOString().slice(0, 10);
+    const dayStr = formatLocalDateKey(ts);
+    if (!dayStr) return "Today";
+    const today = formatLocalDateKey(new Date());
     if (dayStr === today) return "Today";
-    const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const yest = formatLocalDateKey(new Date(Date.now() - 86400000));
     if (dayStr === yest) return "Yesterday";
     return dayStr;
   }
@@ -692,7 +709,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
           <div class="truncate-text" style="color:var(--text-sec);"></div>
         `;
         card.querySelector("strong").textContent = pm.sender === state.username ? "You" : pm.sender;
-        card.querySelector(".mono-muted").textContent = (pm.timestamp || "").slice(11, 16);
+        card.querySelector(".mono-muted").textContent = formatLocalTime(pm.timestamp);
         card.querySelector(".truncate-text").textContent = previewTextFor(pm);
         card.addEventListener("click", () => {
           const el = messagesList.querySelector(`[data-msg-id="${pm.id}"]`);
@@ -819,7 +836,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     const isVideo = media.kind === "video";
     viewerTitle.textContent = safeDownloadName(media.name, isVideo ? "Video" : "Photo");
     const who = msg.sender === state.username ? "You" : `@${msg.sender}`;
-    const ts = msg.timestamp ? msg.timestamp.replace("T", " ").slice(0, 16) : "";
+    const ts = msg.timestamp ? formatLocalDateTime(msg.timestamp).slice(0, 16) : "";
     viewerMeta.textContent = `${who}${ts ? " · " + ts : ""} (${state.viewerIndex + 1}/${state.mediaGallery.length})`;
     viewerPrevBtn.classList.toggle("hidden", state.mediaGallery.length <= 1);
     viewerNextBtn.classList.toggle("hidden", state.mediaGallery.length <= 1);
@@ -915,7 +932,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     const media = !msg.isError ? parseMediaPayload(msg.text) : null;
     const numericId = Number(msg.id) > 0 ? Number(msg.id) : null;
     const msgKey = msgKeyOf(msg);
-    const shortTs = msg.timestamp ? msg.timestamp.replace("T", " ").slice(11, 16) : new Date().toTimeString().slice(0, 5);
+    const shortTs = formatLocalTime(msg.timestamp);
 
     const row = document.createElement("div");
     row.className = `msg-row ${isSent ? "mine" : "theirs"}${isFirstInGroup ? " first-in-group" : ""}${isLastInGroup ? " last-in-group" : ""}${state.selectedMsgKeys.has(msgKey) ? " selected" : ""}${state.newAnimatedKeys.has(msgKey) ? " new-anim" : ""}`;
@@ -968,6 +985,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         bar.appendChild(b);
       };
       addBtn("☑", "Select", () => toggleMessageSelection(msg));
+      if (!media && state.translateTargetLang) addBtn("🌐", "Translate on-device", () => translateMessageOnDevice(msg, state.translateTargetLang));
       if (numericId) {
         addBtn("↩", "Quote reply", () => startReply(msg));
         if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
@@ -1086,6 +1104,21 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       if (msg.isError) txtEl.textContent = msg.text;
       else renderFormattedBody(txtEl, msg.text, numericId);
       bubble.appendChild(txtEl);
+      if (state.translateTargetLang && !msg.isError && msg.text) {
+        const tKey = `${msgKey}::${state.translateTargetLang}`;
+        const translated = state.translations.get(tKey);
+        if (translated) {
+          const tBox = document.createElement("div");
+          tBox.className = "msg-translation-box";
+          const tLbl = document.createElement("span");
+          tLbl.className = "msg-translation-label";
+          tLbl.textContent = `Translated (${state.translateTargetLang.toUpperCase()} · On-device)`;
+          const tTxt = document.createElement("div");
+          tTxt.textContent = translated;
+          tBox.append(tLbl, tTxt);
+          bubble.appendChild(tBox);
+        }
+      }
     }
 
     // Corner-tucked timestamp, pin, ephemeral timer, edited & delivery ticks inside bubble
@@ -1229,12 +1262,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     msgInfoBody.innerHTML = "";
     const rows = [
       ["Encryption", "AES-256-GCM (E2EE)"],
-      ["Sent", info.sent_at || "—"],
-      ["Delivered (✓✓)", info.delivered_at || "Pending"],
-      ["Seen (✓✓)", info.seen_at || "Not seen yet"],
+      ["Sent", info.sent_at && info.sent_at !== "Just now" ? formatLocalDateTime(info.sent_at) : "Just now"],
+      ["Delivered (✓✓)", info.delivered_at ? formatLocalDateTime(info.delivered_at) : "Pending"],
+      ["Seen (✓✓)", info.seen_at ? formatLocalDateTime(info.seen_at) : "Not seen yet"],
       ["Edited", info.edited ? "Yes" : "No"],
       ["Pinned", info.pinned ? "Yes" : "No"],
-      ...(info.expires_at || msg.expires_at ? [["Disappears", info.expires_at || msg.expires_at]] : []),
+      ...(info.expires_at || msg.expires_at ? [["Disappears", formatLocalDateTime(info.expires_at || msg.expires_at)]] : []),
     ];
     for (const [k, v] of rows) {
       const row = document.createElement("div");
@@ -1286,6 +1319,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     };
 
     addAction("☑ Select Multiple Messages", () => toggleMessageSelection(msg));
+    if (!media && !msg.isError) {
+      addAction("🌐 Translate (On-Device)", () => translateMessageOnDevice(msg, state.translateTargetLang || "en"));
+    }
     if (numericId) {
       addAction("↩ Quote Reply", () => startReply(msg));
       if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
@@ -2269,6 +2305,28 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         return;
       }
 
+      if (msg.type === "scheduled_sent") {
+        const sid = Number(msg.scheduled_id);
+        state.scheduledMessages = state.scheduledMessages.filter((s) => Number(s.id) !== sid);
+        renderScheduledList();
+        const delivered = msg.message;
+        if (delivered && delivered.recipient === state.recipient && state.sharedSecretKey) {
+          try {
+            const plaintext = await decryptCiphertext(state.sharedSecretKey, delivered.ciphertext, delivered.iv);
+            appendMessageBubble({
+              id: delivered.id,
+              sender: delivered.sender,
+              text: plaintext,
+              timestamp: delivered.timestamp,
+              reply_to_id: delivered.reply_to_id || null,
+              expires_at: delivered.expires_at || null,
+              iv: delivered.iv,
+            });
+          } catch {}
+        }
+        return;
+      }
+
       if (msg.type === "message") {
         if (msg.sender !== state.recipient) {
           maybeNotify(msg.sender, "Sent you an encrypted message");
@@ -2422,7 +2480,11 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       attachBtn.disabled = false;
       messageInput.disabled = false;
       messageInput.placeholder = `Message ${state.recipient}...`;
+      if (scheduleMsgBtn) scheduleMsgBtn.disabled = false;
       sendBtn.disabled = false;
+      translateDrawerWrap?.classList.remove("hidden");
+      scheduledDrawerWrap?.classList.remove("hidden");
+      loadScheduledMessages(state.recipient);
       sidebarPane.classList.add("mobile-hidden");
       updateDebugCryptoPanel();
       searchUsers();
@@ -3519,6 +3581,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       paletteBackdrop.classList.add("hidden");
       settingsBackdrop.classList.add("hidden");
       msgInfoBackdrop.classList.add("hidden");
+      scheduleBackdrop?.classList.add("hidden");
       msgSheetBackdrop.classList.add("hidden");
       avatarEditorBackdrop?.classList.add("hidden");
       if (!mediaViewerBackdrop?.classList.contains("hidden")) closeMediaViewer();
@@ -3591,5 +3654,206 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       }
     }
   }
+
+  async function detectSourceLangLocal(text) {
+    try {
+      const Detector = window.LanguageDetector || self.ai?.languageDetector;
+      if (Detector && typeof Detector.create === "function") {
+        const det = await Detector.create();
+        const res = await det.detect(text);
+        const top = Array.isArray(res) && res[0]?.detectedLanguage;
+        if (top && top !== "und") return top;
+      }
+    } catch {}
+    return "en";
+  }
+
+  async function translateMessageOnDevice(msg, targetLang) {
+    if (!msg || !msg.text || !targetLang) return;
+    const TranslatorApi = window.Translator || self.ai?.translator;
+    if (!TranslatorApi || typeof TranslatorApi.create !== "function") {
+      showBanner(
+        "On-device translation requires Chrome's built-in Translator API or the SafeMess Android app (zero plaintext leaves your device).",
+        "info"
+      );
+      return;
+    }
+    try {
+      let src = await detectSourceLangLocal(msg.text);
+      if (src === targetLang) src = targetLang === "en" ? "hi" : "en";
+      const translator = await TranslatorApi.create({ sourceLanguage: src, targetLanguage: targetLang });
+      const translated = await translator.translate(msg.text);
+      if (translated) {
+        state.translations.set(`${msgKeyOf(msg)}::${targetLang}`, translated);
+        if (!state.translateTargetLang) {
+          state.translateTargetLang = targetLang;
+          if (translateLangSelect) translateLangSelect.value = targetLang;
+        }
+        renderMessages();
+      }
+    } catch (err) {
+      showBanner(err?.message || "On-device translation unavailable for this language pair.", "error");
+    }
+  }
+
+  async function loadScheduledMessages(peer) {
+    if (!state.token || !peer) return;
+    try {
+      const res = await fetch(`${state.backendUrl}/api/messages/scheduled?peer=${encodeURIComponent(peer)}`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawList = Array.isArray(data.scheduled) ? data.scheduled : [];
+      const decoded = [];
+      for (const item of rawList) {
+        let preview = "[Encrypted]";
+        if (state.sharedSecretKey) {
+          try {
+            const plain = await decryptCiphertext(state.sharedSecretKey, item.ciphertext, item.iv);
+            const media = parseMediaPayload(plain);
+            preview = media ? (media.name || media.kind || "Attachment") : plain;
+          } catch {}
+        }
+        decoded.push({ ...item, preview });
+      }
+      state.scheduledMessages = decoded;
+      renderScheduledList();
+    } catch {}
+  }
+
+  function renderScheduledList() {
+    if (!scheduledListEl || !scheduledCountEl) return;
+    const list = state.scheduledMessages || [];
+    scheduledCountEl.textContent = String(list.length);
+    scheduledListEl.innerHTML = "";
+    if (!list.length) {
+      scheduledListEl.innerHTML = '<p class="muted-small">No scheduled messages.</p>';
+      return;
+    }
+    for (const item of list) {
+      const card = document.createElement("div");
+      card.className = "scheduled-card";
+      const infoWrap = document.createElement("div");
+      infoWrap.className = "min-w-0";
+      const txtEl = document.createElement("div");
+      txtEl.className = "truncate-text";
+      txtEl.textContent = item.preview || "Scheduled message";
+      const timeEl = document.createElement("div");
+      timeEl.className = "mono-muted";
+      timeEl.textContent = formatLocalDateTime(item.scheduled_for).slice(0, 16);
+      infoWrap.append(txtEl, timeEl);
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "icon-btn-sm";
+      cancelBtn.textContent = "✕";
+      cancelBtn.title = "Cancel scheduled message";
+      cancelBtn.addEventListener("click", async () => {
+        const delRes = await fetch(`${state.backendUrl}/api/messages/scheduled/${item.id}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (delRes.ok) {
+          state.scheduledMessages = state.scheduledMessages.filter((s) => s.id !== item.id);
+          renderScheduledList();
+          showToast("Scheduled message cancelled");
+        }
+      });
+      card.append(infoWrap, cancelBtn);
+      scheduledListEl.appendChild(card);
+    }
+  }
+
+  function toLocalDateTimeInputValue(d) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  translateLangSelect?.addEventListener("change", async () => {
+    state.translateTargetLang = translateLangSelect.value || "";
+    renderMessages();
+    if (state.translateTargetLang) {
+      for (const m of state.messages.slice(-20)) {
+        if (!m.isError && !parseMediaPayload(m.text) && !state.translations.has(`${msgKeyOf(m)}::${state.translateTargetLang}`)) {
+          await translateMessageOnDevice(m, state.translateTargetLang);
+        }
+      }
+    }
+  });
+
+  scheduleMsgBtn?.addEventListener("click", () => {
+    const text = messageInput.value.trim();
+    if (!text) {
+      showBanner("Type a message first to schedule it.", "info");
+      return;
+    }
+    if (scheduleDateTimeInput) {
+      scheduleDateTimeInput.value = toLocalDateTimeInputValue(new Date(Date.now() + 15 * 60_000));
+    }
+    scheduleBackdrop?.classList.remove("hidden");
+  });
+
+  closeScheduleBtn?.addEventListener("click", () => scheduleBackdrop?.classList.add("hidden"));
+  scheduleBackdrop?.addEventListener("click", (e) => {
+    if (e.target === scheduleBackdrop) scheduleBackdrop.classList.add("hidden");
+  });
+
+  document.querySelectorAll(".sched-preset").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!scheduleDateTimeInput) return;
+      const mins = Number(btn.dataset.mins || 0);
+      const tom = Number(btn.dataset.tomorrow || 0);
+      let d;
+      if (mins > 0) {
+        d = new Date(Date.now() + mins * 60_000);
+      } else {
+        d = new Date();
+        d.setDate(d.getDate() + 1);
+        d.setHours(tom || 9, 0, 0, 0);
+      }
+      scheduleDateTimeInput.value = toLocalDateTimeInputValue(d);
+    });
+  });
+
+  scheduleMsgForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const plaintext = messageInput.value.trim();
+    const localVal = scheduleDateTimeInput?.value;
+    if (!plaintext || !localVal || !state.sharedSecretKey || !state.recipient) return;
+    const dueDate = new Date(localVal);
+    if (Number.isNaN(dueDate.getTime()) || dueDate.getTime() < Date.now() + 15_000) {
+      showBanner("Please pick a future time in your local timezone.", "error");
+      return;
+    }
+    try {
+      const { ciphertext, iv } = await encryptPlaintext(state.sharedSecretKey, plaintext);
+      const replyId = state.replyingTo && Number(state.replyingTo.id) > 0 ? Number(state.replyingTo.id) : null;
+      const res = await fetch(`${state.backendUrl}/api/messages/schedule`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.token}`,
+        },
+        body: JSON.stringify({
+          recipient: state.recipient,
+          ciphertext,
+          iv,
+          is_media: false,
+          reply_to_id: replyId,
+          expires_in_seconds: state.disappearTimerSecs || null,
+          scheduled_for: dueDate.toISOString(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Failed to schedule message");
+      scheduleBackdrop?.classList.add("hidden");
+      messageInput.value = "";
+      cancelReply();
+      await loadScheduledMessages(state.recipient);
+      showToast(`Scheduled for ${formatLocalDateTime(dueDate.toISOString()).slice(0, 16)}`);
+    } catch (err) {
+      showBanner(err.message || "Schedule failed", "error");
+    }
+  });
 
   restoreSavedSession();
