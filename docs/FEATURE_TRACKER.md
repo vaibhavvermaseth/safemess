@@ -35,6 +35,9 @@
 - [ ] **A Calendar Event** — Export/create a calendar event directly from a message's date/text.
 - [ ] **A Pinned Note** — Save any message into a structured **Pinned Notes** board (expanding beyond single-thread pin banners).
 
+### 1.6 Cross-Platform UI & Design Parity
+- [ ] **Unified Android & Web UI Theme (WhatsApp Web-style Parity)** — Restyle the Web client (`frontend/`) to match the Android Material You / Sapphire (`#0B57D0`) & Obsidian Slate (`#0E1621`) theme, conversation layout, speech bubbles, delivery ticks, composer, and navigation sheets documented in [DESIGN.md](../DESIGN.md) for a seamless Android-to-Web experience.
+
 ---
 
 ## 2. Added (Completed & Verified Capabilities)
