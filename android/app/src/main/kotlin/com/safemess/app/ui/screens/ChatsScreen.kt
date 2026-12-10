@@ -131,15 +131,12 @@ fun ChatsScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     val trimmedQuery = state.searchQuery.trim()
-    val visibleUsers = remember(state.users, state.hiddenChats, state.pinnedChats, trimmedQuery) {
+    val isSecretPinMatch = state.hiddenChatPin.isNotBlank() && trimmedQuery == state.hiddenChatPin
+    val visibleUsers = remember(state.users, state.hiddenChats, state.pinnedChats, isSecretPinMatch) {
         state.users
             .filter { u ->
-                val secretCode = state.hiddenChats[u.username]
-                if (secretCode != null) {
-                    trimmedQuery.isNotEmpty() && trimmedQuery == secretCode
-                } else {
-                    true
-                }
+                if (isSecretPinMatch) u.username in state.hiddenChats
+                else u.username !in state.hiddenChats
             }
             .sortedByDescending { it.username in state.pinnedChats }
     }
@@ -211,6 +208,9 @@ fun ChatsScreen(
                                 onClick = {
                                     if (allRevealedHidden) {
                                         onUnhideChats(selectedPeers)
+                                        selectedPeers = emptySet()
+                                    } else if (state.hiddenChatPin.isNotBlank()) {
+                                        onHideChatsWithCode(selectedPeers, state.hiddenChatPin)
                                         selectedPeers = emptySet()
                                     } else {
                                         hideCodeDraft = ""
@@ -461,7 +461,17 @@ fun ChatsScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        if (state.groupInvites.isNotEmpty()) {
+                        if (isSecretPinMatch) {
+                            item(key = "hidden_hdr") {
+                                Text(
+                                    text = "🔒 HIDDEN CHATS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        if (!isSecretPinMatch && state.groupInvites.isNotEmpty()) {
                             item(key = "invites_hdr") {
                                 Text(
                                     text = "GROUP INVITES (${state.groupInvites.size})",
@@ -511,7 +521,7 @@ fun ChatsScreen(
                                 }
                             }
                         }
-                        if (state.groups.isNotEmpty()) {
+                        if (!isSecretPinMatch && state.groups.isNotEmpty()) {
                             item(key = "groups_hdr") {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

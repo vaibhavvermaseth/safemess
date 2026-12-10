@@ -165,7 +165,8 @@ data class SafeMessUiState(
     val activeGroupMembers: List<GroupMemberItem> = emptyList(),
     val groupAuditLogs: List<GroupAuditLogItem> = emptyList(),
     val pinnedChats: Set<String> = emptySet(),
-    val hiddenChats: Map<String, String> = emptyMap(),
+    val hiddenChats: Set<String> = emptySet(),
+    val hiddenChatPin: String = "",
     val blockedUsers: List<BlockedUser> = emptyList(),
     val chatPreviews: Map<String, ChatPreview> = emptyMap(),
     val messages: List<ChatBubble> = emptyList(),
@@ -562,6 +563,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             authToken = savedToken
             sharedSecret = null
             val lockOnRestore = !prefs.getString("app_lock_pin_hash", null).isNullOrBlank()
+            val (loadedHidden, loadedPin) = loadHiddenChatsAndPin(savedUser)
             _uiState.update {
                 it.copy(
                     screen = AppScreen.PEOPLE,
@@ -571,7 +573,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     myFingerprint = localId.fingerprint,
                     isAppLocked = lockOnRestore,
                     pinnedChats = loadPinnedChats(savedUser),
-                    hiddenChats = loadHiddenChats(savedUser)
+                    hiddenChats = loadedHidden,
+                    hiddenChatPin = loadedPin
                 )
             }
             viewModelScope.launch(Dispatchers.IO) {
@@ -677,9 +680,23 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(themeMode = mode) }
     }
 
+    private var fullContactsCache: List<UserSummary> = emptyList()
+
     fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
-        refreshUsers()
+        val state = _uiState.value
+        val trimmed = query.trim()
+        val isPinMatch = state.hiddenChatPin.isNotBlank() && trimmed == state.hiddenChatPin
+        _uiState.update { cur ->
+            val mergedUsers = if (isPinMatch && fullContactsCache.isNotEmpty()) {
+                (cur.users + fullContactsCache).distinctBy { it.username }
+            } else {
+                cur.users
+            }
+            cur.copy(searchQuery = query, users = mergedUsers)
+        }
+        if (!isPinMatch) {
+            refreshUsers()
+        }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
@@ -972,7 +989,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             .remove("auth_uid")
             .apply()
 
-        _uiState.update {
+                val (loadedHidden, loadedPin) = loadHiddenChatsAndPin(result.username)
+                _uiState.update {
             it.copy(
                 screen = AppScreen.PEOPLE,
                 serverUrl = serverUrl,
@@ -987,7 +1005,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 pendingGoogleSignup = null,
                 pendingGoogleKeyUnlock = null,
                 pinnedChats = loadPinnedChats(result.username),
-                hiddenChats = loadHiddenChats(result.username),
+                hiddenChats = loadedHidden,
+                hiddenChatPin = loadedPin,
                 isBusy = false,
                 statusMessage = statusLabel
             )
@@ -2190,6 +2209,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     fun refreshUsers(silent: Boolean = false) {
         val state = _uiState.value
         if (authToken.isBlank()) return
+        if (state.hiddenChatPin.isNotBlank() && state.searchQuery.trim() == state.hiddenChatPin) {
+            if (fullContactsCache.isNotEmpty()) {
+                _uiState.update { cur ->
+                    cur.copy(users = (cur.users + fullContactsCache).distinctBy { it.username })
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             try {
                 val list = if (state.isFallbackActive) {
@@ -2217,6 +2244,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             cacheStore.saveUsersAndPreviews(state.username, list, built)
                         }
                     }
+                }
+                if (state.searchQuery.isBlank()) {
+                    fullContactsCache = list
                 }
                 _uiState.update { it.copy(users = list, chatPreviews = previews) }
             } catch (e: Exception) {
@@ -3251,26 +3281,41 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         prefs.edit().putString("pinned_chats_$user", pinned.joinToString(",")).apply()
     }
 
-    private fun loadHiddenChats(user: String): Map<String, String> {
-        val raw = prefs.getString("hidden_chats_$user", null).orEmpty()
-        if (raw.isBlank()) return emptyMap()
+    private fun loadHiddenChatsAndPin(user: String): Pair<Set<String>, String> {
+        val singlePin = prefs.getString("hidden_chats_pin_$user", null).orEmpty()
+        val setRaw = prefs.getString("hidden_chats_set_$user", null).orEmpty()
+        if (setRaw.isNotBlank() || singlePin.isNotBlank()) {
+            val hiddenSet = setRaw.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            return hiddenSet to singlePin
+        }
+        // Migrate legacy per-chat map if present
+        val legacyRaw = prefs.getString("hidden_chats_$user", null).orEmpty()
+        if (legacyRaw.isBlank()) return emptySet<String>() to ""
         return runCatching {
-            val obj = JSONObject(raw)
-            buildMap {
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = obj.optString(k, "")
-                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+            val obj = JSONObject(legacyRaw)
+            val peers = mutableSetOf<String>()
+            var migratedPin = ""
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k, "")
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    peers.add(k)
+                    if (migratedPin.isBlank()) migratedPin = v
                 }
             }
-        }.getOrDefault(emptyMap())
+            if (peers.isNotEmpty() && migratedPin.isNotBlank()) {
+                saveHiddenChatsAndPin(user, peers, migratedPin)
+            }
+            peers.toSet() to migratedPin
+        }.getOrDefault(emptySet<String>() to "")
     }
 
-    private fun saveHiddenChats(user: String, hidden: Map<String, String>) {
-        val obj = JSONObject()
-        hidden.forEach { (k, v) -> obj.put(k, v) }
-        prefs.edit().putString("hidden_chats_$user", obj.toString()).apply()
+    private fun saveHiddenChatsAndPin(user: String, hidden: Set<String>, pin: String) {
+        prefs.edit()
+            .putString("hidden_chats_set_$user", hidden.joinToString(","))
+            .putString("hidden_chats_pin_$user", pin)
+            .apply()
     }
 
     fun togglePinChats(peers: Set<String>) {
@@ -3284,24 +3329,31 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun hideChatsWithCode(peers: Set<String>, code: String) {
-        val user = _uiState.value.username
-        val cleaned = code.filter { it.isDigit() }
+        val state = _uiState.value
+        val user = state.username
+        val cleaned = code.filter { it.isDigit() }.ifBlank { state.hiddenChatPin }
         if (user.isBlank() || peers.isEmpty() || cleaned.length < 2) {
-            setError("Enter a numeric code (at least 2 digits)")
+            setError("Enter a numeric PIN (at least 2 digits)")
             return
         }
-        val next = _uiState.value.hiddenChats.toMutableMap()
-        peers.forEach { next[it] = cleaned }
-        saveHiddenChats(user, next)
-        _uiState.update { it.copy(hiddenChats = next, statusMessage = "Chat(s) hidden. Search $cleaned to reveal.", isError = false) }
+        val next = state.hiddenChats + peers
+        saveHiddenChatsAndPin(user, next, cleaned)
+        _uiState.update {
+            it.copy(
+                hiddenChats = next,
+                hiddenChatPin = cleaned,
+                statusMessage = "Chat(s) hidden. Search $cleaned in Search chats to reveal.",
+                isError = false
+            )
+        }
     }
 
     fun unhideChats(peers: Set<String>) {
-        val user = _uiState.value.username
+        val state = _uiState.value
+        val user = state.username
         if (user.isBlank() || peers.isEmpty()) return
-        val next = _uiState.value.hiddenChats.toMutableMap()
-        peers.forEach { next.remove(it) }
-        saveHiddenChats(user, next)
+        val next = state.hiddenChats - peers
+        saveHiddenChatsAndPin(user, next, state.hiddenChatPin)
         _uiState.update { it.copy(hiddenChats = next, statusMessage = "Chat(s) unhidden.", isError = false) }
     }
 
@@ -3318,7 +3370,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             val nextPinned = state.pinnedChats - peers
             val nextHidden = state.hiddenChats - peers
             savePinnedChats(user, nextPinned)
-            saveHiddenChats(user, nextHidden)
+            saveHiddenChatsAndPin(user, nextHidden, state.hiddenChatPin)
+            fullContactsCache = fullContactsCache.filterNot { it.username in peers }
             _uiState.update { cur ->
                 cur.copy(
                     pinnedChats = nextPinned,

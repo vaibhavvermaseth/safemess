@@ -79,6 +79,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     replyingTo: null,
     messages: [],
     allUsers: [],
+    fullUsersSnapshot: [],
     groups: [],
     groupInvites: [],
     activeGroup: null,
@@ -90,7 +91,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     chatSelectMode: false,
     selectedChats: new Set(),
     pinnedChats: new Set(),
-    hiddenChats: {},
+    hiddenChats: new Set(),
+    hiddenChatPin: "",
     sidebarFilter: "all",
     threadSearchQuery: "",
     showOnlineStatus: true,
@@ -1553,16 +1555,28 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       const p = JSON.parse(localStorage.getItem(`safemess_pinned_${state.username}`) || "[]");
       state.pinnedChats = new Set(Array.isArray(p) ? p : []);
     } catch { state.pinnedChats = new Set(); }
+    state.hiddenChatPin = localStorage.getItem(`safemess_hidden_pin_${state.username}`) || "";
     try {
-      const h = JSON.parse(localStorage.getItem(`safemess_hidden_${state.username}`) || "{}");
-      state.hiddenChats = h && typeof h === "object" ? h : {};
-    } catch { state.hiddenChats = {}; }
+      const s = JSON.parse(localStorage.getItem(`safemess_hidden_set_${state.username}`) || "null");
+      if (Array.isArray(s)) {
+        state.hiddenChats = new Set(s);
+      } else {
+        const legacy = JSON.parse(localStorage.getItem(`safemess_hidden_${state.username}`) || "{}");
+        const keys = legacy && typeof legacy === "object" ? Object.keys(legacy) : [];
+        state.hiddenChats = new Set(keys);
+        if (!state.hiddenChatPin && keys.length) {
+          state.hiddenChatPin = String(legacy[keys[0]] || "");
+          saveChatPrefs();
+        }
+      }
+    } catch { state.hiddenChats = new Set(); }
   }
 
   function saveChatPrefs() {
     if (!state.username) return;
     localStorage.setItem(`safemess_pinned_${state.username}`, JSON.stringify([...state.pinnedChats]));
-    localStorage.setItem(`safemess_hidden_${state.username}`, JSON.stringify(state.hiddenChats));
+    localStorage.setItem(`safemess_hidden_set_${state.username}`, JSON.stringify([...state.hiddenChats]));
+    localStorage.setItem(`safemess_hidden_pin_${state.username}`, state.hiddenChatPin || "");
   }
 
   function updateChatSelectBar() {
@@ -1576,7 +1590,18 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     loadChatPrefs();
     userResultsList.innerHTML = "";
 
-    if (state.groupInvites.length) {
+    const q = userSearchInput.value.trim();
+    const isSecretPinMatch = Boolean(state.hiddenChatPin && q === state.hiddenChatPin);
+
+    if (isSecretPinMatch) {
+      const hidHead = document.createElement("div");
+      hidHead.className = "drawer-section-label";
+      hidHead.style.padding = "6px 10px 2px";
+      hidHead.textContent = "🔒 Hidden Chats";
+      userResultsList.appendChild(hidHead);
+    }
+
+    if (!isSecretPinMatch && state.groupInvites.length) {
       const invHead = document.createElement("div");
       invHead.className = "drawer-section-label";
       invHead.style.padding = "6px 10px 2px";
@@ -1628,7 +1653,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       }
     }
 
-    if (state.groups.length && (state.sidebarFilter === "groups" || state.sidebarFilter === "all")) {
+    if (!isSecretPinMatch && state.groups.length && (state.sidebarFilter === "groups" || state.sidebarFilter === "all")) {
       const grpHead = document.createElement("div");
       grpHead.className = "drawer-section-label";
       grpHead.style.padding = "6px 10px 2px";
@@ -1655,11 +1680,11 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       return;
     }
 
-    const q = userSearchInput.value.trim();
     const filtered = users
       .filter((u) => {
-        const code = state.hiddenChats[u.username];
-        if (code) return q && q === code;
+        const isHidden = state.hiddenChats.has(u.username);
+        if (isSecretPinMatch) return isHidden;
+        if (isHidden) return false;
         return state.sidebarFilter === "online" ? u.online : true;
       })
       .sort((a, b) => Number(state.pinnedChats.has(b.username)) - Number(state.pinnedChats.has(a.username)));
@@ -1687,7 +1712,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       nameSpan.className = "user-name-txt";
       const h = user.handle || user.username;
       const pinPrefix = state.pinnedChats.has(user.username) ? "📌 " : "";
-      const hidPrefix = state.hiddenChats[user.username] ? "🔒 " : "";
+      const hidPrefix = state.hiddenChats.has(user.username) ? "🔒 " : "";
       nameSpan.textContent = `${pinPrefix}${hidPrefix}` + (user.display_name ? `${user.display_name} (@${h})` : `@${h}`);
       left.appendChild(av);
       left.appendChild(nameSpan);
@@ -2423,12 +2448,21 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   async function searchUsers() {
     if (!state.token) return;
+    loadChatPrefs();
     const q = userSearchInput.value.trim();
+    if (state.hiddenChatPin && q === state.hiddenChatPin) {
+      const pool = state.fullUsersSnapshot.length ? state.fullUsersSnapshot : state.allUsers;
+      renderUserResults(pool);
+      return;
+    }
     if (state.transportMode === "supabase") {
       try {
         const data = await callSupabaseRelay("search_users", { query: q });
         const users = data.users || [];
-        if (!q) saveUsersCache(state.username, users).catch(() => {});
+        if (!q) {
+          state.fullUsersSnapshot = users;
+          saveUsersCache(state.username, users).catch(() => {});
+        }
         renderUserResults(users);
       } catch (err) {
         showBanner(err.message, "error");
@@ -2445,7 +2479,10 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       }
       const data = await res.json();
       const users = data.users || [];
-      if (!q) saveUsersCache(state.username, users).catch(() => {});
+      if (!q) {
+        state.fullUsersSnapshot = users;
+        saveUsersCache(state.username, users).catch(() => {});
+      }
       renderUserResults(users);
     } catch (err) {
       if (!(await isInstaboxHealthy()) && startSupabaseFallback()) return searchUsers();
@@ -4640,14 +4677,19 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   chatSelHideBtn?.addEventListener("click", () => {
     if (!state.selectedChats.size) return;
-    const allHidden = [...state.selectedChats].every((u) => Boolean(state.hiddenChats[u]));
+    loadChatPrefs();
+    const allHidden = [...state.selectedChats].every((u) => state.hiddenChats.has(u));
     if (allHidden) {
-      for (const u of state.selectedChats) delete state.hiddenChats[u];
+      for (const u of state.selectedChats) state.hiddenChats.delete(u);
       showToast("Chat(s) unhidden");
     } else {
-      const code = (window.prompt("Enter a numeric secret code (2-12 digits) to hide selected chats. Search this code to reveal them:") || "").replace(/\D/g, "").slice(0, 12);
-      if (code.length < 2) return showBanner("Code must be at least 2 digits.", "error");
-      for (const u of state.selectedChats) state.hiddenChats[u] = code;
+      let code = state.hiddenChatPin;
+      if (!code) {
+        code = (window.prompt("Set a single numeric PIN (2-12 digits) for all hidden chats. Search this PIN to reveal them:") || "").replace(/\D/g, "").slice(0, 12);
+        if (code.length < 2) return showBanner("PIN must be at least 2 digits.", "error");
+        state.hiddenChatPin = code;
+      }
+      for (const u of state.selectedChats) state.hiddenChats.add(u);
       showToast(`Hidden! Search ${code} to reveal.`);
     }
     saveChatPrefs();
@@ -4661,7 +4703,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     if (!state.selectedChats.size) return;
     for (const u of state.selectedChats) {
       state.pinnedChats.delete(u);
-      delete state.hiddenChats[u];
+      state.hiddenChats.delete(u);
       if (state.recipient === u) {
         state.recipient = "";
         state.messages = [];

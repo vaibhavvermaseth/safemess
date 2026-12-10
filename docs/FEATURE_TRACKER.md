@@ -1,7 +1,7 @@
 # safeMess — Feature Roadmap & Progress Tracker
 
 > **Motto:** *"Your Conversations belong to you."*
-> **Current Live Release:** `v2.8.1` (`versionCode = 33`, branch `divyansh`)
+> **Current Live Release:** `v2.8.2` (`versionCode = 34`, branch `divyansh`)
 > **Living Maintenance Rule:** Update this file—and regenerate the side-pane progress dashboard—whenever any feature is **Added**, **Fixed**, **Changed**, **Removed**, or queued in **To Add**.
 
 ---
@@ -57,6 +57,7 @@
 
 | Version | Issue Fixed | Root Cause & Resolution |
 | :--- | :--- | :--- |
+| `v2.8.2` | Hidden chats not showing on PIN search & unified single PIN | `updateSearchQuery` / `searchUsers` overwrote contacts with empty server search results when typing the secret PIN. Added `fullContactsCache` / `fullUsersSnapshot`, skipped server search on PIN match, unified into a single WhatsApp-style PIN for all hidden chats, and pinned `🔒 Hidden Chats` at the very top above Groups |
 | `v2.8.1` | `"No value for recipient"` crash when opening/deleting groups | `SafeMessApi.parseWireMessage` required `"recipient"`, which `_serialize_group_message` omitted (`group_id` only). Updated `parseWireMessage` to `optString("recipient", "")`, added `"recipient": f"group:{group_id}"` on backend, and added direct group delete action in `ChatsScreen` |
 | `v2.4.1` | Android Lint & compiler deprecation cleanup + CI automation | Fixed `ModifierParameter`, `ObsoleteSdkInt`, `UseKtx`, `UnusedAttribute` (Lint warnings `31 -> 16`), migrated `LocalClipboardManager` -> `LocalClipboard`, added `.github/workflows/ci.yml` |
 | `v2.4.1` | OTA rollout not triggering on phones on `v2.4.0` (`26`) | Bumped `versionCode` to `27` (`v2.4.1`) in Gradle + uploaded fresh APK & `version.json` to `instabox.sh` |
