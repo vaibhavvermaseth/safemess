@@ -415,6 +415,48 @@ def init_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS student_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope_type TEXT NOT NULL DEFAULT 'personal',
+                    scope_id TEXT NOT NULL DEFAULT '',
+                    item_type TEXT NOT NULL DEFAULT 'task',
+                    title TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '',
+                    subject_tag TEXT NOT NULL DEFAULT '',
+                    assigned_to TEXT DEFAULT NULL,
+                    due_at TEXT DEFAULT NULL,
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    created_by TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_student_items_scope ON student_items (scope_type, scope_id, id DESC)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS marketplace_listings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    seller TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'instrument',
+                    listing_type TEXT NOT NULL DEFAULT 'sell',
+                    price_inr INTEGER NOT NULL DEFAULT 0,
+                    rent_period TEXT NOT NULL DEFAULT '',
+                    campus TEXT NOT NULL DEFAULT '',
+                    image_data TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'available',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_marketplace_status_time ON marketplace_listings (status, id DESC)"
+            )
             ensure_security_tables(conn)
     finally:
         conn.close()

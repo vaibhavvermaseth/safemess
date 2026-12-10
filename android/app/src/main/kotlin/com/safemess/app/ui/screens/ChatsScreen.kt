@@ -97,6 +97,7 @@ fun ChatsScreen(
     state: SafeMessUiState,
     onOpenMenu: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    onOpenStudentHub: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onRetryConnection: () -> Unit,
@@ -130,14 +131,9 @@ fun ChatsScreen(
     val colors = LocalMessengerColors.current
     val searchFocusRequester = remember { FocusRequester() }
 
-    val trimmedQuery = state.searchQuery.trim()
-    val isSecretPinMatch = state.hiddenChatPin.isNotBlank() && trimmedQuery == state.hiddenChatPin
-    val visibleUsers = remember(state.users, state.hiddenChats, state.pinnedChats, isSecretPinMatch) {
+    val visibleUsers = remember(state.users, state.hiddenChats, state.pinnedChats) {
         state.users
-            .filter { u ->
-                if (isSecretPinMatch) u.username in state.hiddenChats
-                else u.username !in state.hiddenChats
-            }
+            .filter { u -> u.username !in state.hiddenChats }
             .sortedByDescending { it.username in state.pinnedChats }
     }
 
@@ -326,6 +322,9 @@ fun ChatsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
+                            TextButton(onClick = onOpenStudentHub) {
+                                Text("Hub")
+                            }
                             IconButton(
                                 onClick = { onOpenCreateGroup(null, "") },
                                 modifier = Modifier.size(48.dp)
@@ -461,17 +460,7 @@ fun ChatsScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        if (isSecretPinMatch) {
-                            item(key = "hidden_hdr") {
-                                Text(
-                                    text = "🔒 HIDDEN CHATS",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                        if (!isSecretPinMatch && state.groupInvites.isNotEmpty()) {
+                        if (state.groupInvites.isNotEmpty()) {
                             item(key = "invites_hdr") {
                                 Text(
                                     text = "GROUP INVITES (${state.groupInvites.size})",
@@ -521,7 +510,7 @@ fun ChatsScreen(
                                 }
                             }
                         }
-                        if (!isSecretPinMatch && state.groups.isNotEmpty()) {
+                        if (state.groups.isNotEmpty()) {
                             item(key = "groups_hdr") {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

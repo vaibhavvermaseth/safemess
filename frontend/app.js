@@ -93,6 +93,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     pinnedChats: new Set(),
     hiddenChats: new Set(),
     hiddenChatPin: "",
+    dataSaverEnabled: localStorage.getItem("safemess_data_saver") !== "false",
+    activeHubTab: "reminders",
     sidebarFilter: "all",
     threadSearchQuery: "",
     showOnlineStatus: true,
@@ -1397,6 +1399,10 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     };
 
     addAction("☑ Select Multiple Messages", () => toggleMessageSelection(msg));
+    addAction("⏰ Convert -> Reminder", () => convertMessageTo(msg, "reminder"));
+    addAction("✅ Convert -> Task", () => convertMessageTo(msg, "task"));
+    addAction("📅 Convert -> Calendar Event", () => convertMessageTo(msg, "calendar_event"));
+    addAction("📌 Convert -> Pinned Note", () => convertMessageTo(msg, "pinned_note"));
     if (numericId) {
       addAction("↩ Quote Reply", () => startReply(msg));
       if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
@@ -2451,8 +2457,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     loadChatPrefs();
     const q = userSearchInput.value.trim();
     if (state.hiddenChatPin && q === state.hiddenChatPin) {
-      const pool = state.fullUsersSnapshot.length ? state.fullUsersSnapshot : state.allUsers;
-      renderUserResults(pool);
+      userSearchInput.value = "";
+      openHiddenChatsVault();
       return;
     }
     if (state.transportMode === "supabase") {
@@ -3158,7 +3164,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         const img = new Image();
         img.onerror = () => reject(new Error("Invalid image"));
         img.onload = () => {
-          const maxDim = 1280;
+          const maxDim = state.dataSaverEnabled ? 1024 : 2048;
+          const quality = state.dataSaverEnabled ? 0.68 : 0.94;
           let w = img.width;
           let h = img.height;
           if (w > maxDim || h > maxDim) {
@@ -3169,7 +3176,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
           canvas.width = w;
           canvas.height = h;
           canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL("image/jpeg", 0.82).split(",")[1]);
+          resolve(canvas.toDataURL("image/jpeg", quality).split(",")[1]);
         };
         img.src = reader.result;
       };
@@ -4776,3 +4783,249 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   });
 
   restoreSavedSession();
+
+  // --- Hidden Chats Vault, Data Saver, Convert Message & Student Hub (v2.9.0) ---
+  const dataSaverToggle = document.getElementById("dataSaverToggle");
+  if (dataSaverToggle) {
+    dataSaverToggle.checked = state.dataSaverEnabled;
+    dataSaverToggle.addEventListener("change", () => {
+      state.dataSaverEnabled = Boolean(dataSaverToggle.checked);
+      localStorage.setItem("safemess_data_saver", String(state.dataSaverEnabled));
+      showToast(state.dataSaverEnabled ? "Low Data Mode enabled (Default)" : "High Data Mode enabled");
+    });
+  }
+
+  const hiddenChatsBackdrop = document.getElementById("hiddenChatsBackdrop");
+  const hiddenChatsList = document.getElementById("hiddenChatsList");
+  const closeHiddenChatsBtn = document.getElementById("closeHiddenChatsBtn");
+  const changeHiddenPinBtn = document.getElementById("changeHiddenPinBtn");
+
+  function openHiddenChatsVault() {
+    loadChatPrefs();
+    if (!hiddenChatsBackdrop || !hiddenChatsList) return;
+    const pool = state.fullUsersSnapshot.length ? state.fullUsersSnapshot : state.allUsers;
+    const hiddenList = pool.filter((u) => state.hiddenChats.has(u.username));
+    hiddenChatsList.innerHTML = "";
+    if (!hiddenList.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted-small";
+      empty.textContent = "No hidden chats yet. Use Select -> 🔒 on any chat to hide it here.";
+      hiddenChatsList.appendChild(empty);
+    } else {
+      for (const u of hiddenList) {
+        const row = document.createElement("div");
+        row.className = "group-member-row";
+        const label = document.createElement("span");
+        label.textContent = u.display_name ? `${u.display_name} (@${u.handle || u.username})` : `@${u.handle || u.username}`;
+        const btns = document.createElement("div");
+        btns.style.display = "flex";
+        btns.style.gap = "6px";
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "btn-primary";
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", () => {
+          hiddenChatsBackdrop.classList.add("hidden");
+          selectRecipientAndLoadChat(u.username);
+        });
+        const unhideBtn = document.createElement("button");
+        unhideBtn.type = "button";
+        unhideBtn.className = "btn-secondary";
+        unhideBtn.textContent = "Unhide";
+        unhideBtn.addEventListener("click", () => {
+          state.hiddenChats.delete(u.username);
+          saveChatPrefs();
+          renderUserResults(state.allUsers);
+          openHiddenChatsVault();
+        });
+        btns.append(openBtn, unhideBtn);
+        row.append(label, btns);
+        hiddenChatsList.appendChild(row);
+      }
+    }
+    hiddenChatsBackdrop.classList.remove("hidden");
+  }
+
+  closeHiddenChatsBtn?.addEventListener("click", () => hiddenChatsBackdrop?.classList.add("hidden"));
+  changeHiddenPinBtn?.addEventListener("click", () => {
+    const code = (window.prompt("Enter new single numeric PIN (2-12 digits) for Hidden Chats:", state.hiddenChatPin || "") || "").replace(/\D/g, "").slice(0, 12);
+    if (code.length < 2) return showBanner("PIN must be at least 2 digits.", "error");
+    state.hiddenChatPin = code;
+    saveChatPrefs();
+    showToast(`Hidden Chats PIN updated to ${code}`);
+  });
+
+  async function convertMessageTo(msg, itemType) {
+    if (!state.token) return;
+    const scopeType = state.activeGroup ? "group" : (state.recipient ? "chat" : "personal");
+    const scopeId = state.activeGroup ? String(state.activeGroup.id) : (state.recipient || state.username);
+    const title = String(msg.text || "Encrypted message").slice(0, 140);
+    try {
+      const res = await fetch(`${state.backendUrl}/api/workspace/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({
+          scope_type: scopeType,
+          scope_id: scopeId,
+          item_type: itemType,
+          title,
+          details: `From @${msg.sender}`,
+        }),
+      });
+      if (!res.ok) throw new Error("Could not save item");
+      showToast(`Saved to ${itemType.replace("_", " ")}`);
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  }
+
+  const openStudentHubBtn = document.getElementById("openStudentHubBtn");
+  const studentHubBackdrop = document.getElementById("studentHubBackdrop");
+  const closeStudentHubBtn = document.getElementById("closeStudentHubBtn");
+  const hubWorkspacePanel = document.getElementById("hubWorkspacePanel");
+  const hubMarketPanel = document.getElementById("hubMarketPanel");
+  const hubTitleInput = document.getElementById("hubTitleInput");
+  const hubTagInput = document.getElementById("hubTagInput");
+  const hubExtraInput = document.getElementById("hubExtraInput");
+  const hubDetailsInput = document.getElementById("hubDetailsInput");
+  const hubAddItemBtn = document.getElementById("hubAddItemBtn");
+  const hubItemsList = document.getElementById("hubItemsList");
+  const mktTitleInput = document.getElementById("mktTitleInput");
+  const mktTypeSelect = document.getElementById("mktTypeSelect");
+  const mktCatSelect = document.getElementById("mktCatSelect");
+  const mktPriceInput = document.getElementById("mktPriceInput");
+  const mktCampusInput = document.getElementById("mktCampusInput");
+  const mktDescInput = document.getElementById("mktDescInput");
+  const mktPostBtn = document.getElementById("mktPostBtn");
+  const mktListingsList = document.getElementById("mktListingsList");
+
+  async function renderStudentHub() {
+    if (!state.token) return;
+    const isMarket = state.activeHubTab === "market";
+    hubWorkspacePanel?.classList.toggle("hidden", isMarket);
+    hubMarketPanel?.classList.toggle("hidden", !isMarket);
+    if (!isMarket && hubItemsList) {
+      const res = await fetch(`${state.backendUrl}/api/workspace/items?scope_type=all`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      const items = res.ok ? ((await res.json()).items || []) : [];
+      const allowed = state.activeHubTab === "reminders"
+        ? new Set(["reminder", "assignment", "calendar_event"])
+        : (state.activeHubTab === "tasks" ? new Set(["task"]) : new Set(["pinned_note", "study_note"]));
+      hubItemsList.innerHTML = "";
+      for (const it of items.filter((x) => allowed.has(x.item_type))) {
+        const row = document.createElement("div");
+        row.className = "group-member-row";
+        const span = document.createElement("span");
+        span.textContent = `${it.completed ? "✓ " : ""}${it.title}${it.subject_tag ? ` [#${it.subject_tag}]` : ""}${it.assigned_to ? ` -> @${it.assigned_to}` : ""}${it.due_at ? ` (${it.due_at})` : ""}`;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn-secondary";
+        del.textContent = it.completed ? "Undo" : "Done";
+        del.addEventListener("click", async () => {
+          await fetch(`${state.backendUrl}/api/workspace/items/${it.id}/toggle`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${state.token}` },
+          });
+          renderStudentHub();
+        });
+        row.append(span, del);
+        hubItemsList.appendChild(row);
+      }
+    } else if (isMarket && mktListingsList) {
+      const res = await fetch(`${state.backendUrl}/api/marketplace`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      const listings = res.ok ? ((await res.json()).listings || []) : [];
+      mktListingsList.innerHTML = "";
+      for (const l of listings) {
+        const row = document.createElement("div");
+        row.className = "group-member-row";
+        const span = document.createElement("span");
+        span.textContent = `${l.title} · ₹${l.price_inr} (${l.listing_type.toUpperCase()}) · @${l.seller}`;
+        const act = document.createElement("button");
+        act.type = "button";
+        act.className = l.seller === state.username ? "btn-danger" : "btn-primary";
+        act.textContent = l.seller === state.username ? "Remove" : "Chat";
+        act.addEventListener("click", async () => {
+          if (l.seller === state.username) {
+            await fetch(`${state.backendUrl}/api/marketplace/${l.id}`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${state.token}` },
+            });
+            renderStudentHub();
+          } else {
+            studentHubBackdrop?.classList.add("hidden");
+            selectRecipientAndLoadChat(l.seller);
+          }
+        });
+        row.append(span, act);
+        mktListingsList.appendChild(row);
+      }
+    }
+  }
+
+  openStudentHubBtn?.addEventListener("click", () => {
+    studentHubBackdrop?.classList.remove("hidden");
+    renderStudentHub();
+  });
+  closeStudentHubBtn?.addEventListener("click", () => studentHubBackdrop?.classList.add("hidden"));
+  document.querySelectorAll("[data-hubtab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-hubtab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.activeHubTab = btn.dataset.hubtab;
+      renderStudentHub();
+    });
+  });
+
+  hubAddItemBtn?.addEventListener("click", async () => {
+    const title = (hubTitleInput?.value || "").trim();
+    if (!title) return;
+    const itemType = state.activeHubTab === "reminders" ? "assignment" : (state.activeHubTab === "tasks" ? "task" : "study_note");
+    const scopeType = state.activeGroup ? "group" : (state.recipient ? "chat" : "personal");
+    const scopeId = state.activeGroup ? String(state.activeGroup.id) : (state.recipient || state.username);
+    const extra = (hubExtraInput?.value || "").trim();
+    const res = await fetch(`${state.backendUrl}/api/workspace/items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({
+        scope_type: scopeType,
+        scope_id: scopeId,
+        item_type: itemType,
+        title,
+        subject_tag: (hubTagInput?.value || "").trim(),
+        details: (hubDetailsInput?.value || "").trim(),
+        assigned_to: state.activeHubTab === "tasks" && extra ? extra.replace(/^@/, "") : null,
+        due_at: state.activeHubTab === "reminders" && extra ? extra : null,
+      }),
+    });
+    if (res.ok) {
+      hubTitleInput.value = "";
+      hubDetailsInput.value = "";
+      renderStudentHub();
+    }
+  });
+
+  mktPostBtn?.addEventListener("click", async () => {
+    const title = (mktTitleInput?.value || "").trim();
+    if (title.length < 2) return;
+    const res = await fetch(`${state.backendUrl}/api/marketplace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({
+        title,
+        listing_type: mktTypeSelect?.value || "rent",
+        category: mktCatSelect?.value || "instrument",
+        price_inr: Number(mktPriceInput?.value || 0),
+        campus: (mktCampusInput?.value || "").trim(),
+        description: (mktDescInput?.value || "").trim(),
+      }),
+    });
+    if (res.ok) {
+      mktTitleInput.value = "";
+      mktDescInput.value = "";
+      mktPriceInput.value = "";
+      renderStudentHub();
+    }
+  });

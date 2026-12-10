@@ -79,6 +79,7 @@ fun SettingsScreen(
     onToggleBiometricLock: (Boolean) -> Unit,
     onDisableAppLock: () -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
+    onToggleDataSaver: (Boolean) -> Unit = {},
     onToggleTheme: (ThemeMode) -> Unit,
     onCheckUsername: suspend (String) -> Pair<Boolean, String?>,
     onUnblockUser: (String) -> Unit,
@@ -315,6 +316,30 @@ fun SettingsScreen(
                         Text("Disable")
                     }
                 }
+            }
+
+            HorizontalDivider(color = colors.hairlineDivider)
+            Text("Media Quality & Data Saver", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleDataSaver(!state.dataSaverEnabled) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.dataSaverEnabled) "Low Data Mode (Default)" else "High Data Mode",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = if (state.dataSaverEnabled) "Reduces image quality to save bandwidth" else "Retains high image & document quality",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = state.dataSaverEnabled, onCheckedChange = onToggleDataSaver)
             }
 
             HorizontalDivider(color = colors.hairlineDivider)

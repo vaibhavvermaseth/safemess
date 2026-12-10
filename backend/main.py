@@ -18,7 +18,7 @@ from fallback_sync import (
     sync_directory_to_supabase_sync,
 )
 from google_auth import google_auth_router
-from routers import auth, contacts, groups, messages, public
+from routers import auth, contacts, groups, messages, public, workspace
 from security import hash_password
 from ws_manager import manager
 
@@ -124,6 +124,7 @@ app.include_router(auth.router)
 app.include_router(contacts.router)
 app.include_router(messages.router)
 app.include_router(groups.router)
+app.include_router(workspace.router)
 
 
 if FRONTEND_DIR.exists():

@@ -113,7 +113,13 @@ internal object MediaAttachmentHelper {
         return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    fun prepareOutgoingAttachment(resolver: ContentResolver, uri: Uri, mimeRaw: String, isImage: Boolean): Triple<String, Long, String> {
+    fun prepareOutgoingAttachment(
+        resolver: ContentResolver,
+        uri: Uri,
+        mimeRaw: String,
+        isImage: Boolean,
+        dataSaver: Boolean = true
+    ): Triple<String, Long, String> {
         val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot read selected file")
         val maxSize = if (isImage) 10 * 1024 * 1024 else MAX_RAW_ENCRYPTABLE_BYTES
@@ -125,7 +131,8 @@ internal object MediaAttachmentHelper {
         if (!isImage) {
             return Triple(mimeRaw, rawBytes.size.toLong(), Base64.encodeToString(rawBytes, Base64.NO_WRAP))
         }
-        val maxDim = 1280
+        val maxDim = if (dataSaver) 1024 else 2048
+        val jpegQuality = if (dataSaver) 68 else 94
         val bmp = decodeSampledBitmap(rawBytes, maxDim, maxDim)
             ?: throw IllegalStateException("Invalid image")
         var scaled: Bitmap? = null
@@ -140,7 +147,7 @@ internal object MediaAttachmentHelper {
                 bmp
             }
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
             return Triple("image/jpeg", out.size().toLong(), Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
         } finally {
             if (scaled != null && scaled !== bmp && !scaled.isRecycled) scaled.recycle()

@@ -620,3 +620,109 @@ class SendGroupMessageRequest(BaseModel):
 
 class RespondGroupInviteRequest(BaseModel):
     accept: bool
+
+
+class CreateWorkspaceItemRequest(BaseModel):
+    scope_type: str = "personal"
+    scope_id: str = ""
+    item_type: str = "task"
+    title: str
+    details: str = ""
+    subject_tag: str = ""
+    assigned_to: Optional[str] = None
+    due_at: Optional[str] = None
+
+    @field_validator("scope_type")
+    @classmethod
+    def validate_scope(cls, value: str) -> str:
+        c = value.strip().lower()
+        if c not in {"personal", "chat", "group"}:
+            raise ValueError("scope_type must be personal, chat, or group")
+        return c
+
+    @field_validator("item_type")
+    @classmethod
+    def validate_item_type(cls, value: str) -> str:
+        c = value.strip().lower()
+        if c not in {"reminder", "task", "calendar_event", "pinned_note", "assignment", "study_note"}:
+            raise ValueError("Invalid item_type")
+        return c
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        c = re.sub(r"\s+", " ", value).strip()
+        if len(c) < 1 or len(c) > 160:
+            raise ValueError("Title must be 1 to 160 characters")
+        return c
+
+    @field_validator("details")
+    @classmethod
+    def validate_details(cls, value: str) -> str:
+        return value.strip()[:1200]
+
+    @field_validator("subject_tag")
+    @classmethod
+    def validate_tag(cls, value: str) -> str:
+        return value.strip()[:40]
+
+    @field_validator("assigned_to")
+    @classmethod
+    def validate_assignee(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        return normalize_handle(value)
+
+
+class CreateMarketplaceListingRequest(BaseModel):
+    title: str
+    description: str = ""
+    category: str = "instrument"
+    listing_type: str = "sell"
+    price_inr: int = 0
+    rent_period: str = ""
+    campus: str = ""
+    image_data: str = ""
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        c = re.sub(r"\s+", " ", value).strip()
+        if len(c) < 2 or len(c) > 100:
+            raise ValueError("Title must be 2 to 100 characters")
+        return c
+
+    @field_validator("description")
+    @classmethod
+    def validate_desc(cls, value: str) -> str:
+        return value.strip()[:600]
+
+    @field_validator("category")
+    @classmethod
+    def validate_cat(cls, value: str) -> str:
+        c = value.strip().lower()
+        if c not in {"instrument", "books", "electronics", "lab_gear", "other"}:
+            return "other"
+        return c
+
+    @field_validator("listing_type")
+    @classmethod
+    def validate_ltype(cls, value: str) -> str:
+        c = value.strip().lower()
+        if c not in {"sell", "rent"}:
+            raise ValueError("listing_type must be sell or rent")
+        return c
+
+    @field_validator("price_inr")
+    @classmethod
+    def validate_price(cls, value: int) -> int:
+        if value < 0 or value > 500_000:
+            raise ValueError("price_inr must be between 0 and 500000")
+        return value
+
+    @field_validator("image_data")
+    @classmethod
+    def validate_img(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_avatar_data_url(value)

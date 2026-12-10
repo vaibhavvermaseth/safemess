@@ -1,7 +1,7 @@
 # safeMess — Feature Roadmap & Progress Tracker
 
 > **Motto:** *"Your Conversations belong to you."*
-> **Current Live Release:** `v2.8.2` (`versionCode = 34`, branch `divyansh`)
+> **Current Live Release:** `v2.9.0` (`versionCode = 35`, branch `divyansh`)
 > **Living Maintenance Rule:** Update this file—and regenerate the side-pane progress dashboard—whenever any feature is **Added**, **Fixed**, **Changed**, **Removed**, or queued in **To Add**.
 
 ---
@@ -11,29 +11,13 @@
 ### 1.1 Messaging & Intelligence
 - [ ] **Real-time Language Translation** — Translate incoming/outgoing chat messages inline in real time using **zero-knowledge on-device/local models only** (zero plaintext leaves device; removed prior `v2.7.0` ML Kit/Web Translator implementation due to runtime errors and queued for clean re-architecture).
 
-### 1.2 Student-Centric Suite
-- [ ] **Assignment & Exam Reminders in Chat** — Create shared assignment deadlines and exam countdown reminders directly inside group/1-on-1 chats.
-- [ ] **Assign Tasks to Group Members** — Delegate tasks to specific study-group members with completion tracking.
-- [ ] **Organised Notes Sharing** — Subject/topic-tagged encrypted note library inside chats instead of buried media attachments.
-- [ ] **Campus Marketplace** — Peer-to-peer board where students can **buy or rent instruments** and academic gear from fellow students.
-
-### 1.3 Data Saver & Media Quality Mode
-- [ ] **Low Data / High Data Media Toggle**:
-  - **Low Data Mode (Default):** Reduce image/file quality before encryption & send to save bandwidth and storage.
-  - **High Data Mode:** Retain original full quality for images and documents when selected.
-
-### 1.4 Convert Any Message Into…
-- [ ] **A Reminder** — Turn any message into a time-based alert/notification.
-- [ ] **A Task** — Convert any message into an actionable to-do item.
-- [ ] **A Calendar Event** — Export/create a calendar event directly from a message's date/text.
-- [ ] **A Pinned Note** — Save any message into a structured **Pinned Notes** board (expanding beyond single-thread pin banners).
-
 ---
 
 ## 2. Added (Completed & Verified Capabilities)
 
 | Version | Feature Added | Where |
 | :--- | :--- | :--- |
+| `v2.9.0` | **Hidden Chats Vault Page + Data Saver (`Low`/`High` Data) + Convert Message Into (`Reminder`/`Task`/`Calendar`/`Pinned Note`) + Student Hub & Campus Marketplace:** Typing the single Hidden Chats PIN in Search now opens a dedicated `HiddenChatsScreen` / `#hiddenChatsBackdrop` vault with zero search flicker; added `Low Data` (default) vs `High Data` media toggle; added 1-tap Convert Message Into (`Reminder`, `Task`, `Calendar Event`, `Pinned Note`); and added `student_items` + `marketplace_listings` (`/api/workspace/items`, `/api/marketplace`) for Assignment/Exam Reminders, Group Task Assignment, Organised Notes, and Buy/Rent Campus Marketplace | [db.py](../backend/db.py), [workspace.py](../backend/routers/workspace.py), [HiddenChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/HiddenChatsScreen.kt), [StudentHubSheet.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/StudentHubSheet.kt), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt), [SettingsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/SettingsScreen.kt), [app.js](../frontend/app.js) |
 | `v2.8.1` | **Group Invites (Accept/Decline), Editable Group Profile Pic, IG-Style Member Search, Dedicated Gear Settings Page & Selectable Chats (Pin / Add to Group / Secret-Code Hide / Delete):** Added pending `group_members.status` invite workflow (`POST /api/groups/{id}/invites/respond` + WS `group_invite` notifications), editable `avatar_data` group profile photo, recent-chat recommendations + live `@username` autocomplete, dedicated `SettingsScreen` opened from Gear `⚙`, and chat multi-select actions (Pin on top, Add to Group, Hide behind numeric search code, Delete) | [groups.py](../backend/routers/groups.py), [SafeMessApi.kt](../android/app/src/main/kotlin/com/safemess/app/network/SafeMessApi.kt), [SettingsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/SettingsScreen.kt), [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt), [GroupDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/GroupDialogs.kt), [app.js](../frontend/app.js) |
 | `v2.8.0` | **Nested Discord-Style Tree Groups, Group Banners (`1200×400`), Role Permissions & Moderator Audit Logs:** Added recursive `parent_group_id` tree groups (e.g., `Home > Relations / Cousins / Friends`, `Hostel > Roommates`, `GL Bajaj > Classmates / Official / DE Project / Hobby Projects`), `1200×400` group banner headers, `owner`/`admin`/`member` roles with ECDH-wrapped AES-256-GCM group keys, `post_permission` (`everyone` vs `admins_only`), `slowmode_seconds`, member mute/kick/promote/demote, moderator message deletion, and owner/admin `group_audit_logs` monitoring who sent/deleted messages | [db.py](../backend/db.py), [schemas.py](../backend/schemas.py), [groups.py](../backend/routers/groups.py), [crypto.js](../frontend/crypto.js), [app.js](../frontend/app.js), [E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt), [GroupDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/GroupDialogs.kt), [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt) |
 | `v2.7.1` | **Image Deletion Fix (`404` Media Purge):** Fixed `SafeMessApi.deleteMessage` & Web `deleteSelectedMessages` treating `404` on already-delivered/purged media rows (`is_media = 1`) cleanly as deleted, persisting `hidden_messages` + clearing `media_cache` | [SafeMessApi.kt](../android/app/src/main/kotlin/com/safemess/app/network/SafeMessApi.kt), [SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt), [app.js](../frontend/app.js) |

@@ -212,6 +212,38 @@ data class GroupAuditLogItem(
     val createdAt: String = ""
 )
 
+data class WorkspaceItem(
+    val id: Long,
+    val scopeType: String,
+    val scopeId: String,
+    val itemType: String,
+    val title: String,
+    val details: String = "",
+    val subjectTag: String = "",
+    val assignedTo: String? = null,
+    val dueAt: String? = null,
+    val completed: Boolean = false,
+    val createdBy: String = "",
+    val createdAt: String = ""
+)
+
+data class MarketplaceListing(
+    val id: Long,
+    val seller: String,
+    val sellerDisplayName: String = "",
+    val sellerHandle: String = "",
+    val title: String,
+    val description: String = "",
+    val category: String = "instrument",
+    val listingType: String = "sell",
+    val priceInr: Int = 0,
+    val rentPeriod: String = "",
+    val campus: String = "",
+    val imageData: String = "",
+    val status: String = "available",
+    val createdAt: String = ""
+)
+
 data class AppVersionInfo(
     val available: Boolean,
     val versionCode: Int,
@@ -1578,6 +1610,204 @@ class SafeMessApi {
                     )
                 }
             }
+        }
+    }
+
+    suspend fun listWorkspaceItems(
+        baseUrl: String,
+        token: String,
+        scopeType: String = "all",
+        scopeId: String = ""
+    ): List<WorkspaceItem> = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/workspace/items?scope_type=${encodeQuery(scopeType)}&scope_id=${encodeQuery(scopeId)}"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("items") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        WorkspaceItem(
+                            id = o.optLong("id", 0L),
+                            scopeType = o.optString("scope_type", "personal"),
+                            scopeId = o.optString("scope_id", ""),
+                            itemType = o.optString("item_type", "task"),
+                            title = o.optString("title", ""),
+                            details = o.optString("details", ""),
+                            subjectTag = o.optString("subject_tag", ""),
+                            assignedTo = o.optString("assigned_to", "").ifBlank { null }.takeIf { it != "null" },
+                            dueAt = o.optString("due_at", "").ifBlank { null }.takeIf { it != "null" },
+                            completed = o.optInt("completed", 0) == 1 || o.optBoolean("completed", false),
+                            createdBy = o.optString("created_by", ""),
+                            createdAt = o.optString("created_at", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun createWorkspaceItem(
+        baseUrl: String,
+        token: String,
+        scopeType: String,
+        scopeId: String,
+        itemType: String,
+        title: String,
+        details: String = "",
+        subjectTag: String = "",
+        assignedTo: String? = null,
+        dueAt: String? = null
+    ): WorkspaceItem = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("scope_type", scopeType)
+            put("scope_id", scopeId)
+            put("item_type", itemType)
+            put("title", title)
+            put("details", details)
+            put("subject_tag", subjectTag)
+            if (!assignedTo.isNullOrBlank()) put("assigned_to", assignedTo)
+            if (!dueAt.isNullOrBlank()) put("due_at", dueAt)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/workspace/items")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Create item failed (${res.code})")
+            }
+            val o = JSONObject(res.body?.string().orEmpty()).getJSONObject("item")
+            WorkspaceItem(
+                id = o.optLong("id", 0L),
+                scopeType = o.optString("scope_type", scopeType),
+                scopeId = o.optString("scope_id", scopeId),
+                itemType = o.optString("item_type", itemType),
+                title = o.optString("title", title),
+                details = o.optString("details", details),
+                subjectTag = o.optString("subject_tag", subjectTag),
+                assignedTo = o.optString("assigned_to", "").ifBlank { null }.takeIf { it != "null" },
+                dueAt = o.optString("due_at", "").ifBlank { null }.takeIf { it != "null" },
+                completed = o.optInt("completed", 0) == 1,
+                createdBy = o.optString("created_by", ""),
+                createdAt = o.optString("created_at", "")
+            )
+        }
+    }
+
+    suspend fun toggleWorkspaceItem(baseUrl: String, token: String, itemId: Long): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/workspace/items/$itemId/toggle")
+            .header("Authorization", "Bearer $token")
+            .post("".toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Toggle failed (${res.code})")
+            JSONObject(res.body?.string().orEmpty()).optBoolean("completed", false)
+        }
+    }
+
+    suspend fun deleteWorkspaceItem(baseUrl: String, token: String, itemId: Long) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/workspace/items/$itemId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful && res.code != 404) throw ApiHttpException(res.code, "Delete failed (${res.code})")
+        }
+    }
+
+    suspend fun listMarketplace(
+        baseUrl: String,
+        token: String,
+        query: String = "",
+        listingType: String = "",
+        category: String = ""
+    ): List<MarketplaceListing> = withContext(Dispatchers.IO) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/marketplace?q=${encodeQuery(query)}&listing_type=${encodeQuery(listingType)}&category=${encodeQuery(category)}"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("listings") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        MarketplaceListing(
+                            id = o.optLong("id", 0L),
+                            seller = o.optString("seller", ""),
+                            sellerDisplayName = o.optString("seller_display_name", ""),
+                            sellerHandle = o.optString("seller_handle", ""),
+                            title = o.optString("title", ""),
+                            description = o.optString("description", ""),
+                            category = o.optString("category", "instrument"),
+                            listingType = o.optString("listing_type", "sell"),
+                            priceInr = o.optInt("price_inr", 0),
+                            rentPeriod = o.optString("rent_period", ""),
+                            campus = o.optString("campus", ""),
+                            imageData = o.optString("image_data", ""),
+                            status = o.optString("status", "available"),
+                            createdAt = o.optString("created_at", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun createMarketplaceListing(
+        baseUrl: String,
+        token: String,
+        title: String,
+        description: String,
+        category: String,
+        listingType: String,
+        priceInr: Int,
+        rentPeriod: String,
+        campus: String
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("title", title)
+            put("description", description)
+            put("category", category)
+            put("listing_type", listingType)
+            put("price_inr", priceInr)
+            put("rent_period", rentPeriod)
+            put("campus", campus)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/marketplace")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Listing failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun deleteMarketplaceListing(baseUrl: String, token: String, listingId: Long) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/marketplace/$listingId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful && res.code != 404) throw ApiHttpException(res.code, "Delete listing failed (${res.code})")
         }
     }
 
