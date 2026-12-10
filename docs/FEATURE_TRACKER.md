@@ -1,7 +1,7 @@
 # safeMess — Feature Roadmap & Progress Tracker
 
 > **Motto:** *"Your Conversations belong to you."*
-> **Current Live Release:** `v2.4.1` (`versionCode = 27`, branch `divyansh`)
+> **Current Live Release:** `v2.5.0` (`versionCode = 28`, branch `divyansh`)
 > **Living Maintenance Rule:** Update this file—and regenerate the side-pane progress dashboard—whenever any feature is **Added**, **Fixed**, **Changed**, **Removed**, or queued in **To Add**.
 
 ---

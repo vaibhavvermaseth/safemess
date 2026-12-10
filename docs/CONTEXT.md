@@ -3,7 +3,7 @@
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
 > **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
-> **Last Verified Baseline:** `v2.4.1` (`versionCode = 27`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Last Verified Baseline:** `v2.5.0` (`versionCode = 28`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -63,7 +63,7 @@
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
   - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.86 MB` R8-minified APK, `1,855,019` bytes)
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 27, "version_name": "2.4.1"}`)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 28, "version_name": "2.5.0"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
 - **URL:** `https://qpmoqnamwfxqlnyjympv.supabase.co`

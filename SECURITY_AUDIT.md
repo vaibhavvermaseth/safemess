@@ -1,7 +1,7 @@
 # safeMess Security Audit, Penetration Test & Play Compliance Report (`v2.4.1`)
 
 **Audit Date:** December 10, 2026
-**Target Release:** `v2.4.1` (`versionCode = 27`, branch `divyansh`; builds on hardened `v2.4.0` baseline)
+**Target Release:** `v2.5.0` (`versionCode = 28`, branch `divyansh`; builds on hardened `v2.4.0` baseline)
 **Support & Privacy Contact:** `divyanshlabs.support@gmail.com`
 **Public Privacy Policy URL:** `https://safemess.d1vy.in/privacy` (always-on Cloudflare Worker `safemess-privacy` + backend origin route `/privacy`)
 
