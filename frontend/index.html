@@ -127,7 +127,17 @@
           <button type="button" class="filter-tab" data-filter="online">Online</button>
           <button type="button" class="filter-tab" data-filter="groups">Groups</button>
           <button type="button" class="filter-tab" id="newGroupBtn" title="Create Group or Subgroup">+ Group</button>
+          <button type="button" class="filter-tab" id="toggleChatSelectBtn" title="Select chats to Pin, Group, Hide, or Delete">Select</button>
         </div>
+      </div>
+
+      <div id="chatSelectBar" class="hidden" style="display:flex;align-items:center;gap:4px;padding:6px 10px;background:var(--accent-soft);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <span id="chatSelectCount" style="font-size:12px;font-weight:600;margin-right:auto;">0 selected</span>
+        <button id="chatSelPinBtn" type="button" class="icon-btn-sm" title="Pin / Unpin">📌</button>
+        <button id="chatSelGroupBtn" type="button" class="icon-btn-sm" title="Invite to Group">👥</button>
+        <button id="chatSelHideBtn" type="button" class="icon-btn-sm" title="Hide with Secret Code / Unhide">🔒</button>
+        <button id="chatSelDeleteBtn" type="button" class="icon-btn-sm" title="Delete selected chats" style="color:var(--danger);">🗑</button>
+        <button id="chatSelCancelBtn" type="button" class="icon-btn-sm" title="Cancel">✕</button>
       </div>
 
       <div id="userResultsList" class="conv-list">
@@ -499,7 +509,11 @@
       </div>
       <div class="modal-body" style="max-height:76vh;overflow-y:auto;">
         <div id="groupAdminSettingsWrap" class="auth-stack hidden">
-          <div class="drawer-section-label">Group Settings &amp; Banner</div>
+          <div class="drawer-section-label">Group Profile Photo, Settings &amp; Banner</div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+            <div id="groupAvatarPreview" class="conv-avatar" style="width:44px;height:44px;flex-shrink:0;">G</div>
+            <button id="editGroupAvatarBtn" type="button" class="btn-secondary" style="flex:1;">Edit Group Profile Photo</button>
+          </div>
           <input id="editGroupNameInput" type="text" placeholder="Group name" maxlength="60" />
           <input id="editGroupDescInput" type="text" placeholder="Description" maxlength="240" />
           <select id="editGroupPermSelect" class="drawer-select">
@@ -516,15 +530,16 @@
           <input id="editGroupBannerInput" type="file" accept="image/*" />
           <button id="saveGroupSettingsBtn" type="button" class="btn-primary">Save Settings</button>
           <div class="modal-divider"></div>
-          <div class="drawer-section-label">Add Member or Create Subgroup</div>
+          <div class="drawer-section-label">Invite Member or Create Subgroup</div>
           <div class="search-wrap" style="margin-bottom:6px;">
-            <input id="addGroupMemberInput" type="text" placeholder="@username to add" autocomplete="off" />
+            <input id="addGroupMemberInput" type="text" placeholder="Search @username to invite" autocomplete="off" />
             <select id="addGroupMemberRoleSelect" class="drawer-select" style="width:auto;">
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
-            <button id="addGroupMemberBtn" type="button" class="btn-primary" style="padding:4px 10px;">Add</button>
+            <button id="addGroupMemberBtn" type="button" class="btn-primary" style="padding:4px 10px;">Invite</button>
           </div>
+          <div id="groupCandidateSuggestions" class="auth-stack" style="max-height:160px;overflow-y:auto;margin-bottom:6px;"></div>
           <button id="createSubgroupFromManageBtn" type="button" class="btn-secondary">+ Create Subgroup Inside This Group</button>
           <div class="modal-divider"></div>
         </div>

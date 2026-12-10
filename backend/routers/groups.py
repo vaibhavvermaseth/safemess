@@ -19,6 +19,7 @@ from schemas import (
     CreateGroupRequest,
     MuteGroupMemberRequest,
     ReactRequest,
+    RespondGroupInviteRequest,
     SendGroupMessageRequest,
     UpdateGroupRequest,
     UpdateGroupRoleRequest,
@@ -50,12 +51,12 @@ def _log_group_audit(
 def _require_group_member(conn, group_id: int, username: str) -> dict:
     row = conn.execute(
         """
-        SELECT gm.group_id, gm.username, gm.role, gm.wrapped_group_key, gm.wrap_iv,
+        SELECT gm.group_id, gm.username, gm.role, gm.status, gm.wrapped_group_key, gm.wrap_iv,
                gm.wrapped_by, gm.muted_until, g.owner, g.name, g.post_permission,
                g.slowmode_seconds, g.parent_group_id
         FROM group_members gm
         JOIN groups g ON g.id = gm.group_id
-        WHERE gm.group_id = ? AND gm.username = ?
+        WHERE gm.group_id = ? AND gm.username = ? AND gm.status = 'active'
         """,
         (group_id, username),
     ).fetchone()
@@ -68,6 +69,7 @@ def _serialize_group_message(row) -> dict:
     return {
         "id": row["id"],
         "group_id": row["group_id"],
+        "recipient": f"group:{row['group_id']}",
         "sender": row["sender"],
         "ciphertext": row["ciphertext"],
         "iv": row["iv"],
@@ -84,7 +86,10 @@ def _serialize_group_message(row) -> dict:
 def _group_member_usernames(conn, group_id: int) -> list[str]:
     return [
         r["username"]
-        for r in conn.execute("SELECT username FROM group_members WHERE group_id = ?", (group_id,)).fetchall()
+        for r in conn.execute(
+            "SELECT username FROM group_members WHERE group_id = ? AND status = 'active'",
+            (group_id,),
+        ).fetchall()
     ]
 
 
@@ -99,18 +104,32 @@ def list_my_groups(authorization: Optional[str] = Header(default=None)) -> dict:
                    g.banner_data, g.avatar_data, g.post_permission, g.slowmode_seconds, g.created_at,
                    gm.role AS my_role, gm.wrapped_group_key, gm.wrap_iv, gm.wrapped_by,
                    u.public_key AS wrapped_by_public_key,
-                   (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count
+                   (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id AND gm2.status = 'active') AS member_count
             FROM groups g
             JOIN group_members gm ON gm.group_id = g.id
             LEFT JOIN users u ON u.username = gm.wrapped_by
-            WHERE gm.username = ?
+            WHERE gm.username = ? AND gm.status = 'active'
             ORDER BY COALESCE(g.parent_group_id, 0) ASC, LOWER(g.name) ASC, g.id ASC
+            """,
+            (current_user,),
+        ).fetchall()
+        invite_rows = conn.execute(
+            """
+            SELECT g.id, g.name, g.description, g.category, g.parent_group_id, g.owner,
+                   g.banner_data, g.avatar_data, g.post_permission, g.slowmode_seconds, g.created_at,
+                   gm.role AS my_role, gm.wrapped_by AS invited_by,
+                   u.display_name AS inviter_display_name, u.avatar AS inviter_avatar
+            FROM groups g
+            JOIN group_members gm ON gm.group_id = g.id
+            LEFT JOIN users u ON u.username = gm.wrapped_by
+            WHERE gm.username = ? AND gm.status = 'pending'
+            ORDER BY gm.joined_at DESC, g.id DESC
             """,
             (current_user,),
         ).fetchall()
     finally:
         conn.close()
-    return {"groups": [dict(r) for r in rows]}
+    return {"groups": [dict(r) for r in rows], "invites": [dict(r) for r in invite_rows]}
 
 
 @router.post("/api/groups")
@@ -204,12 +223,14 @@ def get_group_detail(
         ).fetchone()
         members = conn.execute(
             """
-            SELECT gm.username, gm.role, gm.muted_until, gm.joined_at,
+            SELECT gm.username, gm.role, gm.status, gm.muted_until, gm.joined_at,
                    u.handle, u.display_name, u.avatar, u.public_key
             FROM group_members gm
             JOIN users u ON u.username = gm.username
             WHERE gm.group_id = ?
-            ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, LOWER(gm.username) ASC
+            ORDER BY CASE gm.status WHEN 'active' THEN 0 ELSE 1 END,
+                     CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+                     LOWER(gm.username) ASC
             """,
             (group_id,),
         ).fetchall()
@@ -218,7 +239,7 @@ def get_group_detail(
             SELECT g.id, g.name, g.category, g.post_permission
             FROM groups g
             JOIN group_members gm ON gm.group_id = g.id
-            WHERE g.parent_group_id = ? AND gm.username = ?
+            WHERE g.parent_group_id = ? AND gm.username = ? AND gm.status = 'active'
             ORDER BY LOWER(g.name) ASC
             """,
             (group_id, current_user),
@@ -324,21 +345,82 @@ async def add_group_member(
             raise HTTPException(status_code=404, detail="User not found")
         target_username = target_row["username"]
 
+        existing = conn.execute(
+            "SELECT status FROM group_members WHERE group_id = ? AND username = ?",
+            (group_id, target_username),
+        ).fetchone()
+        if existing is not None and existing["status"] == "active":
+            raise HTTPException(status_code=409, detail="User is already a member of this group")
+
         with conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO group_members (
-                    group_id, username, role, wrapped_group_key, wrap_iv, wrapped_by
+                    group_id, username, role, status, wrapped_group_key, wrap_iv, wrapped_by
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'pending', ?, ?, ?)
                 """,
                 (group_id, target_username, payload.role, payload.wrapped_group_key, payload.wrap_iv, current_user),
             )
-            _log_group_audit(conn, group_id, "member_added", current_user, target_user=target_username, details=f"role={payload.role}")
+            _log_group_audit(conn, group_id, "member_invited", current_user, target_user=target_username, details=f"role={payload.role}")
     finally:
         conn.close()
-    await manager.send_personal_json(target_username, {"type": "group_updated", "group_id": group_id})
-    return {"status": "ok", "username": target_username, "role": payload.role}
+    await manager.send_personal_json(
+        target_username,
+        {
+            "type": "group_invite",
+            "group_id": group_id,
+            "group_name": membership["name"],
+            "invited_by": current_user,
+            "role": payload.role,
+        },
+    )
+    return {"status": "ok", "username": target_username, "role": payload.role, "invite_status": "pending"}
+
+
+@router.post("/api/groups/{group_id:int}/invites/respond")
+async def respond_to_group_invite(
+    group_id: int,
+    payload: RespondGroupInviteRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        invite = conn.execute(
+            """
+            SELECT gm.role, g.name
+            FROM group_members gm
+            JOIN groups g ON g.id = gm.group_id
+            WHERE gm.group_id = ? AND gm.username = ? AND gm.status = 'pending'
+            """,
+            (group_id, current_user),
+        ).fetchone()
+        if invite is None:
+            raise HTTPException(status_code=404, detail="Pending group invite not found")
+        with conn:
+            if payload.accept:
+                conn.execute(
+                    """
+                    UPDATE group_members
+                    SET status = 'active', joined_at = CURRENT_TIMESTAMP
+                    WHERE group_id = ? AND username = ?
+                    """,
+                    (group_id, current_user),
+                )
+                _log_group_audit(conn, group_id, "invite_accepted", current_user)
+            else:
+                conn.execute(
+                    "DELETE FROM group_members WHERE group_id = ? AND username = ? AND status = 'pending'",
+                    (group_id, current_user),
+                )
+                _log_group_audit(conn, group_id, "invite_rejected", current_user)
+        members = _group_member_usernames(conn, group_id)
+    finally:
+        conn.close()
+    for member_user in members:
+        await manager.send_personal_json(member_user, {"type": "group_updated", "group_id": group_id})
+    return {"status": "ok", "accepted": payload.accept, "group_id": group_id}
 
 
 @router.put("/api/groups/{group_id:int}/members/{username}/role")

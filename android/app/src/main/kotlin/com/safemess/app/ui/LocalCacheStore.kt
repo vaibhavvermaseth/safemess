@@ -211,6 +211,12 @@ internal class LocalCacheStore(context: Context) {
         runCatching { directoryCacheFileFor(owner).delete() }
     }
 
+    fun clearChatCache(user1: String, user2: String) {
+        if (user1.isBlank() || user2.isBlank()) return
+        runCatching { chatCacheFileFor(user1, user2).delete() }
+        runCatching { mediaCacheDirFor(user1, user2).deleteRecursively() }
+    }
+
     fun saveBubbleToMediaCache(user1: String, user2: String, bubble: ChatBubble) {
         if (bubble.mediaKind == null || bubble.mediaBase64.isNullOrBlank() || bubble.iv.isBlank()) return
         runCatching {

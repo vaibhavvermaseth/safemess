@@ -6,8 +6,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +42,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -72,9 +76,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.safemess.app.network.GroupInviteItem
 import com.safemess.app.network.GroupSummary
 import com.safemess.app.network.UserSummary
 import com.safemess.app.ui.ChatPreview
@@ -85,11 +91,12 @@ import com.safemess.app.ui.components.DeliveryTickIcon
 import com.safemess.app.ui.components.formatShortTimestamp
 import com.safemess.app.ui.theme.LocalMessengerColors
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsScreen(
     state: SafeMessUiState,
     onOpenMenu: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onRetryConnection: () -> Unit,
@@ -99,11 +106,23 @@ fun ChatsScreen(
     onSelectGroup: (Long) -> Unit = {},
     onToggleGroupExpanded: (Long) -> Unit = {},
     onOpenCreateGroup: (Long?, String) -> Unit = { _, _ -> },
-    onPickAvatar: () -> Unit = {},
+    onDeleteGroup: (Long) -> Unit = {},
+    onRespondGroupInvite: (Long, Boolean) -> Unit = { _, _ -> },
+    onTogglePinChats: (Set<String>) -> Unit = {},
+    onHideChatsWithCode: (Set<String>, String) -> Unit = { _, _ -> },
+    onUnhideChats: (Set<String>) -> Unit = {},
+    onDeleteSelectedChats: (Set<String>) -> Unit = {},
+    onInviteUsersToGroup: (Long, Set<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var showAddHandleSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedPeers by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showHideCodeDialog by remember { mutableStateOf(false) }
+    var hideCodeDraft by remember { mutableStateOf("") }
+    var showAddToGroupDialog by remember { mutableStateOf(false) }
+    var pendingDeleteGroupId by remember { mutableStateOf<Long?>(null) }
+
     val listState = rememberLazyListState()
     val fabExpanded by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 }
@@ -111,13 +130,31 @@ fun ChatsScreen(
     val colors = LocalMessengerColors.current
     val searchFocusRequester = remember { FocusRequester() }
 
+    val trimmedQuery = state.searchQuery.trim()
+    val visibleUsers = remember(state.users, state.hiddenChats, state.pinnedChats, trimmedQuery) {
+        state.users
+            .filter { u ->
+                val secretCode = state.hiddenChats[u.username]
+                if (secretCode != null) {
+                    trimmedQuery.isNotEmpty() && trimmedQuery == secretCode
+                } else {
+                    true
+                }
+            }
+            .sortedByDescending { it.username in state.pinnedChats }
+    }
+
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) searchFocusRequester.requestFocus()
     }
 
-    BackHandler(enabled = searchExpanded) {
-        searchExpanded = false
-        if (state.searchQuery.isNotEmpty()) onSearchChange("")
+    BackHandler(enabled = selectedPeers.isNotEmpty() || searchExpanded) {
+        if (selectedPeers.isNotEmpty()) {
+            selectedPeers = emptySet()
+        } else {
+            searchExpanded = false
+            if (state.searchQuery.isNotEmpty()) onSearchChange("")
+        }
     }
 
     Box(
@@ -127,21 +164,81 @@ fun ChatsScreen(
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Material You + Google Messages / Telegram top search pill bar
+            // Material You + Google Messages / Telegram top search pill bar (or multi-select bar)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .heightIn(min = 50.dp)
-                ) {
+                if (selectedPeers.isNotEmpty()) {
+                    val allRevealedHidden = selectedPeers.all { it in state.hiddenChats }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .heightIn(min = 50.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp)
+                        ) {
+                            IconButton(onClick = { selectedPeers = emptySet() }) {
+                                Icon(SafeMessIcons.Close, contentDescription = "Cancel selection")
+                            }
+                            Text(
+                                text = "${selectedPeers.size}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    onTogglePinChats(selectedPeers)
+                                    selectedPeers = emptySet()
+                                }
+                            ) {
+                                Icon(SafeMessIcons.PushPin, contentDescription = "Pin or unpin")
+                            }
+                            IconButton(onClick = { showAddToGroupDialog = true }) {
+                                Icon(SafeMessIcons.Add, contentDescription = "Add to group")
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (allRevealedHidden) {
+                                        onUnhideChats(selectedPeers)
+                                        selectedPeers = emptySet()
+                                    } else {
+                                        hideCodeDraft = ""
+                                        showHideCodeDialog = true
+                                    }
+                                }
+                            ) {
+                                Icon(SafeMessIcons.VisibilityOff, contentDescription = if (allRevealedHidden) "Unhide" else "Hide with code")
+                            }
+                            IconButton(
+                                onClick = {
+                                    onDeleteSelectedChats(selectedPeers)
+                                    selectedPeers = emptySet()
+                                }
+                            ) {
+                                Icon(SafeMessIcons.Delete, contentDescription = "Delete selected chats", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .heightIn(min = 50.dp)
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -239,21 +336,19 @@ fun ChatsScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onPickAvatar)
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                AvatarCircle(
-                                    username = state.username,
-                                    avatarDataUrl = state.avatar,
-                                    size = 32.dp
+                                Icon(
+                                    imageVector = SafeMessIcons.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -295,7 +390,7 @@ fun ChatsScreen(
                 }
             }
 
-            if (state.users.isEmpty() && state.groups.isEmpty()) {
+            if (visibleUsers.isEmpty() && state.groups.isEmpty() && state.groupInvites.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -366,6 +461,56 @@ fun ChatsScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (state.groupInvites.isNotEmpty()) {
+                            item(key = "invites_hdr") {
+                                Text(
+                                    text = "GROUP INVITES (${state.groupInvites.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                            }
+                            items(state.groupInvites, key = { "inv_${it.id}" }) { inv ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        AvatarCircle(
+                                            username = inv.name,
+                                            avatarDataUrl = inv.avatarData,
+                                            size = 42.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = inv.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "Invited by @${inv.invitedBy}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                        TextButton(onClick = { onRespondGroupInvite(inv.id, false) }) {
+                                            Text("Decline", color = MaterialTheme.colorScheme.error)
+                                        }
+                                        Button(onClick = { onRespondGroupInvite(inv.id, true) }) {
+                                            Text("Accept")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (state.groups.isNotEmpty()) {
                             item(key = "groups_hdr") {
                                 Row(
@@ -394,7 +539,7 @@ fun ChatsScreen(
                                         .clickable { onSelectGroup(node.group.id) }
                                         .padding(
                                             start = (12 + node.depth * 20).dp,
-                                            end = 12.dp,
+                                            end = 8.dp,
                                             top = 8.dp,
                                             bottom = 8.dp
                                         )
@@ -407,7 +552,13 @@ fun ChatsScreen(
                                             .clickable(enabled = node.hasChildren) { onToggleGroupExpanded(node.group.id) }
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    AvatarCircle(
+                                        username = node.group.name,
+                                        avatarDataUrl = node.group.avatarData,
+                                        size = 38.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = node.group.name + if (node.group.postPermission == "admins_only") " 🔒" else "",
@@ -427,17 +578,40 @@ fun ChatsScreen(
                                             Text("+ Sub")
                                         }
                                     }
+                                    if (node.group.myRole == "owner") {
+                                        IconButton(onClick = { pendingDeleteGroupId = node.group.id }) {
+                                            Icon(
+                                                imageVector = SafeMessIcons.Delete,
+                                                contentDescription = "Delete group",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                        items(state.users, key = { it.username }) { user ->
+                        items(visibleUsers, key = { it.username }) { user ->
                             val preview = state.chatPreviews[user.username]
+                            val isSelected = user.username in selectedPeers
                             ConversationListRow(
                                 user = user,
                                 myUsername = state.username,
                                 preview = preview,
                                 dividerColor = colors.hairlineDivider,
-                                onClick = { onSelectUser(user.username) }
+                                isPinned = user.username in state.pinnedChats,
+                                isHidden = user.username in state.hiddenChats,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectedPeers.isNotEmpty()) {
+                                        selectedPeers = if (isSelected) selectedPeers - user.username else selectedPeers + user.username
+                                    } else {
+                                        onSelectUser(user.username)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedPeers = if (isSelected) selectedPeers - user.username else selectedPeers + user.username
+                                }
                             )
                         }
                     }
@@ -466,6 +640,105 @@ fun ChatsScreen(
         )
     }
 
+    if (showHideCodeDialog) {
+        AlertDialog(
+            onDismissRequest = { showHideCodeDialog = false },
+            title = { Text("Hide Chat(s) with Secret Code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Hidden chats disappear from your list and only appear when you type this exact digit code into Search chats.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = hideCodeDraft,
+                        onValueChange = { ch -> hideCodeDraft = ch.filter { it.isDigit() }.take(12) },
+                        label = { Text("Secret digit code (2–12 digits)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onHideChatsWithCode(selectedPeers, hideCodeDraft)
+                        showHideCodeDialog = false
+                        selectedPeers = emptySet()
+                    },
+                    enabled = hideCodeDraft.length >= 2
+                ) {
+                    Text("Hide")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHideCodeDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAddToGroupDialog) {
+        val adminGroups = state.groups.filter { it.myRole == "owner" || it.myRole == "admin" }
+        AlertDialog(
+            onDismissRequest = { showAddToGroupDialog = false },
+            title = { Text("Invite Selected to Group") },
+            text = {
+                if (adminGroups.isEmpty()) {
+                    Text("You need to be Owner or Admin of a group first.")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        adminGroups.forEach { g ->
+                            OutlinedButton(
+                                onClick = {
+                                    onInviteUsersToGroup(g.id, selectedPeers)
+                                    showAddToGroupDialog = false
+                                    selectedPeers = emptySet()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(g.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAddToGroupDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (pendingDeleteGroupId != null) {
+        val gId = pendingDeleteGroupId!!
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGroupId = null },
+            title = { Text("Delete Group?") },
+            text = { Text("This deletes the group and any nested subgroups for all members.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteGroup(gId)
+                        pendingDeleteGroupId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGroupId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showAddHandleSheet) {
         AddByHandleBottomSheet(
             myHandle = state.myHandle.ifBlank { state.username },
@@ -479,19 +752,31 @@ fun ChatsScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationListRow(
     user: UserSummary,
     myUsername: String,
     preview: ChatPreview?,
     dividerColor: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit
+    isPinned: Boolean = false,
+    isHidden: Boolean = false,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     val colors = LocalMessengerColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else Color.Transparent
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Row(
             modifier = Modifier
@@ -520,8 +805,12 @@ private fun ConversationListRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val handleLabel = user.handle.ifBlank { user.username }
+                    val prefix = buildString {
+                        if (isPinned) append("📌 ")
+                        if (isHidden) append("🔒 ")
+                    }
                     Text(
-                        text = if (user.displayName.isNotBlank()) "${user.displayName} (@$handleLabel)" else "@$handleLabel",
+                        text = prefix + if (user.displayName.isNotBlank()) "${user.displayName} (@$handleLabel)" else "@$handleLabel",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,

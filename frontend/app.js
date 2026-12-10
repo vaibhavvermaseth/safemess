@@ -80,11 +80,17 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     messages: [],
     allUsers: [],
     groups: [],
+    groupInvites: [],
     activeGroup: null,
     activeGroupKey: null,
     activeGroupRawBytes: null,
     activeGroupMembers: [],
     expandedGroupIds: new Set(),
+    editingGroupId: null,
+    chatSelectMode: false,
+    selectedChats: new Set(),
+    pinnedChats: new Set(),
+    hiddenChats: {},
     sidebarFilter: "all",
     threadSearchQuery: "",
     showOnlineStatus: true,
@@ -191,6 +197,17 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const addGroupMemberInput = document.getElementById("addGroupMemberInput");
   const addGroupMemberRoleSelect = document.getElementById("addGroupMemberRoleSelect");
   const addGroupMemberBtn = document.getElementById("addGroupMemberBtn");
+  const editGroupAvatarBtn = document.getElementById("editGroupAvatarBtn");
+  const groupAvatarPreview = document.getElementById("groupAvatarPreview");
+  const groupCandidateSuggestions = document.getElementById("groupCandidateSuggestions");
+  const toggleChatSelectBtn = document.getElementById("toggleChatSelectBtn");
+  const chatSelectBar = document.getElementById("chatSelectBar");
+  const chatSelectCount = document.getElementById("chatSelectCount");
+  const chatSelPinBtn = document.getElementById("chatSelPinBtn");
+  const chatSelGroupBtn = document.getElementById("chatSelGroupBtn");
+  const chatSelHideBtn = document.getElementById("chatSelHideBtn");
+  const chatSelDeleteBtn = document.getElementById("chatSelDeleteBtn");
+  const chatSelCancelBtn = document.getElementById("chatSelCancelBtn");
   const createSubgroupFromManageBtn = document.getElementById("createSubgroupFromManageBtn");
   const groupMemberCountEl = document.getElementById("groupMemberCountEl");
   const groupMembersList = document.getElementById("groupMembersList");
@@ -1530,9 +1547,86 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
+  function loadChatPrefs() {
+    if (!state.username) return;
+    try {
+      const p = JSON.parse(localStorage.getItem(`safemess_pinned_${state.username}`) || "[]");
+      state.pinnedChats = new Set(Array.isArray(p) ? p : []);
+    } catch { state.pinnedChats = new Set(); }
+    try {
+      const h = JSON.parse(localStorage.getItem(`safemess_hidden_${state.username}`) || "{}");
+      state.hiddenChats = h && typeof h === "object" ? h : {};
+    } catch { state.hiddenChats = {}; }
+  }
+
+  function saveChatPrefs() {
+    if (!state.username) return;
+    localStorage.setItem(`safemess_pinned_${state.username}`, JSON.stringify([...state.pinnedChats]));
+    localStorage.setItem(`safemess_hidden_${state.username}`, JSON.stringify(state.hiddenChats));
+  }
+
+  function updateChatSelectBar() {
+    if (!chatSelectBar) return;
+    chatSelectBar.classList.toggle("hidden", !state.chatSelectMode);
+    if (chatSelectCount) chatSelectCount.textContent = `${state.selectedChats.size} selected`;
+  }
+
   function renderUserResults(users) {
     state.allUsers = users;
+    loadChatPrefs();
     userResultsList.innerHTML = "";
+
+    if (state.groupInvites.length) {
+      const invHead = document.createElement("div");
+      invHead.className = "drawer-section-label";
+      invHead.style.padding = "6px 10px 2px";
+      invHead.textContent = `Group Invites (${state.groupInvites.length})`;
+      userResultsList.appendChild(invHead);
+
+      for (const inv of state.groupInvites) {
+        const card = document.createElement("div");
+        card.className = "user-item";
+        card.style.flexDirection = "column";
+        card.style.alignItems = "stretch";
+        card.style.gap = "6px";
+        const top = document.createElement("div");
+        top.textContent = `${inv.name} · Invited by @${inv.invited_by}`;
+        top.style.fontSize = "12px";
+        top.style.fontWeight = "600";
+        const btns = document.createElement("div");
+        btns.style.display = "flex";
+        btns.style.gap = "6px";
+        const acc = document.createElement("button");
+        acc.type = "button";
+        acc.className = "btn-primary";
+        acc.style.flex = "1";
+        acc.textContent = "Accept";
+        acc.addEventListener("click", async () => {
+          const r = await fetch(`${state.backendUrl}/api/groups/${inv.id}/invites/respond`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+            body: JSON.stringify({ accept: true }),
+          });
+          if (r.ok) { await loadGroups(); showToast(`Joined ${inv.name}`); }
+        });
+        const dec = document.createElement("button");
+        dec.type = "button";
+        dec.className = "btn-secondary";
+        dec.style.flex = "1";
+        dec.textContent = "Decline";
+        dec.addEventListener("click", async () => {
+          const r = await fetch(`${state.backendUrl}/api/groups/${inv.id}/invites/respond`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+            body: JSON.stringify({ accept: false }),
+          });
+          if (r.ok) { await loadGroups(); showToast("Invite declined"); }
+        });
+        btns.append(acc, dec);
+        card.append(top, btns);
+        userResultsList.appendChild(card);
+      }
+    }
 
     if (state.groups.length && (state.sidebarFilter === "groups" || state.sidebarFilter === "all")) {
       const grpHead = document.createElement("div");
@@ -1561,11 +1655,18 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       return;
     }
 
-    const filtered = state.sidebarFilter === "online" ? users.filter((u) => u.online) : users;
+    const q = userSearchInput.value.trim();
+    const filtered = users
+      .filter((u) => {
+        const code = state.hiddenChats[u.username];
+        if (code) return q && q === code;
+        return state.sidebarFilter === "online" ? u.online : true;
+      })
+      .sort((a, b) => Number(state.pinnedChats.has(b.username)) - Number(state.pinnedChats.has(a.username)));
     if (!filtered.length) {
       const empty = document.createElement("div");
       empty.className = "empty-list";
-      empty.textContent = userSearchInput.value.trim() ? "No matching people." : "No other users yet.";
+      empty.textContent = q ? "No matching people." : "No other users yet.";
       userResultsList.appendChild(empty);
       return;
     }
@@ -1573,7 +1674,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     for (const user of filtered) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `user-item${user.username === state.recipient ? " active" : ""}`;
+      const isSel = state.selectedChats.has(user.username);
+      btn.className = `user-item${user.username === state.recipient ? " active" : ""}${isSel ? " selected-chat" : ""}`;
+      if (isSel) btn.style.outline = "2px solid var(--accent)";
 
       const left = document.createElement("div");
       left.className = "user-left";
@@ -1583,7 +1686,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       const nameSpan = document.createElement("span");
       nameSpan.className = "user-name-txt";
       const h = user.handle || user.username;
-      nameSpan.textContent = user.display_name ? `${user.display_name} (@${h})` : `@${h}`;
+      const pinPrefix = state.pinnedChats.has(user.username) ? "📌 " : "";
+      const hidPrefix = state.hiddenChats[user.username] ? "🔒 " : "";
+      nameSpan.textContent = `${pinPrefix}${hidPrefix}` + (user.display_name ? `${user.display_name} (@${h})` : `@${h}`);
       left.appendChild(av);
       left.appendChild(nameSpan);
 
@@ -1591,7 +1696,16 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       dot.className = `status-dot${user.online ? " online" : ""}`;
       btn.appendChild(left);
       btn.appendChild(dot);
-      btn.addEventListener("click", () => selectRecipientAndLoadChat(user.username));
+      btn.addEventListener("click", () => {
+        if (state.chatSelectMode) {
+          if (state.selectedChats.has(user.username)) state.selectedChats.delete(user.username);
+          else state.selectedChats.add(user.username);
+          updateChatSelectBar();
+          renderUserResults(state.allUsers);
+        } else {
+          selectRecipientAndLoadChat(user.username);
+        }
+      });
       userResultsList.appendChild(btn);
     }
   }
@@ -2036,6 +2150,26 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     const dataUrl = outCanvas.toDataURL("image/jpeg", 0.84);
     avatarEditorBackdrop.classList.add("hidden");
 
+    if (avatarEditorState.targetMode === "group" && state.editingGroupId) {
+      try {
+        const res = await fetch(`${state.backendUrl}/api/groups/${state.editingGroupId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ avatar_data: dataUrl }),
+        });
+        if (!res.ok) throw new Error("Failed to save group photo");
+        if (groupAvatarPreview) setSqAvatar(groupAvatarPreview, state.activeGroup?.name || "G", dataUrl);
+        await loadGroups();
+        if (state.activeGroup && state.activeGroup.id === state.editingGroupId) {
+          await openGroupChat(state.editingGroupId);
+        }
+        showToast("Group profile photo updated");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+      return;
+    }
+
     if (avatarEditorState.targetMode === "signup" || !state.token) {
       state.pendingSignupAvatar = dataUrl;
       setSqAvatar(authAvatarPreview, usernameInput.value || "U", dataUrl);
@@ -2462,6 +2596,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         if (state.activeGroup && Number(msg.group_id) === Number(state.activeGroup.id)) {
           openGroupChat(state.activeGroup.id);
         }
+        return;
+      }
+
+      if (msg.type === "group_invite") {
+        loadGroups();
+        showToast(`Group invite from @${msg.invited_by}: ${msg.group_name}`);
         return;
       }
 
@@ -4095,6 +4235,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       if (!res.ok) return;
       const data = await res.json();
       state.groups = Array.isArray(data.groups) ? data.groups : [];
+      state.groupInvites = Array.isArray(data.invites) ? data.invites : [];
       state.groups.forEach((g) => {
         if (!g.parent_group_id) state.expandedGroupIds.add(g.id);
       });
@@ -4233,6 +4374,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     leaveGroupBtn?.classList.toggle("hidden", isOwner);
 
     if (isMod) {
+      if (groupAvatarPreview) setSqAvatar(groupAvatarPreview, grp.name || "G", grp.avatar_data || "");
       editGroupNameInput.value = grp.name || "";
       editGroupDescInput.value = grp.description || "";
       editGroupPermSelect.value = grp.post_permission || "everyone";
@@ -4242,6 +4384,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       if (addGroupMemberRoleSelect) {
         addGroupMemberRoleSelect.querySelector('option[value="admin"]').disabled = !isOwner;
       }
+      renderGroupCandidateSuggestions("");
     }
 
     if (groupMemberCountEl) groupMemberCountEl.textContent = String(state.activeGroupMembers.length);
@@ -4369,15 +4512,14 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   });
 
-  addGroupMemberBtn?.addEventListener("click", async () => {
+  async function inviteUserToGroup(uname) {
     const grp = state.activeGroup;
-    const uname = normalizeHandle(addGroupMemberInput.value);
     if (!grp || !uname || !state.activeGroupRawBytes) return;
     try {
       const pkRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(uname)}/public-key`, {
         headers: { Authorization: `Bearer ${state.token}` },
       });
-      if (!pkRes.ok) throw new Error("Add user as a contact first or check @username");
+      if (!pkRes.ok) throw new Error("Could not fetch user public key");
       const pkData = await pkRes.json();
       const { wrapped_group_key, wrap_iv } = await wrapGroupKeyForPeer(
         state.keyPair.privateKey,
@@ -4396,15 +4538,163 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(d.detail || "Could not add member");
+        throw new Error(d.detail || "Could not invite member");
       }
       addGroupMemberInput.value = "";
       await openGroupChat(grp.id);
       await openGroupManageModal();
-      showToast(`Added @${uname}`);
+      showToast(`Invited @${uname}`);
     } catch (err) {
       showBanner(err.message, "error");
     }
+  }
+
+  async function renderGroupCandidateSuggestions(query) {
+    if (!groupCandidateSuggestions) return;
+    const cleaned = String(query || "").trim().replace(/^@/, "").toLowerCase();
+    const existing = new Set((state.activeGroupMembers || []).map((m) => m.username));
+    let candidates = (state.allUsers || []).filter(
+      (u) => u.username !== state.username && !existing.has(u.username) &&
+        (!cleaned || u.username.includes(cleaned) || (u.handle || "").includes(cleaned) || (u.display_name || "").toLowerCase().includes(cleaned))
+    );
+    if (cleaned) {
+      try {
+        const r = await fetch(`${state.backendUrl}/api/users/search?q=${encodeURIComponent(cleaned)}`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (r.ok) {
+          const data = await r.json();
+          const seen = new Set(candidates.map((c) => c.username));
+          for (const u of (data.users || [])) {
+            if (u.username !== state.username && !existing.has(u.username) && !seen.has(u.username)) {
+              candidates.push(u);
+              seen.add(u.username);
+            }
+          }
+        }
+      } catch {}
+    }
+    groupCandidateSuggestions.innerHTML = "";
+    for (const c of candidates.slice(0, 6)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-secondary";
+      btn.style.textAlign = "left";
+      btn.textContent = `+ Invite @${c.handle || c.username}${c.display_name ? ` (${c.display_name})` : ""}`;
+      btn.addEventListener("click", () => inviteUserToGroup(c.username));
+      groupCandidateSuggestions.appendChild(btn);
+    }
+  }
+
+  addGroupMemberInput?.addEventListener("input", () => {
+    renderGroupCandidateSuggestions(addGroupMemberInput.value);
+  });
+
+  editGroupAvatarBtn?.addEventListener("click", () => {
+    if (!state.activeGroup) return;
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/*";
+    picker.onchange = () => {
+      const file = picker.files?.[0];
+      if (file) {
+        state.editingGroupId = state.activeGroup.id;
+        openAvatarEditor(file, "group");
+      }
+    };
+    picker.click();
+  });
+
+  addGroupMemberBtn?.addEventListener("click", async () => {
+    const uname = normalizeHandle(addGroupMemberInput.value);
+    await inviteUserToGroup(uname);
+  });
+
+  toggleChatSelectBtn?.addEventListener("click", () => {
+    state.chatSelectMode = !state.chatSelectMode;
+    if (!state.chatSelectMode) state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+  });
+
+  chatSelCancelBtn?.addEventListener("click", () => {
+    state.chatSelectMode = false;
+    state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+  });
+
+  chatSelPinBtn?.addEventListener("click", () => {
+    if (!state.selectedChats.size) return;
+    const allPinned = [...state.selectedChats].every((u) => state.pinnedChats.has(u));
+    for (const u of state.selectedChats) {
+      if (allPinned) state.pinnedChats.delete(u);
+      else state.pinnedChats.add(u);
+    }
+    saveChatPrefs();
+    state.chatSelectMode = false;
+    state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+  });
+
+  chatSelHideBtn?.addEventListener("click", () => {
+    if (!state.selectedChats.size) return;
+    const allHidden = [...state.selectedChats].every((u) => Boolean(state.hiddenChats[u]));
+    if (allHidden) {
+      for (const u of state.selectedChats) delete state.hiddenChats[u];
+      showToast("Chat(s) unhidden");
+    } else {
+      const code = (window.prompt("Enter a numeric secret code (2-12 digits) to hide selected chats. Search this code to reveal them:") || "").replace(/\D/g, "").slice(0, 12);
+      if (code.length < 2) return showBanner("Code must be at least 2 digits.", "error");
+      for (const u of state.selectedChats) state.hiddenChats[u] = code;
+      showToast(`Hidden! Search ${code} to reveal.`);
+    }
+    saveChatPrefs();
+    state.chatSelectMode = false;
+    state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+  });
+
+  chatSelDeleteBtn?.addEventListener("click", () => {
+    if (!state.selectedChats.size) return;
+    for (const u of state.selectedChats) {
+      state.pinnedChats.delete(u);
+      delete state.hiddenChats[u];
+      if (state.recipient === u) {
+        state.recipient = "";
+        state.messages = [];
+        renderMessages();
+      }
+    }
+    saveChatPrefs();
+    state.allUsers = state.allUsers.filter((u) => !state.selectedChats.has(u.username));
+    state.chatSelectMode = false;
+    state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+    showToast("Selected chats removed");
+  });
+
+  chatSelGroupBtn?.addEventListener("click", async () => {
+    if (!state.selectedChats.size) return;
+    const adminGroups = (state.groups || []).filter((g) => g.my_role === "owner" || g.my_role === "admin");
+    if (!adminGroups.length) return showBanner("Create or admin a group first.", "error");
+    const listStr = adminGroups.map((g, i) => `${i + 1}. ${g.name}`).join("\n");
+    const pick = Number(window.prompt(`Enter group number to invite selected chats:\n${listStr}`) || "0");
+    const grp = adminGroups[pick - 1];
+    if (!grp) return;
+    const prev = state.activeGroup;
+    await openGroupChat(grp.id);
+    for (const u of [...state.selectedChats]) {
+      await inviteUserToGroup(u);
+    }
+    state.chatSelectMode = false;
+    state.selectedChats.clear();
+    updateChatSelectBar();
+    renderUserResults(state.allUsers);
+    if (prev && prev.id !== grp.id) await openGroupChat(prev.id);
   });
 
   leaveGroupBtn?.addEventListener("click", async () => {

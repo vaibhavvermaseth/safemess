@@ -169,11 +169,32 @@ data class GroupSummary(
 data class GroupMemberItem(
     val username: String,
     val role: String,
+    val status: String = "active",
     val mutedUntil: String? = null,
     val handle: String = "",
     val displayName: String = "",
     val avatar: String = "",
     val publicKey: String = ""
+)
+
+data class GroupInviteItem(
+    val id: Long,
+    val name: String,
+    val description: String = "",
+    val category: String = "general",
+    val parentGroupId: Long? = null,
+    val owner: String = "",
+    val bannerData: String = "",
+    val avatarData: String = "",
+    val myRole: String = "member",
+    val invitedBy: String = "",
+    val inviterDisplayName: String = "",
+    val inviterAvatar: String = ""
+)
+
+data class GroupListResult(
+    val groups: List<GroupSummary>,
+    val invites: List<GroupInviteItem>
 )
 
 data class GroupDetailResult(
@@ -214,6 +235,7 @@ sealed class WsEvent {
     data class GroupMessagePinned(val groupId: Long, val id: Long, val pinned: Boolean) : WsEvent()
     data class GroupMessageReaction(val groupId: Long, val id: Long, val reactions: Map<String, List<String>>) : WsEvent()
     data class GroupUpdated(val groupId: Long) : WsEvent()
+    data class GroupInvite(val groupId: Long, val groupName: String, val invitedBy: String, val role: String) : WsEvent()
 }
 
 class SafeMessApi {
@@ -1039,8 +1061,8 @@ class SafeMessApi {
 
     private fun parseWireMessage(obj: JSONObject): WireMessage = WireMessage(
         id = obj.optLong("id", 0L),
-        sender = obj.getString("sender"),
-        recipient = obj.getString("recipient"),
+        sender = obj.optString("sender", ""),
+        recipient = obj.optString("recipient", ""),
         ciphertext = obj.getString("ciphertext"),
         iv = obj.getString("iv"),
         edited = obj.optBoolean("edited", false),
@@ -1210,20 +1232,65 @@ class SafeMessApi {
         createdAt = obj.optString("created_at", "")
     )
 
-    suspend fun listGroups(baseUrl: String, token: String): List<GroupSummary> = withContext(Dispatchers.IO) {
+    suspend fun listGroupsWithInvites(baseUrl: String, token: String): GroupListResult = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}/api/groups")
             .header("Authorization", "Bearer $token")
             .get()
             .build()
         client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) return@withContext emptyList()
-            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("groups") ?: return@withContext emptyList()
-            buildList {
-                for (i in 0 until arr.length()) add(parseGroupSummary(arr.getJSONObject(i)))
+            if (!res.isSuccessful) return@withContext GroupListResult(emptyList(), emptyList())
+            val root = JSONObject(res.body?.string().orEmpty())
+            val arr = root.optJSONArray("groups")
+            val groups = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) add(parseGroupSummary(arr.getJSONObject(i)))
+                }
+            }
+            val invArr = root.optJSONArray("invites")
+            val invites = buildList {
+                if (invArr != null) {
+                    for (i in 0 until invArr.length()) {
+                        val o = invArr.getJSONObject(i)
+                        add(
+                            GroupInviteItem(
+                                id = o.optLong("id", 0L),
+                                name = o.optString("name", ""),
+                                description = o.optString("description", ""),
+                                category = o.optString("category", "general"),
+                                parentGroupId = if (o.isNull("parent_group_id")) null else o.optLong("parent_group_id", 0L).takeIf { it > 0L },
+                                owner = o.optString("owner", ""),
+                                bannerData = o.optString("banner_data", ""),
+                                avatarData = o.optString("avatar_data", ""),
+                                myRole = o.optString("my_role", "member"),
+                                invitedBy = o.optString("invited_by", ""),
+                                inviterDisplayName = o.optString("inviter_display_name", ""),
+                                inviterAvatar = o.optString("inviter_avatar", "")
+                            )
+                        )
+                    }
+                }
+            }
+            GroupListResult(groups = groups, invites = invites)
+        }
+    }
+
+    suspend fun respondGroupInvite(baseUrl: String, token: String, groupId: Long, accept: Boolean) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().put("accept", accept)
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/invites/respond")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Invite response failed (${res.code})")
             }
         }
     }
+
+    suspend fun listGroups(baseUrl: String, token: String): List<GroupSummary> = listGroupsWithInvites(baseUrl, token).groups
 
     suspend fun createGroup(
         baseUrl: String,
@@ -1283,6 +1350,7 @@ class SafeMessApi {
                             GroupMemberItem(
                                 username = m.optString("username", ""),
                                 role = m.optString("role", "member"),
+                                status = m.optString("status", "active"),
                                 mutedUntil = m.optString("muted_until", "").ifBlank { null }.takeIf { it != "null" },
                                 handle = m.optString("handle", ""),
                                 displayName = m.optString("display_name", ""),
@@ -1305,7 +1373,8 @@ class SafeMessApi {
         description: String?,
         postPermission: String?,
         slowmodeSeconds: Int?,
-        bannerData: String?
+        bannerData: String?,
+        avatarData: String? = null
     ) = withContext(Dispatchers.IO) {
         val bodyJson = JSONObject().apply {
             if (name != null) put("name", name)
@@ -1313,6 +1382,7 @@ class SafeMessApi {
             if (postPermission != null) put("post_permission", postPermission)
             if (slowmodeSeconds != null) put("slowmode_seconds", slowmodeSeconds)
             if (bannerData != null) put("banner_data", bannerData)
+            if (avatarData != null) put("avatar_data", avatarData)
         }
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId")
@@ -1733,6 +1803,14 @@ class SafeMessApi {
                         )
                         "group_updated" -> onEvent(
                             WsEvent.GroupUpdated(groupId = obj.optLong("group_id", 0L))
+                        )
+                        "group_invite" -> onEvent(
+                            WsEvent.GroupInvite(
+                                groupId = obj.optLong("group_id", 0L),
+                                groupName = obj.optString("group_name", "Group"),
+                                invitedBy = obj.optString("invited_by", ""),
+                                role = obj.optString("role", "member")
+                            )
                         )
                         "scheduled_sent" -> {
                             val msgObj = obj.optJSONObject("message")

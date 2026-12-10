@@ -3,6 +3,7 @@ package com.safemess.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -28,20 +30,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.safemess.app.network.GroupAuditLogItem
 import com.safemess.app.network.GroupMemberItem
 import com.safemess.app.network.GroupSummary
+import com.safemess.app.network.UserSummary
+import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.formatLocalDateTime
 import com.safemess.app.ui.theme.LocalMessengerColors
 
@@ -136,8 +143,11 @@ fun GroupManageSheet(
     group: GroupSummary,
     members: List<GroupMemberItem>,
     auditLogs: List<GroupAuditLogItem>,
+    candidateResults: List<UserSummary>,
     myUsername: String,
     onWillOpenPicker: () -> Unit,
+    onEditGroupAvatar: (GroupSummary) -> Unit,
+    onSearchCandidates: (String) -> Unit,
     onSaveSettings: (name: String, desc: String, postPerm: String?, slowmode: Int, bannerUri: Uri?) -> Unit,
     onAddMember: (username: String, role: String) -> Unit,
     onSetRole: (username: String, role: String) -> Unit,
@@ -159,6 +169,10 @@ fun GroupManageSheet(
     var addHandleDraft by remember { mutableStateOf("") }
     var addRoleDraft by remember { mutableStateOf("member") }
 
+    LaunchedEffect(group.id, members.size) {
+        onSearchCandidates(addHandleDraft)
+    }
+
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) bannerUri = uri
     }
@@ -177,11 +191,33 @@ fun GroupManageSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "${group.name} (${group.myRole.uppercase()})",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AvatarCircle(
+                    username = group.name,
+                    avatarDataUrl = group.avatarData,
+                    size = 52.dp,
+                    modifier = if (isMod) Modifier.clickable { onEditGroupAvatar(group) } else Modifier
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${group.name} (${group.myRole.uppercase()})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isMod) {
+                        Text(
+                            text = "Tap photo to edit group profile pic",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { onEditGroupAvatar(group) }
+                        )
+                    }
+                }
+            }
 
             if (isMod) {
                 OutlinedTextField(
@@ -232,12 +268,15 @@ fun GroupManageSheet(
                 }
 
                 HorizontalDivider(color = colors.hairlineDivider)
-                Text("Add Member or Subgroup", style = MaterialTheme.typography.titleSmall)
+                Text("Invite Member or Create Subgroup", style = MaterialTheme.typography.titleSmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = addHandleDraft,
-                        onValueChange = { addHandleDraft = it },
-                        label = { Text("@username") },
+                        onValueChange = {
+                            addHandleDraft = it
+                            onSearchCandidates(it)
+                        },
+                        label = { Text("Search @username to invite") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
@@ -247,10 +286,64 @@ fun GroupManageSheet(
                             if (addHandleDraft.isNotBlank()) {
                                 onAddMember(addHandleDraft, addRoleDraft)
                                 addHandleDraft = ""
+                                onSearchCandidates("")
                             }
                         }
                     ) {
-                        Text("Add")
+                        Text("Invite")
+                    }
+                }
+                if (candidateResults.isNotEmpty()) {
+                    Text(
+                        text = if (addHandleDraft.isBlank()) "Recommended (recent chats & contacts)" else "Matching @usernames",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        candidateResults.take(6).forEach { cand ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onAddMember(cand.username, addRoleDraft)
+                                        addHandleDraft = ""
+                                        onSearchCandidates("")
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    AvatarCircle(
+                                        username = cand.displayName.ifBlank { cand.username },
+                                        avatarDataUrl = cand.avatar,
+                                        size = 34.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cand.displayName.ifBlank { "@${cand.handle.ifBlank { cand.username }}" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "@${cand.handle.ifBlank { cand.username }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Text(
+                                        text = "Invite",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 if (isOwner) {
@@ -279,8 +372,9 @@ fun GroupManageSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val pendingSuffix = if (m.status == "pending") " · PENDING INVITE" else ""
                         Text(
-                            text = "@${m.handle.ifBlank { m.username }} · ${m.role.uppercase()}",
+                            text = "@${m.handle.ifBlank { m.username }} · ${m.role.uppercase()}$pendingSuffix",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )

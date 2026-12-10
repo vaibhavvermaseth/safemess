@@ -85,16 +85,10 @@ fun DrawerMenuContent(
     state: SafeMessUiState,
     isDark: Boolean,
     onToggleTheme: (ThemeMode) -> Unit,
-    onToggleNotifications: (Boolean) -> Unit,
-    onPickAvatar: () -> Unit,
     onAllChats: () -> Unit,
-    onOpenAccountSecurity: () -> Unit,
-    onOpenChangePassword: () -> Unit,
+    onOpenSettings: () -> Unit,
     onLockNow: () -> Unit = {},
-    onCheckUpdates: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onCopyHandle: () -> Unit,
-    onLogout: () -> Unit
+    onCopyHandle: () -> Unit
 ) {
     val colors = LocalMessengerColors.current
 
@@ -127,11 +121,6 @@ fun DrawerMenuContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(32.dp))
-                            .clickable(onClick = onPickAvatar)
-                    ) {
                         AvatarCircle(
                             username = state.username,
                             avatarDataUrl = state.avatar,
@@ -139,7 +128,6 @@ fun DrawerMenuContent(
                             showOnlineDot = state.wsConnected,
                             onlineDotCutoutColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
-                    }
 
                     IconButton(
                         onClick = {
@@ -199,24 +187,10 @@ fun DrawerMenuContent(
                 modifier = Modifier.padding(itemPadding)
             )
             NavigationDrawerItem(
-                label = { Text("Change profile photo") },
-                selected = false,
-                onClick = onPickAvatar,
-                icon = { Icon(SafeMessIcons.Image, contentDescription = null) },
-                modifier = Modifier.padding(itemPadding)
-            )
-            NavigationDrawerItem(
-                label = { Text("@Username, Keys & Security") },
-                selected = false,
-                onClick = onOpenAccountSecurity,
-                icon = { Icon(SafeMessIcons.VerifiedUser, contentDescription = null) },
-                modifier = Modifier.padding(itemPadding)
-            )
-            NavigationDrawerItem(
-                label = { Text("Change password") },
-                selected = false,
-                onClick = onOpenChangePassword,
-                icon = { Icon(SafeMessIcons.Key, contentDescription = null) },
+                label = { Text("Settings") },
+                selected = state.screen == AppScreen.SETTINGS,
+                onClick = onOpenSettings,
+                icon = { Icon(SafeMessIcons.Settings, contentDescription = null) },
                 modifier = Modifier.padding(itemPadding)
             )
             if (state.appLockEnabled) {
@@ -228,119 +202,14 @@ fun DrawerMenuContent(
                     modifier = Modifier.padding(itemPadding)
                 )
             }
-            if (BuildConfig.ENABLE_IN_APP_OTA) {
-                NavigationDrawerItem(
-                    label = { Text("Check for updates") },
-                    selected = false,
-                    onClick = onCheckUpdates,
-                    icon = { Icon(SafeMessIcons.Download, contentDescription = null) },
-                    badge = {
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    modifier = Modifier.padding(itemPadding)
-                )
-            }
-            NavigationDrawerItem(
-                label = { Text("Privacy Policy") },
-                selected = false,
-                onClick = onOpenPrivacy,
-                icon = { Icon(SafeMessIcons.Info, contentDescription = null) },
-                modifier = Modifier.padding(itemPadding)
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = "safeMess v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             )
-
-            HorizontalDivider(
-                color = colors.hairlineDivider,
-                modifier = Modifier.padding(vertical = 8.dp, horizontal = 16.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleNotifications(!state.notificationsEnabled) }
-                    .padding(horizontal = 28.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = SafeMessIcons.Notifications,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Notifications",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = state.notificationsEnabled,
-                    onCheckedChange = onToggleNotifications
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Theme",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val modes = listOf(
-                        ThemeMode.SYSTEM to "Auto",
-                        ThemeMode.LIGHT to "Light",
-                        ThemeMode.DARK to "Dark"
-                    )
-                    modes.forEachIndexed { idx, (mode, label) ->
-                        SegmentedButton(
-                            selected = state.themeMode == mode,
-                            onClick = { onToggleTheme(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size)
-                        ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-            }
-
-            HorizontalDivider(
-                color = colors.hairlineDivider,
-                modifier = Modifier.padding(vertical = 8.dp, horizontal = 16.dp)
-            )
-
-            NavigationDrawerItem(
-                label = {
-                    Text(
-                        text = "Log out",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                },
-                selected = false,
-                onClick = onLogout,
-                icon = {
-                    Icon(
-                        SafeMessIcons.Logout,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                },
-                modifier = Modifier
-                    .padding(NavigationDrawerItemDefaults.ItemPadding)
-                    .padding(bottom = 12.dp)
-            )
+        }
         }
     }
 }

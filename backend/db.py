@@ -347,6 +347,7 @@ def init_db() -> None:
                     group_id INTEGER NOT NULL,
                     username TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'member',
+                    status TEXT NOT NULL DEFAULT 'active',
                     wrapped_group_key TEXT NOT NULL,
                     wrap_iv TEXT NOT NULL,
                     wrapped_by TEXT NOT NULL,
@@ -356,6 +357,9 @@ def init_db() -> None:
                 )
                 """
             )
+            gm_cols = {row["name"] for row in conn.execute("PRAGMA table_info(group_members)").fetchall()}
+            if "status" not in gm_cols:
+                conn.execute("ALTER TABLE group_members ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members (username)"
             )

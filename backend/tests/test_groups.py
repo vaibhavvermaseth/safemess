@@ -35,7 +35,7 @@ def test_nested_tree_groups_roles_permissions_and_audit(client: TestClient):
     root_id = root_res.json()["group"]["id"]
     assert root_res.json()["group"]["my_role"] == "owner"
 
-    # 2. Add member and admin to root
+    # 2. Invite member and admin to root (status starts as pending until accepted)
     assert client.post(
         f"/api/groups/{root_id}/members",
         json={"username": "grp.member", "wrapped_group_key": VALID_WRAPPED_KEY, "wrap_iv": VALID_IV, "role": "member"},
@@ -44,6 +44,28 @@ def test_nested_tree_groups_roles_permissions_and_audit(client: TestClient):
     assert client.post(
         f"/api/groups/{root_id}/members",
         json={"username": "grp.admin", "wrapped_group_key": VALID_WRAPPED_KEY, "wrap_iv": VALID_IV, "role": "admin"},
+        headers=h_owner,
+    ).status_code == 200
+
+    # Pending invitee sees invite in /api/groups -> invites and cannot send until accepted
+    inv_res = client.get("/api/groups", headers=h_member)
+    assert inv_res.status_code == 200
+    assert len(inv_res.json()["invites"]) == 1
+    assert inv_res.json()["invites"][0]["id"] == root_id
+    assert client.post(
+        f"/api/groups/{root_id}/messages",
+        json={"ciphertext": VALID_CT, "iv": VALID_IV},
+        headers=h_member,
+    ).status_code == 403
+
+    # Accept invites for member and admin
+    assert client.post(f"/api/groups/{root_id}/invites/respond", json={"accept": True}, headers=h_member).status_code == 200
+    assert client.post(f"/api/groups/{root_id}/invites/respond", json={"accept": True}, headers=h_admin).status_code == 200
+
+    # Update group avatar_data (profile pic)
+    assert client.put(
+        f"/api/groups/{root_id}",
+        json={"avatar_data": VALID_BANNER},
         headers=h_owner,
     ).status_code == 200
 
@@ -76,12 +98,13 @@ def test_nested_tree_groups_roles_permissions_and_audit(client: TestClient):
     sub_id = sub_res.json()["group"]["id"]
     assert sub_res.json()["group"]["parent_group_id"] == root_id
 
-    # Add member to subgroup; verify admins_only blocks member posting
+    # Invite member to subgroup, accept, and verify admins_only blocks member posting
     assert client.post(
         f"/api/groups/{sub_id}/members",
         json={"username": "grp.member", "wrapped_group_key": VALID_WRAPPED_KEY, "wrap_iv": VALID_IV, "role": "member"},
         headers=h_admin,
     ).status_code == 200
+    assert client.post(f"/api/groups/{sub_id}/invites/respond", json={"accept": True}, headers=h_member).status_code == 200
     assert client.post(
         f"/api/groups/{sub_id}/messages",
         json={"ciphertext": VALID_CT, "iv": VALID_IV},
@@ -95,6 +118,7 @@ def test_nested_tree_groups_roles_permissions_and_audit(client: TestClient):
         headers=h_member,
     )
     assert m_send.status_code == 200
+    assert m_send.json()["message"]["recipient"] == f"group:{root_id}"
     msg_id = m_send.json()["message"]["id"]
 
     o_send = client.post(

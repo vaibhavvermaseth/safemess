@@ -616,3 +616,7 @@ class SendGroupMessageRequest(BaseModel):
         if value < 1 or value > 2_592_000:
             raise ValueError("Invalid expires_in_seconds")
         return value
+
+
+class RespondGroupInviteRequest(BaseModel):
+    accept: bool

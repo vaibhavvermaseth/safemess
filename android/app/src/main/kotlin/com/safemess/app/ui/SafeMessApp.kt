@@ -64,7 +64,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.safemess.app.BuildConfig
 import com.safemess.app.ui.components.AvatarEditorDialog
-import com.safemess.app.ui.screens.AccountSecuritySheet
 import com.safemess.app.ui.screens.AppLockOverlay
 import com.safemess.app.ui.screens.AuthScreen
 import com.safemess.app.ui.screens.ChangePasswordDialog
@@ -74,6 +73,7 @@ import com.safemess.app.ui.screens.CreateGroupDialog
 import com.safemess.app.ui.screens.DrawerMenuContent
 import com.safemess.app.ui.screens.GroupManageSheet
 import com.safemess.app.ui.screens.MessageInfoBottomSheet
+import com.safemess.app.ui.screens.SettingsScreen
 import com.safemess.app.ui.screens.UpdateAvailableDialog
 import com.safemess.app.ui.theme.SafeMessTheme
 import kotlinx.coroutines.launch
@@ -95,12 +95,12 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     val context = LocalContext.current
 
     var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var showAccountSecuritySheet by remember { mutableStateOf(false) }
     var createGroupTarget by remember { mutableStateOf<Pair<Long?, String>?>(null) }
     var showGroupManageSheet by remember { mutableStateOf(false) }
     var snackbarIsError by remember { mutableStateOf(false) }
     var pendingAvatarUriToEdit by remember { mutableStateOf<Uri?>(null) }
     var avatarEditForSignup by remember { mutableStateOf(false) }
+    var avatarEditGroupId by remember { mutableStateOf<Long?>(null) }
     var pendingSignupAvatar by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -110,7 +110,15 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     }
 
     val openAvatarPicker: (Boolean) -> Unit = { forSignup ->
+        avatarEditGroupId = null
         avatarEditForSignup = forSignup
+        vm.suppressNextAppLock()
+        imagePicker.launch("image/*")
+    }
+
+    val openGroupAvatarPicker: (Long) -> Unit = { groupId ->
+        avatarEditGroupId = groupId
+        avatarEditForSignup = false
         vm.suppressNextAppLock()
         imagePicker.launch("image/*")
     }
@@ -175,7 +183,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
 
     LaunchedEffect(state.isAppLocked) {
         if (state.isAppLocked) {
-            showAccountSecuritySheet = false
             showChangePasswordDialog = false
             if (drawerState.isOpen) drawerState.close()
         }
@@ -224,41 +231,21 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                         state = state,
                         isDark = isDark,
                         onToggleTheme = vm::setThemeMode,
-                        onToggleNotifications = vm::setNotificationsEnabled,
-                        onPickAvatar = {
-                            openAvatarPicker(false)
-                            scope.launch { drawerState.close() }
-                        },
                         onAllChats = {
                             if (state.screen == AppScreen.CHAT) vm.backToPeople()
+                            else if (state.screen == AppScreen.SETTINGS) vm.closeSettings()
                             scope.launch { drawerState.close() }
                         },
-                        onOpenAccountSecurity = {
+                        onOpenSettings = {
                             vm.refreshBlockedUsers(silent = true)
-                            showAccountSecuritySheet = true
-                            scope.launch { drawerState.close() }
-                        },
-                        onOpenChangePassword = {
-                            showChangePasswordDialog = true
+                            vm.openSettings()
                             scope.launch { drawerState.close() }
                         },
                         onLockNow = {
                             scope.launch { drawerState.close() }
                             vm.lockAppNow()
                         },
-                        onCheckUpdates = {
-                            vm.checkForUpdates(manual = true)
-                            scope.launch { drawerState.close() }
-                        },
-                        onOpenPrivacy = {
-                            openPrivacyPolicy()
-                            scope.launch { drawerState.close() }
-                        },
-                        onCopyHandle = { copyOwnHandle() },
-                        onLogout = {
-                            vm.logout()
-                            scope.launch { drawerState.close() }
-                        }
+                        onCopyHandle = { copyOwnHandle() }
                     )
                 }
             }
@@ -388,6 +375,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             AppScreen.PEOPLE -> ChatsScreen(
                                 state = state,
                                 onOpenMenu = { scope.launch { drawerState.open() } },
+                                onOpenSettings = {
+                                    vm.refreshBlockedUsers(silent = true)
+                                    vm.openSettings()
+                                },
                                 onSearchChange = vm::updateSearchQuery,
                                 onRefresh = { vm.refreshUsers(silent = false) },
                                 onRetryConnection = vm::retryConnection,
@@ -397,7 +388,39 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onSelectGroup = vm::openGroupConversation,
                                 onToggleGroupExpanded = vm::toggleGroupExpanded,
                                 onOpenCreateGroup = { pid, pname -> createGroupTarget = pid to pname },
-                                onPickAvatar = { openAvatarPicker(false) }
+                                onDeleteGroup = vm::deleteGroupById,
+                                onRespondGroupInvite = vm::respondToGroupInvite,
+                                onTogglePinChats = vm::togglePinChats,
+                                onHideChatsWithCode = vm::hideChatsWithCode,
+                                onUnhideChats = vm::unhideChats,
+                                onDeleteSelectedChats = vm::deleteSelectedChats,
+                                onInviteUsersToGroup = vm::inviteUsersToGroup
+                            )
+
+                            AppScreen.SETTINGS -> SettingsScreen(
+                                state = state,
+                                onBack = vm::closeSettings,
+                                onPickAvatar = { openAvatarPicker(false) },
+                                onSaveProfile = vm::updateHandleProfile,
+                                onSaveServerUrl = vm::updateServerUrl,
+                                onOpenChangePassword = { showChangePasswordDialog = true },
+                                onLinkGoogle = vm::linkGoogleAccount,
+                                onUnlinkGoogle = vm::unlinkGoogleAccount,
+                                onToggleOnlinePrivacy = vm::setShowOnlineStatus,
+                                onEnableAppLock = vm::enableAppLock,
+                                onToggleBiometricLock = vm::setBiometricLockEnabled,
+                                onDisableAppLock = vm::disableAppLock,
+                                onToggleNotifications = vm::setNotificationsEnabled,
+                                onToggleTheme = vm::setThemeMode,
+                                onCheckUsername = vm::checkUsernameAvailability,
+                                onUnblockUser = vm::unblockPeer,
+                                onCheckUpdates = { vm.checkForUpdates(manual = true) },
+                                onOpenPrivacy = openPrivacyPolicy,
+                                onOpenDeleteAccountPage = openDeleteAccountPortal,
+                                onCopyHandle = { copyOwnHandle() },
+                                onLogout = vm::logout,
+                                onLogoutAll = vm::logoutAllSessions,
+                                onDeleteAccount = vm::deleteAccount
                             )
 
                             AppScreen.CHAT -> ChatScreen(
@@ -438,35 +461,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             }
         }
 
-        if (showAccountSecuritySheet) {
-            AccountSecuritySheet(
-                state = state,
-                onPickAvatar = { openAvatarPicker(false) },
-                onSaveProfile = vm::updateHandleProfile,
-                onSaveServerUrl = vm::updateServerUrl,
-                onLinkGoogle = vm::linkGoogleAccount,
-                onUnlinkGoogle = vm::unlinkGoogleAccount,
-                onToggleOnlinePrivacy = vm::setShowOnlineStatus,
-                onEnableAppLock = vm::enableAppLock,
-                onToggleBiometricLock = vm::setBiometricLockEnabled,
-                onDisableAppLock = vm::disableAppLock,
-                onCheckUsername = vm::checkUsernameAvailability,
-                onUnblockUser = vm::unblockPeer,
-                onLogoutAll = {
-                    vm.logoutAllSessions()
-                    showAccountSecuritySheet = false
-                },
-                onDeleteAccount = { pw ->
-                    vm.deleteAccount(pw)
-                    showAccountSecuritySheet = false
-                },
-                onOpenPrivacy = openPrivacyPolicy,
-                onOpenDeleteAccountPage = openDeleteAccountPortal,
-                onCopyHandle = { copyOwnHandle() },
-                onDismiss = { showAccountSecuritySheet = false }
-            )
-        }
-
         createGroupTarget?.let { (pid, pname) ->
             CreateGroupDialog(
                 parentGroupId = pid,
@@ -486,8 +480,11 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                     group = grp,
                     members = state.activeGroupMembers,
                     auditLogs = state.groupAuditLogs,
+                    candidateResults = state.groupCandidateResults,
                     myUsername = state.username,
                     onWillOpenPicker = vm::suppressNextAppLock,
+                    onEditGroupAvatar = { g -> openGroupAvatarPicker(g.id) },
+                    onSearchCandidates = vm::searchGroupCandidates,
                     onSaveSettings = { n, d, perm, slow, bUri ->
                         vm.updateActiveGroupSettings(n, d, perm, slow, bUri)
                     },
@@ -540,7 +537,11 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onDismiss = { pendingAvatarUriToEdit = null },
                 onApply = { dataUrl ->
                     pendingAvatarUriToEdit = null
-                    if (avatarEditForSignup || state.screen == AppScreen.AUTH) {
+                    val grpId = avatarEditGroupId
+                    avatarEditGroupId = null
+                    if (grpId != null) {
+                        vm.updateGroupAvatarData(grpId, dataUrl)
+                    } else if (avatarEditForSignup || state.screen == AppScreen.AUTH) {
                         pendingSignupAvatar = dataUrl
                     } else {
                         vm.updateProfilePictureDataUrl(dataUrl)
