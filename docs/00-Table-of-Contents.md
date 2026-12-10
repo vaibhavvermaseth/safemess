@@ -17,8 +17,8 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 1](./01-The-Big-Picture.md)** | **The Big Picture & Architecture** | How the four parts of safeMess (Web, Android, FastAPI Backend, Dev Admin) fit together, what "Zero-Knowledge" means, and what happens the moment you tap Send. |
 | **[Chapter 2](./02-Cryptography-and-Security.md)** | **How Messages Are Secured (E2EE Deep Dive)** | ECDH `P-256` key exchange, `AES-256-GCM` encryption, fresh 12-byte IVs, key fingerprints, Argon2id password hashing, brute-force lockouts, expiring/revocable sessions, encrypted private-key cloud backup, and Android Keystore `SecurePrefs`. |
 | **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `blocked_users`, `user_reports`, `auth_failures`, `security_audit_logs`), SQLite WAL mode + covering indexes, `@username` handles, IDOR/block/rate-limit enforcement, `GZipMiddleware`, CSP/HSTS/CORS headers, self-service account deletion, store-and-forward media deletion (`is_media`), 5 GB / 10 GB caps, and OTA update APIs. |
-| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism ES-module UI (`app.js`, `crypto.js`, `storage.js`, `utils.js`), browser `Web Crypto API`, `sharedKeyCache`, `IndexedDB` v4 (`keypairs` + `media_cache` + `users_cache`), client-side photo compression, `@username` live checks, Block/Report controls, XSS/MIME hardening, and web account deletion. |
-| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `LocalCacheStore` (`chat_cache`, `media_cache`, `directory_cache`), 12 MiB `ImageBitmapCache`, `peerCryptoCache`, shared `OkHttpClient` pool, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
+| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Unified Material You Sapphire & Obsidian Slate ES-module UI (`app.js`, `crypto.js`, `storage.js`, `utils.js`), browser `Web Crypto API`, `sharedKeyCache`, `IndexedDB` v5 (`keypairs`, `media_cache`, `users_cache`, `hidden_messages`), multi-select (1 vs 2+ actions), photo/video viewer lightbox, Canvas avatar crop/rotate/adjust editor, client-side photo compression, `@username` live checks, Block/Report controls, XSS/MIME hardening, and web account deletion. |
+| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `LocalCacheStore` (`chat_cache`, `media_cache`, `directory_cache`, `hidden_messages`), 12 MiB `ImageBitmapCache`, `peerCryptoCache`, `MediaViewerDialog`, `AvatarEditorDialog`, multi-select animations, shared `OkHttpClient` pool, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
 | **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.1`). |
@@ -44,8 +44,8 @@ safeMess/
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)
-│   ├── style.css            # Claymorphism styles & Dark/Light theme tokens
-│   ├── app.js, crypto.js, storage.js, utils.js # ES-module WebCrypto, IndexedDB & WebSocket client
+│   ├── style.css            # Unified Material You Sapphire & Obsidian Slate styles
+│   ├── app.js, crypto.js, storage.js, utils.js # ES-module WebCrypto, IndexedDB v5, multi-select, viewer & avatar editor
 │   ├── privacy.html         # Public Privacy Policy (divyanshlabs.support@gmail.com)
 │   └── delete-account.*     # Self-service Web Account Deletion portal (CSP compliant)
 ├── android/
@@ -62,7 +62,7 @@ safeMess/
 │               ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
 │               ├── network/SafeMessApi.kt               # OkHttp REST/shared ConnectionPool + WebSocket + Supabase relay
 │               ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications
-│               └── ui/                                  # Compose screens, ViewModel, LocalCacheStore, ImageBitmapCache, media helpers & theme
+│               └── ui/                                  # Compose screens, ViewModel, LocalCacheStore, ImageBitmapCache, MediaViewerDialog, AvatarEditorDialog & theme
 ├── dev-admin/
 │   ├── main.py              # Local-only admin server (127.0.0.1:8001)
 │   └── index.html           # Storage bars, per-user consumption, DB vacuum, security audit logs

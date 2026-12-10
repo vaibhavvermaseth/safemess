@@ -9,17 +9,22 @@ import {
   wrapPrivateKey,
 } from "./crypto.js";
 import {
+  addHiddenMessageKeys,
   deleteStoredKeyPair,
   loadCachedMediaForPair,
   loadChatCache,
+  loadHiddenMessageKeys,
   loadStoredKeyPair,
   loadUsersCache,
+  removeCachedMediaByIdsOrIvs,
   saveCachedMedia,
   saveChatCache,
   saveStoredKeyPair,
   saveUsersCache,
 } from "./storage.js";
 import {
+  avatarColorFor,
+  base64ToUint8Array,
   buildWsUrl,
   detectBackendUrl,
   formatBytes,
@@ -30,6 +35,7 @@ import {
   safeAttachmentDataUrl,
   safeDownloadName,
   safeImageDataUrl,
+  safeVideoMime,
 } from "./utils.js";
 
 const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
@@ -69,6 +75,13 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     allUsers: [],
     sidebarFilter: "all",
     threadSearchQuery: "",
+    selectedMsgKeys: new Set(),
+    hiddenMsgKeys: new Set(),
+    newAnimatedKeys: new Set(),
+    pendingSignupAvatar: "",
+    avatarPickTarget: "profile",
+    mediaGallery: [],
+    viewerIndex: 0,
     typingTimer: null,
     peerTypingTimer: null,
     notificationsEnabled: localStorage.getItem("safemess_notifications") === "true",
@@ -93,6 +106,11 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   const railAvatarBtn = document.getElementById("railAvatarBtn");
   const railAvatarText = document.getElementById("railAvatarText");
+  const sidebarMyAvatarBtn = document.getElementById("sidebarMyAvatarBtn");
+  const sidebarMyAvatarText = document.getElementById("sidebarMyAvatarText");
+  const authAvatarPickBtn = document.getElementById("authAvatarPickBtn");
+  const authAvatarPreview = document.getElementById("authAvatarPreview");
+  const authAvatarStatus = document.getElementById("authAvatarStatus");
   const openPaletteBtn = document.getElementById("openPaletteBtn");
   const openSettingsBtn = document.getElementById("openSettingsBtn");
   const themeToggleBtn = document.getElementById("themeToggleBtn");
@@ -113,7 +131,16 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const peerSubStatus = document.getElementById("peerSubStatus");
   const sharedSecretPill = document.getElementById("sharedSecretPill");
   const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
+  const toggleSelectModeBtn = document.getElementById("toggleSelectModeBtn");
   const toggleDrawerBtn = document.getElementById("toggleDrawerBtn");
+  const threadHeader = document.getElementById("threadHeader");
+  const selectionBar = document.getElementById("selectionBar");
+  const clearSelectionBtn = document.getElementById("clearSelectionBtn");
+  const selectionCountLabel = document.getElementById("selectionCountLabel");
+  const selectAllMsgsBtn = document.getElementById("selectAllMsgsBtn");
+  const selInfoBtn = document.getElementById("selInfoBtn");
+  const selEditBtn = document.getElementById("selEditBtn");
+  const selDeleteBtn = document.getElementById("selDeleteBtn");
   const statusBanner = document.getElementById("statusBanner");
   const threadSearchBar = document.getElementById("threadSearchBar");
   const threadSearchInput = document.getElementById("threadSearchInput");
@@ -157,7 +184,30 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const closeSettingsBtn = document.getElementById("closeSettingsBtn");
   const settingsUsername = document.getElementById("settingsUsername");
   const avatarFileInput = document.getElementById("avatarFileInput");
+  const settingsAvatarBtn = document.getElementById("settingsAvatarBtn");
+  const settingsAvatarPreview = document.getElementById("settingsAvatarPreview");
   const changeAvatarBtn = document.getElementById("changeAvatarBtn");
+  const mediaViewerBackdrop = document.getElementById("mediaViewerBackdrop");
+  const viewerTitle = document.getElementById("viewerTitle");
+  const viewerMeta = document.getElementById("viewerMeta");
+  const viewerZoomBtn = document.getElementById("viewerZoomBtn");
+  const viewerDownloadLink = document.getElementById("viewerDownloadLink");
+  const closeMediaViewerBtn = document.getElementById("closeMediaViewerBtn");
+  const viewerPrevBtn = document.getElementById("viewerPrevBtn");
+  const viewerContent = document.getElementById("viewerContent");
+  const viewerNextBtn = document.getElementById("viewerNextBtn");
+  const avatarEditorBackdrop = document.getElementById("avatarEditorBackdrop");
+  const closeAvatarEditorBtn = document.getElementById("closeAvatarEditorBtn");
+  const avatarEditorCanvas = document.getElementById("avatarEditorCanvas");
+  const avatarRotLeftBtn = document.getElementById("avatarRotLeftBtn");
+  const avatarRotRightBtn = document.getElementById("avatarRotRightBtn");
+  const avatarEditorResetBtn = document.getElementById("avatarEditorResetBtn");
+  const avatarZoomRange = document.getElementById("avatarZoomRange");
+  const avatarBrightRange = document.getElementById("avatarBrightRange");
+  const avatarContrastRange = document.getElementById("avatarContrastRange");
+  const avatarSatRange = document.getElementById("avatarSatRange");
+  const cancelAvatarEditorBtn = document.getElementById("cancelAvatarEditorBtn");
+  const applyAvatarEditorBtn = document.getElementById("applyAvatarEditorBtn");
   const shareLinkBtn = document.getElementById("shareLinkBtn");
   const handleProfileForm = document.getElementById("handleProfileForm");
   const handleEditInput = document.getElementById("handleEditInput");
@@ -287,16 +337,76 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
+  const activeBlobUrls = new Map();
+  function getOrCreateMediaBlobUrl(cacheKey, mime, b64) {
+    const existing = activeBlobUrls.get(cacheKey);
+    if (existing) return existing;
+    try {
+      const bytes = base64ToUint8Array(b64);
+      const blob = new Blob([bytes], { type: mime });
+      const url = URL.createObjectURL(blob);
+      activeBlobUrls.set(cacheKey, url);
+      return url;
+    } catch {
+      return "";
+    }
+  }
+  function revokeAllMediaBlobs() {
+    for (const url of activeBlobUrls.values()) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+    activeBlobUrls.clear();
+  }
+
+  function msgKeyOf(msg) {
+    if (!msg) return "";
+    const numId = Number(msg.id);
+    if (numId > 0) return `id:${numId}`;
+    if (msg.iv) return `iv:${msg.iv}`;
+    return `tmp:${msg.id || msg.timestamp || ""}`;
+  }
+
+  function hiddenKeysForMsg(msg) {
+    const keys = [];
+    const numId = Number(msg?.id);
+    if (numId > 0) keys.push(`id:${numId}`);
+    if (msg?.iv) keys.push(`iv:${msg.iv}`);
+    return keys;
+  }
+
+  function isMsgHidden(msg) {
+    return hiddenKeysForMsg(msg).some((k) => state.hiddenMsgKeys.has(k));
+  }
+
   function setSqAvatar(el, username, avatarDataUrl) {
+    if (!el) return;
     el.innerHTML = "";
+    const targetParent = el.parentElement;
     if (avatarDataUrl) {
       const img = document.createElement("img");
       img.src = avatarDataUrl;
       img.alt = username || "avatar";
       el.appendChild(img);
+      if (targetParent && (targetParent.classList.contains("rail-avatar") || targetParent.classList.contains("sidebar-self-avatar"))) {
+        targetParent.style.background = "transparent";
+      } else {
+        el.style.background = "transparent";
+      }
     } else {
+      const bg = avatarColorFor(username);
+      if (targetParent && (targetParent.classList.contains("rail-avatar") || targetParent.classList.contains("sidebar-self-avatar"))) {
+        targetParent.style.background = bg;
+      } else {
+        el.style.background = bg;
+      }
       el.textContent = (username || "?").slice(0, 2).toUpperCase();
     }
+  }
+
+  function syncOwnAvatarViews() {
+    setSqAvatar(railAvatarText, state.username, state.avatar);
+    setSqAvatar(sidebarMyAvatarText, state.username, state.avatar);
+    setSqAvatar(settingsAvatarPreview, state.username, state.avatar);
   }
 
   function applyTheme(dark) {
@@ -340,7 +450,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       myHandleChip.textContent = state.handle ? `@${state.handle}` : `@${state.username}`;
       if (handleEditInput) handleEditInput.value = state.handle || state.username || "";
       if (displayNameEditInput) displayNameEditInput.value = state.displayName || "";
-      setSqAvatar(railAvatarText, state.username, state.avatar);
+      syncOwnAvatarViews();
       wsStatusBadge.textContent = state.handle ? `@${state.handle}` : state.username;
       wsDot.style.background = "var(--accent)";
     } else {
@@ -478,15 +588,142 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
+  function getSelectedMessages() {
+    if (!state.selectedMsgKeys.size) return [];
+    return state.messages.filter((m) => !isMsgHidden(m) && state.selectedMsgKeys.has(msgKeyOf(m)));
+  }
+
+  function updateSelectionBar() {
+    const selected = getSelectedMessages();
+    const count = selected.length;
+    const inSel = count > 0;
+    messagesList.classList.toggle("selection-active", inSel);
+    if (!inSel) {
+      selectionBar.classList.add("hidden");
+      threadHeader.classList.remove("hidden");
+      return;
+    }
+    threadHeader.classList.add("hidden");
+    selectionBar.classList.remove("hidden");
+    selectionCountLabel.textContent = `${count} selected`;
+
+    const visibleList = getDisplayedMessages();
+    selectAllMsgsBtn.textContent = count >= visibleList.length && visibleList.length > 0 ? "Clear" : "Select All";
+
+    if (count === 1) {
+      const only = selected[0];
+      const isMine = only.sender === state.username;
+      const media = !only.isError ? parseMediaPayload(only.text) : null;
+      selInfoBtn.classList.remove("hidden");
+      selEditBtn.classList.toggle("hidden", !(isMine && !media && Number(only.id) > 0));
+    } else {
+      selInfoBtn.classList.add("hidden");
+      selEditBtn.classList.add("hidden");
+    }
+    selDeleteBtn.classList.remove("hidden");
+  }
+
+  function syncSelectionVisuals() {
+    const rows = messagesList.querySelectorAll(".msg-row[data-msg-key]");
+    for (const row of rows) {
+      const key = row.dataset.msgKey;
+      row.classList.toggle("selected", Boolean(key && state.selectedMsgKeys.has(key)));
+    }
+    updateSelectionBar();
+  }
+
+  function clearSelection() {
+    if (!state.selectedMsgKeys.size) return;
+    state.selectedMsgKeys.clear();
+    syncSelectionVisuals();
+  }
+
+  function toggleMessageSelection(msg) {
+    const key = msgKeyOf(msg);
+    if (!key) return;
+    if (state.selectedMsgKeys.has(key)) state.selectedMsgKeys.delete(key);
+    else state.selectedMsgKeys.add(key);
+    syncSelectionVisuals();
+  }
+
+  function getDisplayedMessages() {
+    const q = state.threadSearchQuery.trim().toLowerCase();
+    return state.messages.filter((m) => {
+      if (isMsgHidden(m)) return false;
+      if (q && !previewTextFor(m).toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function openMediaViewerForMsg(targetMsg) {
+    const gallery = [];
+    for (const m of state.messages) {
+      if (m.isError || isMsgHidden(m)) continue;
+      const media = parseMediaPayload(m.text);
+      if (media && (media.kind === "image" || media.kind === "video")) {
+        gallery.push({ msg: m, media });
+      }
+    }
+    if (!gallery.length) return;
+    const targetKey = msgKeyOf(targetMsg);
+    const idx = gallery.findIndex((item) => msgKeyOf(item.msg) === targetKey);
+    state.mediaGallery = gallery;
+    state.viewerIndex = idx >= 0 ? idx : 0;
+    renderMediaViewer();
+    mediaViewerBackdrop.classList.remove("hidden");
+  }
+
+  function renderMediaViewer() {
+    const item = state.mediaGallery[state.viewerIndex];
+    if (!item) return closeMediaViewer();
+    const { msg, media } = item;
+    const isVideo = media.kind === "video";
+    viewerTitle.textContent = safeDownloadName(media.name, isVideo ? "Video" : "Photo");
+    const who = msg.sender === state.username ? "You" : `@${msg.sender}`;
+    const ts = msg.timestamp ? msg.timestamp.replace("T", " ").slice(0, 16) : "";
+    viewerMeta.textContent = `${who}${ts ? " · " + ts : ""} (${state.viewerIndex + 1}/${state.mediaGallery.length})`;
+    viewerPrevBtn.classList.toggle("hidden", state.mediaGallery.length <= 1);
+    viewerNextBtn.classList.toggle("hidden", state.mediaGallery.length <= 1);
+    viewerZoomBtn.classList.toggle("hidden", isVideo);
+
+    viewerContent.innerHTML = "";
+    if (isVideo) {
+      const safeMime = safeVideoMime(media.mime);
+      const url = getOrCreateMediaBlobUrl(`v_${msgKeyOf(msg)}`, safeMime, media.data);
+      const vid = document.createElement("video");
+      vid.controls = true;
+      vid.autoplay = true;
+      vid.playsInline = true;
+      if (url) vid.src = url;
+      viewerDownloadLink.href = url || "#";
+      viewerDownloadLink.download = safeDownloadName(media.name, "safemess-video.mp4");
+      viewerContent.appendChild(vid);
+    } else {
+      const dataUrl = safeImageDataUrl(media.mime, media.data);
+      const img = document.createElement("img");
+      if (dataUrl) img.src = dataUrl;
+      img.alt = safeDownloadName(media.name, "Photo");
+      img.addEventListener("click", () => img.classList.toggle("zoomed"));
+      viewerDownloadLink.href = dataUrl || "#";
+      viewerDownloadLink.download = safeDownloadName(media.name, "safemess-photo.jpg");
+      viewerContent.appendChild(img);
+    }
+  }
+
+  function closeMediaViewer() {
+    mediaViewerBackdrop.classList.add("hidden");
+    viewerContent.innerHTML = "";
+    state.mediaGallery = [];
+  }
+
   function renderMessages() {
     const q = state.threadSearchQuery.trim().toLowerCase();
-    const list = q
-      ? state.messages.filter((m) => previewTextFor(m).toLowerCase().includes(q))
-      : state.messages;
+    const list = getDisplayedMessages();
 
     threadMatchCount.textContent = `${list.length} match${list.length === 1 ? "" : "es"}`;
     updateRightDrawerLists();
 
+    const nearBottom = (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) < 90;
     messagesList.innerHTML = "";
     if (list.length === 0) {
       const empty = document.createElement("div");
@@ -495,6 +732,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         ? `No messages matching "${state.threadSearchQuery}".`
         : `No messages with ${state.recipient || "this user"} yet. Say hello!`;
       messagesList.appendChild(empty);
+      updateSelectionBar();
       return;
     }
 
@@ -502,60 +740,84 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     streamInner.className = "stream-inner";
 
     let lastDate = "";
-    let prevMsg = null;
-    for (const msg of list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const msg = list[i];
+      const prevMsg = i > 0 ? list[i - 1] : null;
+      const nextMsg = i < list.length - 1 ? list[i + 1] : null;
       const dateHeading = formatDateHeading(msg.timestamp);
       const showDivider = dateHeading !== lastDate;
       if (showDivider) {
         lastDate = dateHeading;
         const div = document.createElement("div");
         div.className = "date-divider";
-        const l1 = document.createElement("div");
-        l1.className = "date-divider-line";
         const pill = document.createElement("span");
         pill.className = "date-divider-pill";
         pill.textContent = dateHeading;
-        const l2 = document.createElement("div");
-        l2.className = "date-divider-line";
-        div.append(l1, pill, l2);
+        div.appendChild(pill);
         streamInner.appendChild(div);
       }
 
-      const isGrouped = !showDivider && prevMsg && prevMsg.sender === msg.sender && !msg.reply_to_id;
-      streamInner.appendChild(buildMessageElement(msg, isGrouped));
-      prevMsg = msg;
+      const nextDateHeading = nextMsg ? formatDateHeading(nextMsg.timestamp) : "";
+      const isFirstInGroup = showDivider || !prevMsg || prevMsg.sender !== msg.sender || Boolean(msg.reply_to_id);
+      const isLastInGroup = !nextMsg || nextMsg.sender !== msg.sender || Boolean(nextMsg.reply_to_id) || nextDateHeading !== dateHeading;
+      streamInner.appendChild(buildMessageElement(msg, isFirstInGroup, isLastInGroup));
     }
 
     messagesList.appendChild(streamInner);
-    messagesList.scrollTop = messagesList.scrollHeight;
+    state.newAnimatedKeys.clear();
+    updateSelectionBar();
+    if (nearBottom || list.length <= 25) {
+      messagesList.scrollTop = messagesList.scrollHeight;
+    }
   }
 
-  function buildMessageElement(msg, isGrouped) {
+  function buildMessageElement(msg, isFirstInGroup, isLastInGroup) {
     const isSent = msg.sender === state.username;
     const media = !msg.isError ? parseMediaPayload(msg.text) : null;
     const numericId = Number(msg.id) > 0 ? Number(msg.id) : null;
+    const msgKey = msgKeyOf(msg);
     const shortTs = msg.timestamp ? msg.timestamp.replace("T", " ").slice(11, 16) : new Date().toTimeString().slice(0, 5);
 
-    const item = document.createElement("div");
-    item.className = `msg-item${isGrouped ? " grouped" : ""}`;
-    item.dataset.msgId = String(msg.id);
+    const row = document.createElement("div");
+    row.className = `msg-row ${isSent ? "mine" : "theirs"}${isFirstInGroup ? " first-in-group" : ""}${isLastInGroup ? " last-in-group" : ""}${state.selectedMsgKeys.has(msgKey) ? " selected" : ""}${state.newAnimatedKeys.has(msgKey) ? " new-anim" : ""}`;
+    row.dataset.msgId = String(msg.id);
+    row.dataset.msgKey = msgKey;
 
-    // Hover action toolbar (Relay-style)
-    if (!msg.isError && numericId) {
+    const checkBtn = document.createElement("button");
+    checkBtn.type = "button";
+    checkBtn.className = "msg-select-check";
+    checkBtn.textContent = "✓";
+    checkBtn.setAttribute("aria-label", "Select message");
+    checkBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleMessageSelection(msg);
+    });
+    row.appendChild(checkBtn);
+
+    const col = document.createElement("div");
+    col.className = "bubble-col";
+
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+
+    // Hover action toolbar
+    if (!msg.isError) {
       const bar = document.createElement("div");
       bar.className = "msg-hover-bar";
-      for (const emoji of QUICK_REACTIONS.slice(0, 3)) {
-        const eb = document.createElement("button");
-        eb.type = "button";
-        eb.className = "hover-btn";
-        eb.textContent = emoji;
-        eb.title = `React ${emoji}`;
-        eb.addEventListener("click", (e) => { e.stopPropagation(); toggleReaction(numericId, emoji); });
-        bar.appendChild(eb);
+      if (numericId) {
+        for (const emoji of QUICK_REACTIONS.slice(0, 3)) {
+          const eb = document.createElement("button");
+          eb.type = "button";
+          eb.className = "hover-btn";
+          eb.textContent = emoji;
+          eb.title = `React ${emoji}`;
+          eb.addEventListener("click", (e) => { e.stopPropagation(); toggleReaction(numericId, emoji); });
+          bar.appendChild(eb);
+        }
+        const sep = document.createElement("span");
+        sep.className = "hover-sep";
+        bar.appendChild(sep);
       }
-      const sep = document.createElement("span");
-      sep.className = "hover-sep";
-      bar.appendChild(sep);
 
       const addBtn = (label, title, fn) => {
         const b = document.createElement("button");
@@ -566,91 +828,40 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
         bar.appendChild(b);
       };
-      addBtn("↩", "Quote reply", () => startReply(msg));
-      if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
-      addBtn("📌", msg.pinned ? "Unpin" : "Pin", () => togglePin(numericId));
-      addBtn("ⓘ", "Message Info", () => openMsgInfoModal(msg));
-      if (isSent && !media) addBtn("✎", "Edit", () => startEditingMessage(numericId, msg.text));
-      if (isSent) addBtn("🗑", "Delete", () => deleteMessageById(numericId));
-      item.appendChild(bar);
+      addBtn("☑", "Select", () => toggleMessageSelection(msg));
+      if (numericId) {
+        addBtn("↩", "Quote reply", () => startReply(msg));
+        if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
+        addBtn("📌", msg.pinned ? "Unpin" : "Pin", () => togglePin(numericId));
+        addBtn("ⓘ", "Message Info", () => openMsgInfoModal(msg));
+        if (isSent && !media) addBtn("✎", "Edit", () => startEditingMessage(numericId, msg.text));
+      }
+      addBtn("🗑", isSent ? "Delete" : "Remove for me", () => deleteSelectedMessages([msg]));
+      bubble.appendChild(bar);
     }
 
-    // Touch-hold + context menu for mobile/desktop
-    if (!msg.isError && numericId) {
+    // Touch-hold + context menu + tap-to-toggle while selecting
+    if (!msg.isError) {
       let pressTimer = null;
-      item.addEventListener("pointerdown", (e) => {
-        if (e.button === 2) return;
-        pressTimer = setTimeout(() => openMsgSheet(msg), 420);
+      row.addEventListener("pointerdown", (e) => {
+        if (e.button === 2 || e.target.closest("button, a, video")) return;
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          openMsgSheet(msg);
+        }, 420);
       });
       const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
-      item.addEventListener("pointerup", cancelPress);
-      item.addEventListener("pointermove", cancelPress);
-      item.addEventListener("pointercancel", cancelPress);
-      item.addEventListener("contextmenu", (e) => { e.preventDefault(); openMsgSheet(msg); });
-    }
-
-    const grid = document.createElement("div");
-    grid.className = "msg-grid";
-
-    // Left Gutter (Avatar or hover timestamp)
-    const gutter = document.createElement("div");
-    gutter.className = "msg-gutter";
-    if (!isGrouped) {
-      const av = document.createElement("div");
-      av.className = `msg-avatar${isSent ? " mine" : ""}`;
-      av.textContent = (msg.sender || "?").slice(0, 2).toUpperCase();
-      gutter.appendChild(av);
-    } else {
-      const hts = document.createElement("span");
-      hts.className = "msg-hover-ts";
-      hts.textContent = shortTs;
-      gutter.appendChild(hts);
-    }
-    grid.appendChild(gutter);
-
-    // Right Body Column
-    const bodyCol = document.createElement("div");
-    bodyCol.className = "msg-body-col";
-
-    if (!isGrouped) {
-      const head = document.createElement("div");
-      head.className = "msg-header-line";
-
-      const senderEl = document.createElement("span");
-      senderEl.className = "msg-sender";
-      senderEl.textContent = isSent ? "You" : msg.sender;
-      head.appendChild(senderEl);
-
-      const tsEl = document.createElement("span");
-      tsEl.className = "msg-ts";
-      tsEl.textContent = `${shortTs}${msg.edited ? " · edited" : ""}`;
-      head.appendChild(tsEl);
-
-      if (msg.pinned) {
-        const pinEl = document.createElement("span");
-        pinEl.className = "msg-pin-tag";
-        pinEl.textContent = "📌 Pinned";
-        head.appendChild(pinEl);
-      }
-
-      if (isSent) {
-        const tick = document.createElement("span");
-        if (msg.seen_at) {
-          tick.className = "msg-tick seen";
-          tick.textContent = "✓✓";
-          tick.title = `Seen: ${msg.seen_at}`;
-        } else if (msg.delivered_at) {
-          tick.className = "msg-tick";
-          tick.textContent = "✓✓";
-          tick.title = `Delivered: ${msg.delivered_at}`;
-        } else {
-          tick.className = "msg-tick";
-          tick.textContent = "✓";
-          tick.title = "Sent";
+      row.addEventListener("pointerup", cancelPress);
+      row.addEventListener("pointermove", cancelPress);
+      row.addEventListener("pointercancel", cancelPress);
+      row.addEventListener("click", (e) => {
+        if (state.selectedMsgKeys.size > 0 && !e.target.closest(".msg-hover-bar")) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleMessageSelection(msg);
         }
-        head.appendChild(tick);
-      }
-      bodyCol.appendChild(head);
+      });
+      row.addEventListener("contextmenu", (e) => { e.preventDefault(); openMsgSheet(msg); });
     }
 
     if (msg.reply_to_id) {
@@ -666,7 +877,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         qt.textContent = previewTextFor(target);
         quote.appendChild(qa);
         quote.appendChild(qt);
-        bodyCol.appendChild(quote);
+        bubble.appendChild(quote);
       }
     }
 
@@ -676,14 +887,38 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       if (dataUrl) img.src = dataUrl;
       img.alt = safeDownloadName(media.name, "Photo");
       img.className = "chat-media-img";
-      img.addEventListener("click", () => {
-        if (!dataUrl) return;
-        const a = document.createElement("a");
-        a.href = dataUrl;
-        a.download = safeDownloadName(media.name, "safemess-photo.jpg");
-        a.click();
+      img.addEventListener("click", (e) => {
+        if (state.selectedMsgKeys.size > 0) return;
+        e.stopPropagation();
+        if (dataUrl) openMediaViewerForMsg(msg);
       });
-      bodyCol.appendChild(img);
+      bubble.appendChild(img);
+    } else if (media && media.kind === "video") {
+      const safeMime = safeVideoMime(media.mime);
+      const blobUrl = getOrCreateMediaBlobUrl(`v_${msgKey}`, safeMime, media.data);
+      const card = document.createElement("div");
+      card.className = "chat-video-card";
+      const thumb = document.createElement("video");
+      thumb.className = "chat-video-thumb";
+      thumb.muted = true;
+      thumb.preload = "metadata";
+      if (blobUrl) thumb.src = blobUrl;
+      const overlay = document.createElement("div");
+      overlay.className = "chat-video-overlay";
+      const play = document.createElement("div");
+      play.className = "video-play-circle";
+      play.textContent = "▶";
+      const lbl = document.createElement("div");
+      lbl.className = "chat-video-label truncate-text";
+      lbl.textContent = `${safeDownloadName(media.name, "Video")} · ${formatBytes(media.size || 0)}`;
+      overlay.append(play, lbl);
+      card.append(thumb, overlay);
+      card.addEventListener("click", (e) => {
+        if (state.selectedMsgKeys.size > 0) return;
+        e.stopPropagation();
+        openMediaViewerForMsg(msg);
+      });
+      bubble.appendChild(card);
     } else if (media && media.kind === "file") {
       const dataUrl = safeAttachmentDataUrl(media.mime, media.data);
       const card = document.createElement("div");
@@ -705,14 +940,47 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       dl.download = safeDownloadName(media.name, "document");
       dl.textContent = "Save";
       card.appendChild(dl);
-      bodyCol.appendChild(card);
+      bubble.appendChild(card);
     } else {
       const txtEl = document.createElement("div");
       txtEl.className = `msg-text${msg.isError ? " decrypt-error" : ""}`;
       if (msg.isError) txtEl.textContent = msg.text;
       else renderFormattedBody(txtEl, msg.text, numericId);
-      bodyCol.appendChild(txtEl);
+      bubble.appendChild(txtEl);
     }
+
+    // Corner-tucked timestamp, pin, edited & delivery ticks inside bubble
+    const metaRow = document.createElement("div");
+    metaRow.className = "msg-meta-row";
+    if (msg.pinned) {
+      const pinEl = document.createElement("span");
+      pinEl.className = "msg-pin-tag";
+      pinEl.textContent = "📌";
+      pinEl.title = "Pinned message";
+      metaRow.appendChild(pinEl);
+    }
+    const tsEl = document.createElement("span");
+    tsEl.textContent = `${msg.edited ? "edited · " : ""}${shortTs}`;
+    metaRow.appendChild(tsEl);
+    if (isSent) {
+      const tick = document.createElement("span");
+      if (msg.seen_at) {
+        tick.className = "msg-tick seen";
+        tick.textContent = "✓✓";
+        tick.title = `Seen: ${msg.seen_at}`;
+      } else if (msg.delivered_at) {
+        tick.className = "msg-tick";
+        tick.textContent = "✓✓";
+        tick.title = `Delivered: ${msg.delivered_at}`;
+      } else {
+        tick.className = "msg-tick";
+        tick.textContent = "✓";
+        tick.title = "Sent";
+      }
+      metaRow.appendChild(tick);
+    }
+    bubble.appendChild(metaRow);
+    col.appendChild(bubble);
 
     const reactions = msg.reactions || {};
     const reactionEntries = Object.entries(reactions).filter(([, users]) => Array.isArray(users) && users.length > 0);
@@ -724,20 +992,22 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         pill.type = "button";
         pill.className = `reaction-pill${users.includes(state.username) ? " active" : ""}`;
         pill.textContent = `${emoji} ${users.length}`;
-        pill.addEventListener("click", () => toggleReaction(numericId, emoji));
+        pill.addEventListener("click", (e) => { e.stopPropagation(); toggleReaction(numericId, emoji); });
         reactBar.appendChild(pill);
       }
-      bodyCol.appendChild(reactBar);
+      col.appendChild(reactBar);
     }
 
-    grid.appendChild(bodyCol);
-    item.appendChild(grid);
-    return item;
+    row.appendChild(col);
+    return row;
   }
 
   function appendMessageBubble(msg) {
+    const k = msgKeyOf(msg);
+    if (k) state.newAnimatedKeys.add(k);
     state.messages.push(msg);
     renderMessages();
+    messagesList.scrollTop = messagesList.scrollHeight;
   }
 
   function copyMessageText(text) {
@@ -835,21 +1105,25 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   function openMsgSheet(msg) {
     const numericId = Number(msg.id);
-    if (!numericId) return;
     const isSent = msg.sender === state.username;
     const media = parseMediaPayload(msg.text);
 
     msgSheetReactions.innerHTML = "";
-    for (const emoji of QUICK_REACTIONS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "sheet-emoji-btn";
-      btn.textContent = emoji;
-      btn.addEventListener("click", () => {
-        msgSheetBackdrop.classList.add("hidden");
-        toggleReaction(numericId, emoji);
-      });
-      msgSheetReactions.appendChild(btn);
+    if (numericId) {
+      for (const emoji of QUICK_REACTIONS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sheet-emoji-btn";
+        btn.textContent = emoji;
+        btn.addEventListener("click", () => {
+          msgSheetBackdrop.classList.add("hidden");
+          toggleReaction(numericId, emoji);
+        });
+        msgSheetReactions.appendChild(btn);
+      }
+      msgSheetReactions.classList.remove("hidden");
+    } else {
+      msgSheetReactions.classList.add("hidden");
     }
 
     msgSheetActions.innerHTML = "";
@@ -865,12 +1139,15 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       msgSheetActions.appendChild(b);
     };
 
-    addAction("↩ Quote Reply", () => startReply(msg));
-    if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
-    addAction("ⓘ Message Info (Sent / Delivered / Seen)", () => openMsgInfoModal(msg));
-    addAction(msg.pinned ? "📌 Unpin Message" : "📌 Pin Message", () => togglePin(numericId));
-    if (isSent && !media) addAction("✎ Edit Message", () => startEditingMessage(numericId, msg.text));
-    if (isSent) addAction("🗑 Delete Message", () => deleteMessageById(numericId), true);
+    addAction("☑ Select Multiple Messages", () => toggleMessageSelection(msg));
+    if (numericId) {
+      addAction("↩ Quote Reply", () => startReply(msg));
+      if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
+      addAction("ⓘ Message Info (Sent / Delivered / Seen)", () => openMsgInfoModal(msg));
+      addAction(msg.pinned ? "📌 Unpin Message" : "📌 Pin Message", () => togglePin(numericId));
+      if (isSent && !media) addAction("✎ Edit Message", () => startEditingMessage(numericId, msg.text));
+    }
+    addAction(isSent ? "🗑 Delete Message" : "🗑 Remove for Me", () => deleteSelectedMessages([msg]), true);
 
     msgSheetBackdrop.classList.remove("hidden");
   }
@@ -892,17 +1169,58 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   }
 
   async function deleteMessageById(id) {
-    try {
-      const res = await fetch(`${state.backendUrl}/api/messages/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${state.token}` },
-      });
-      if (!res.ok) throw new Error("Failed to delete message");
-      state.messages = state.messages.filter((m) => Number(m.id) !== Number(id));
+    const target = state.messages.find((m) => Number(m.id) === Number(id));
+    if (target) return deleteSelectedMessages([target]);
+  }
+
+  async function deleteSelectedMessages(targets = getSelectedMessages()) {
+    if (!targets.length) return;
+    const pair = state.recipient ? [state.username, state.recipient].sort().join("::") : "";
+    const doomedKeys = new Set();
+    const hiddenToPersist = [];
+    const mediaIds = [];
+    const mediaIvs = [];
+    let failedServer = 0;
+
+    for (const msg of targets) {
+      const mk = msgKeyOf(msg);
+      const numId = Number(msg.id);
+      const isMine = msg.sender === state.username;
+      if (isMine && numId > 0) {
+        try {
+          const res = await fetch(`${state.backendUrl}/api/messages/${numId}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${state.token}` },
+          });
+          if (!res.ok) throw new Error("Failed");
+        } catch {
+          failedServer += 1;
+          continue;
+        }
+      } else {
+        hiddenToPersist.push(...hiddenKeysForMsg(msg));
+      }
+      doomedKeys.add(mk);
+      if (numId > 0) mediaIds.push(numId);
+      if (msg.iv) mediaIvs.push(msg.iv);
+    }
+
+    if (pair && hiddenToPersist.length) {
+      hiddenToPersist.forEach((k) => state.hiddenMsgKeys.add(k));
+      await addHiddenMessageKeys(pair, hiddenToPersist).catch(() => {});
+    }
+    if (pair && (mediaIds.length || mediaIvs.length)) {
+      await removeCachedMediaByIdsOrIvs(pair, mediaIds, mediaIvs).catch(() => {});
+    }
+
+    if (doomedKeys.size) {
+      state.messages = state.messages.filter((m) => !doomedKeys.has(msgKeyOf(m)));
+      doomedKeys.forEach((k) => state.selectedMsgKeys.delete(k));
       renderMessages();
-      showToast("Message deleted");
-    } catch (err) {
-      showBanner(err.message, "error");
+      showToast(doomedKeys.size === 1 ? "Message removed" : `${doomedKeys.size} messages removed`);
+    }
+    if (failedServer > 0) {
+      showBanner(`Could not delete ${failedServer} sent message(s). Check connection.`, "error");
     }
   }
 
@@ -1197,6 +1515,25 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         }
       }
 
+      if (mode === "register" && state.pendingSignupAvatar && data?.token) {
+        try {
+          const avRes = await fetch(`${state.backendUrl}/api/profile/avatar`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.token}` },
+            body: JSON.stringify({ avatar: state.pendingSignupAvatar }),
+          });
+          if (avRes.ok) {
+            data.avatar = state.pendingSignupAvatar;
+          }
+        } catch {}
+        state.pendingSignupAvatar = "";
+        if (authAvatarPreview) {
+          authAvatarPreview.innerHTML = "+";
+          authAvatarPreview.style.background = "";
+        }
+        if (authAvatarStatus) authAvatarStatus.textContent = "Click circle to upload, crop, rotate & adjust";
+      }
+
       await finalizeLoginSuccess(data, resolvedKeys);
     } catch (err) {
       showBanner(err.message || "Authentication failed.", "error");
@@ -1243,6 +1580,10 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     state.transportMode = "primary";
     state.recipient = "";
     state.messages = [];
+    state.selectedMsgKeys.clear();
+    state.hiddenMsgKeys.clear();
+    state.newAnimatedKeys.clear();
+    revokeAllMediaBlobs();
     state.keyPair = null;
     state.sharedSecretKey = null;
     if (blockPeerBtn) blockPeerBtn.classList.add("hidden");
@@ -1265,36 +1606,117 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     hideBanner();
   }
 
-  async function handleAvatarUpload(file) {
+  const avatarEditorState = {
+    img: null,
+    targetMode: "profile",
+    zoom: 1,
+    offsetX: 0,
+    offsetY: 0,
+    rotationDeg: 0,
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+  };
+
+  function drawAvatarEditorCanvas() {
+    if (!avatarEditorCanvas || !avatarEditorState.img) return;
+    const ctx = avatarEditorCanvas.getContext("2d");
+    const size = avatarEditorCanvas.width;
+    const img = avatarEditorState.img;
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.fillStyle = "#090f17";
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.filter = `brightness(${avatarEditorState.brightness}%) contrast(${avatarEditorState.contrast}%) saturate(${avatarEditorState.saturation}%)`;
+    const baseScale = Math.max(size / img.width, size / img.height);
+    const scale = baseScale * avatarEditorState.zoom;
+
+    ctx.translate(size / 2 + avatarEditorState.offsetX, size / 2 + avatarEditorState.offsetY);
+    ctx.rotate((avatarEditorState.rotationDeg * Math.PI) / 180);
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    ctx.restore();
+  }
+
+  function resetAvatarEditorControls() {
+    avatarEditorState.zoom = 1;
+    avatarEditorState.offsetX = 0;
+    avatarEditorState.offsetY = 0;
+    avatarEditorState.rotationDeg = 0;
+    avatarEditorState.brightness = 100;
+    avatarEditorState.contrast = 100;
+    avatarEditorState.saturation = 100;
+    if (avatarZoomRange) avatarZoomRange.value = "1";
+    if (avatarBrightRange) avatarBrightRange.value = "100";
+    if (avatarContrastRange) avatarContrastRange.value = "100";
+    if (avatarSatRange) avatarSatRange.value = "100";
+    drawAvatarEditorCanvas();
+  }
+
+  function openAvatarEditor(file, targetMode = "profile") {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      return showBanner("Image too large (max 10 MB).", "error");
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = async () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 128;
-        canvas.height = 128;
-        const ctx = canvas.getContext("2d");
-        const size = Math.min(img.width, img.height);
-        ctx.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 128, 128);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        try {
-          const res = await fetch(`${state.backendUrl}/api/profile/avatar`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
-            body: JSON.stringify({ avatar: dataUrl }),
-          });
-          if (!res.ok) throw new Error("Failed to save profile picture");
-          state.avatar = dataUrl;
-          setSqAvatar(railAvatarText, state.username, dataUrl);
-          showToast("Profile picture updated");
-        } catch (err) {
-          showBanner(err.message, "error");
-        }
+      img.onerror = () => showBanner("Invalid image file.", "error");
+      img.onload = () => {
+        avatarEditorState.img = img;
+        avatarEditorState.targetMode = targetMode;
+        resetAvatarEditorControls();
+        avatarEditorBackdrop.classList.remove("hidden");
       };
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
+  }
+
+  async function saveEditedAvatar() {
+    if (!avatarEditorState.img) return;
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = 160;
+    outCanvas.height = 160;
+    const outCtx = outCanvas.getContext("2d");
+    const size = 160;
+    const ratio = size / avatarEditorCanvas.width;
+    const img = avatarEditorState.img;
+    outCtx.save();
+    outCtx.filter = `brightness(${avatarEditorState.brightness}%) contrast(${avatarEditorState.contrast}%) saturate(${avatarEditorState.saturation}%)`;
+    const baseScale = Math.max(size / img.width, size / img.height);
+    const scale = baseScale * avatarEditorState.zoom;
+    outCtx.translate(size / 2 + avatarEditorState.offsetX * ratio, size / 2 + avatarEditorState.offsetY * ratio);
+    outCtx.rotate((avatarEditorState.rotationDeg * Math.PI) / 180);
+    outCtx.scale(scale, scale);
+    outCtx.drawImage(img, -img.width / 2, -img.height / 2);
+    outCtx.restore();
+
+    const dataUrl = outCanvas.toDataURL("image/jpeg", 0.84);
+    avatarEditorBackdrop.classList.add("hidden");
+
+    if (avatarEditorState.targetMode === "signup" || !state.token) {
+      state.pendingSignupAvatar = dataUrl;
+      setSqAvatar(authAvatarPreview, usernameInput.value || "U", dataUrl);
+      if (authAvatarStatus) authAvatarStatus.textContent = "Profile photo ready (click circle to re-edit)";
+      showToast("Profile photo prepared for sign-up");
+      return;
+    }
+
+    try {
+      const res = await fetch(`${state.backendUrl}/api/profile/avatar`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ avatar: dataUrl }),
+      });
+      if (!res.ok) throw new Error("Failed to save profile picture");
+      state.avatar = dataUrl;
+      syncOwnAvatarViews();
+      showToast("Profile picture updated");
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
   }
 
   async function handleChangePassword(e) {
@@ -1708,7 +2130,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
           maybeNotify(msg.sender, parseMediaPayload(plaintext) ? "Sent an attachment" : plaintext);
           if (msg.is_media || parseMediaPayload(plaintext)) {
             const pair = [state.username, state.recipient].sort().join("::");
-            await saveCachedMedia(pair, msg.id, msg.sender, plaintext, msg.timestamp);
+            await saveCachedMedia(pair, msg.id, msg.sender, plaintext, msg.timestamp, msg.iv || "");
           }
           ackMediaDelivered(msg.id);
           if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -1761,8 +2183,11 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     hideBanner();
     cancelEditing();
     cancelReply();
+    clearSelection();
+    revokeAllMediaBlobs();
     try {
       const pair = [state.username, recipient].sort().join("::");
+      state.hiddenMsgKeys = await loadHiddenMessageKeys(pair);
       const cached = await loadChatCache(pair);
 
       // 1. Render instantly from local IndexedDB cache if available
@@ -1772,7 +2197,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         state.recipientAvatar = cached.peerAvatar || "";
         state.recipientFingerprint = peerCrypto.fingerprint;
         state.sharedSecretKey = peerCrypto.sharedSecretKey;
-        state.messages = Array.isArray(cached.messages) ? cached.messages : [];
+        state.messages = (Array.isArray(cached.messages) ? cached.messages : []).filter((m) => !isMsgHidden(m));
         activePeerLabel.textContent = state.recipient;
         peerSubStatus.textContent = "End-to-end encrypted";
         peerStatusDot.className = "status-dot online";
@@ -1780,6 +2205,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         drawerPeerFp.textContent = state.recipientFingerprint;
         setSqAvatar(drawerPeerAvatar, state.recipient, state.recipientAvatar);
         toggleThreadSearchBtn.classList.remove("hidden");
+        toggleSelectModeBtn?.classList.remove("hidden");
         attachBtn.disabled = false;
         messageInput.disabled = false;
         messageInput.placeholder = `Message ${state.recipient}...`;
@@ -1837,6 +2263,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       drawerPeerFp.textContent = state.recipientFingerprint;
       setSqAvatar(drawerPeerAvatar, state.recipient, state.recipientAvatar);
       toggleThreadSearchBtn.classList.remove("hidden");
+      toggleSelectModeBtn?.classList.remove("hidden");
       attachBtn.disabled = false;
       messageInput.disabled = false;
       messageInput.placeholder = `Message ${state.recipient}...`;
@@ -1861,7 +2288,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         try {
           const plaintext = await decryptCiphertext(state.sharedSecretKey, item.ciphertext, item.iv);
           if ((item.is_media || parseMediaPayload(plaintext)) && item.sender !== state.username) {
-            await saveCachedMedia(pair, item.id, item.sender, plaintext, item.timestamp);
+            await saveCachedMedia(pair, item.id, item.sender, plaintext, item.timestamp, item.iv || "");
             if (state.transportMode !== "supabase") ackMediaDelivered(item.id);
           }
           if (item.iv) seenIvs.add(`${item.sender}:${item.iv}`);
@@ -1895,7 +2322,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         }
       }
 
-      const mergedItems = Array.from(byId.values()).sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
+      const mergedItems = Array.from(byId.values())
+        .filter((m) => !isMsgHidden(m))
+        .sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
       state.messages = mergedItems;
       renderMessages();
 
@@ -2091,10 +2520,16 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   async function handleAttachmentSelected(file) {
     if (!file || !state.sharedSecretKey || !state.recipient) return;
-    if (file.size > 5 * 1024 * 1024) return showBanner("File too large (max 5 MB).", "error");
+    const isImage = file.type.startsWith("image/");
+    const isVideo = file.type.startsWith("video/");
+    if (!isImage && file.size > 4.5 * 1024 * 1024) {
+      return showBanner("File or video too large (max 4.5 MB encrypted limit).", "error");
+    }
+    if (isImage && file.size > 10 * 1024 * 1024) {
+      return showBanner("Image too large (max 10 MB).", "error");
+    }
 
     try {
-      const isImage = file.type.startsWith("image/");
       let base64Data;
       let mime = file.type || "application/octet-stream";
       if (isImage) {
@@ -2106,7 +2541,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
       const envelope = JSON.stringify({
         __safemess__: "media",
-        kind: isImage ? "image" : "file",
+        kind: isImage ? "image" : (isVideo ? "video" : "file"),
         name: file.name,
         mime,
         size: file.size,
@@ -2126,7 +2561,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       const msgId = sentMeta.id;
       const localTs = sentMeta.timestamp;
       const pair = [state.username, state.recipient].sort().join("::");
-      await saveCachedMedia(pair, msgId, state.username, envelope, localTs);
+      await saveCachedMedia(pair, msgId, state.username, envelope, localTs, iv);
 
       appendMessageBubble({
         id: msgId,
@@ -2234,7 +2669,26 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         const resolvedKeys = { keyPair: kp, publicKeyBase64: data.public_key };
         googleFlowBackdrop.classList.add("hidden");
         state.pendingGoogleFlow = null;
-        await finalizeLoginSuccess(data, resolvedKeys);
+        if (mode === "register" && state.pendingSignupAvatar && data?.token) {
+        try {
+          const avRes = await fetch(`${state.backendUrl}/api/profile/avatar`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.token}` },
+            body: JSON.stringify({ avatar: state.pendingSignupAvatar }),
+          });
+          if (avRes.ok) {
+            data.avatar = state.pendingSignupAvatar;
+          }
+        } catch {}
+        state.pendingSignupAvatar = "";
+        if (authAvatarPreview) {
+          authAvatarPreview.innerHTML = "+";
+          authAvatarPreview.style.background = "";
+        }
+        if (authAvatarStatus) authAvatarStatus.textContent = "Click circle to upload, crop, rotate & adjust";
+      }
+
+      await finalizeLoginSuccess(data, resolvedKeys);
       }
     } catch (err) {
       showBanner(err.message || "Could not complete Google auth.", "error");
@@ -2534,12 +2988,120 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     });
   }
 
+  const launchAvatarPicker = (targetMode) => {
+    state.avatarPickTarget = targetMode;
+    avatarFileInput.value = "";
+    avatarFileInput.click();
+  };
+
   openSettingsBtn.addEventListener("click", () => { loadBlockedUsers(); settingsBackdrop.classList.remove("hidden"); });
-  railAvatarBtn.addEventListener("click", () => { loadBlockedUsers(); settingsBackdrop.classList.remove("hidden"); });
+  railAvatarBtn.addEventListener("click", () => launchAvatarPicker("profile"));
+  sidebarMyAvatarBtn?.addEventListener("click", () => launchAvatarPicker("profile"));
+  settingsAvatarBtn?.addEventListener("click", () => launchAvatarPicker("profile"));
+  authAvatarPickBtn?.addEventListener("click", () => launchAvatarPicker("signup"));
+  changeAvatarBtn.addEventListener("click", () => launchAvatarPicker("profile"));
+  avatarFileInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) openAvatarEditor(file, state.avatarPickTarget || "profile");
+  });
+
+  // Multi-select toolbar events
+  toggleSelectModeBtn?.addEventListener("click", () => {
+    const list = getDisplayedMessages();
+    if (state.selectedMsgKeys.size > 0) {
+      clearSelection();
+    } else if (list.length > 0) {
+      toggleMessageSelection(list[list.length - 1]);
+    }
+  });
+  clearSelectionBtn?.addEventListener("click", clearSelection);
+  selectAllMsgsBtn?.addEventListener("click", () => {
+    const list = getDisplayedMessages().filter((m) => !m.isError);
+    if (!list.length) return;
+    if (state.selectedMsgKeys.size >= list.length) {
+      state.selectedMsgKeys.clear();
+    } else {
+      list.forEach((m) => {
+        const k = msgKeyOf(m);
+        if (k) state.selectedMsgKeys.add(k);
+      });
+    }
+    syncSelectionVisuals();
+  });
+  selInfoBtn?.addEventListener("click", () => {
+    const selected = getSelectedMessages();
+    if (selected.length === 1) {
+      openMsgInfoModal(selected[0]);
+      clearSelection();
+    }
+  });
+  selEditBtn?.addEventListener("click", () => {
+    const selected = getSelectedMessages();
+    if (selected.length === 1) {
+      const m = selected[0];
+      if (m.sender === state.username && Number(m.id) > 0 && !parseMediaPayload(m.text)) {
+        startEditingMessage(Number(m.id), m.text);
+        clearSelection();
+      }
+    }
+  });
+  selDeleteBtn?.addEventListener("click", () => deleteSelectedMessages());
+
+  // Media Viewer events
+  closeMediaViewerBtn?.addEventListener("click", closeMediaViewer);
+  mediaViewerBackdrop?.addEventListener("click", (e) => {
+    if (e.target === mediaViewerBackdrop || e.target.classList.contains("media-viewer-stage")) closeMediaViewer();
+  });
+  viewerPrevBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (state.mediaGallery.length > 1) {
+      state.viewerIndex = (state.viewerIndex - 1 + state.mediaGallery.length) % state.mediaGallery.length;
+      renderMediaViewer();
+    }
+  });
+  viewerNextBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (state.mediaGallery.length > 1) {
+      state.viewerIndex = (state.viewerIndex + 1) % state.mediaGallery.length;
+      renderMediaViewer();
+    }
+  });
+  viewerZoomBtn?.addEventListener("click", () => {
+    const img = viewerContent?.querySelector("img");
+    if (img) img.classList.toggle("zoomed");
+  });
+
+  // Avatar Crop/Rotate/Adjust Editor events
+  if (avatarEditorCanvas) {
+    let dragStart = null;
+    avatarEditorCanvas.addEventListener("pointerdown", (e) => {
+      dragStart = { x: e.clientX, y: e.clientY, ox: avatarEditorState.offsetX, oy: avatarEditorState.offsetY };
+      try { avatarEditorCanvas.setPointerCapture(e.pointerId); } catch {}
+    });
+    avatarEditorCanvas.addEventListener("pointermove", (e) => {
+      if (!dragStart) return;
+      avatarEditorState.offsetX = Math.max(-180, Math.min(180, dragStart.ox + (e.clientX - dragStart.x)));
+      avatarEditorState.offsetY = Math.max(-180, Math.min(180, dragStart.oy + (e.clientY - dragStart.y)));
+      drawAvatarEditorCanvas();
+    });
+    const endDrag = () => { dragStart = null; };
+    avatarEditorCanvas.addEventListener("pointerup", endDrag);
+    avatarEditorCanvas.addEventListener("pointercancel", endDrag);
+  }
+  avatarRotLeftBtn?.addEventListener("click", () => { avatarEditorState.rotationDeg = (avatarEditorState.rotationDeg - 90) % 360; drawAvatarEditorCanvas(); });
+  avatarRotRightBtn?.addEventListener("click", () => { avatarEditorState.rotationDeg = (avatarEditorState.rotationDeg + 90) % 360; drawAvatarEditorCanvas(); });
+  avatarEditorResetBtn?.addEventListener("click", resetAvatarEditorControls);
+  avatarZoomRange?.addEventListener("input", () => { avatarEditorState.zoom = Number(avatarZoomRange.value) || 1; drawAvatarEditorCanvas(); });
+  avatarBrightRange?.addEventListener("input", () => { avatarEditorState.brightness = Number(avatarBrightRange.value) || 100; drawAvatarEditorCanvas(); });
+  avatarContrastRange?.addEventListener("input", () => { avatarEditorState.contrast = Number(avatarContrastRange.value) || 100; drawAvatarEditorCanvas(); });
+  avatarSatRange?.addEventListener("input", () => { avatarEditorState.saturation = Number(avatarSatRange.value) || 100; drawAvatarEditorCanvas(); });
+  closeAvatarEditorBtn?.addEventListener("click", () => avatarEditorBackdrop.classList.add("hidden"));
+  cancelAvatarEditorBtn?.addEventListener("click", () => avatarEditorBackdrop.classList.add("hidden"));
+  applyAvatarEditorBtn?.addEventListener("click", saveEditedAvatar);
+  avatarEditorBackdrop?.addEventListener("click", (e) => { if (e.target === avatarEditorBackdrop) avatarEditorBackdrop.classList.add("hidden"); });
+
   closeSettingsBtn.addEventListener("click", () => settingsBackdrop.classList.add("hidden"));
   settingsBackdrop.addEventListener("click", (e) => { if (e.target === settingsBackdrop) settingsBackdrop.classList.add("hidden"); });
-  changeAvatarBtn.addEventListener("click", () => avatarFileInput.click());
-  avatarFileInput.addEventListener("change", (e) => handleAvatarUpload(e.target.files[0]));
   changePasswordForm.addEventListener("submit", handleChangePassword);
   if (handleProfileForm) {
     handleProfileForm.addEventListener("submit", async (e) => {
@@ -2656,11 +3218,18 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     } else if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
       e.preventDefault();
       userSearchInput.focus();
+    } else if (e.key === "ArrowLeft" && !mediaViewerBackdrop.classList.contains("hidden")) {
+      viewerPrevBtn?.click();
+    } else if (e.key === "ArrowRight" && !mediaViewerBackdrop.classList.contains("hidden")) {
+      viewerNextBtn?.click();
     } else if (e.key === "Escape") {
       paletteBackdrop.classList.add("hidden");
       settingsBackdrop.classList.add("hidden");
       msgInfoBackdrop.classList.add("hidden");
       msgSheetBackdrop.classList.add("hidden");
+      avatarEditorBackdrop?.classList.add("hidden");
+      if (!mediaViewerBackdrop?.classList.contains("hidden")) closeMediaViewer();
+      else if (state.selectedMsgKeys.size > 0) clearSelection();
     }
   });
 

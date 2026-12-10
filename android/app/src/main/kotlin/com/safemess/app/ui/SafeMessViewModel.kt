@@ -918,7 +918,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun authenticate(usernameInput: String, password: String, isRegister: Boolean) {
+    fun authenticate(
+        usernameInput: String,
+        password: String,
+        isRegister: Boolean,
+        pendingAvatarDataUrl: String? = null
+    ) {
         val username = normalizeHandle(usernameInput)
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
 
@@ -986,9 +991,18 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
+                val effectiveResult = if (isRegister && !pendingAvatarDataUrl.isNullOrBlank()) {
+                    runCatching {
+                        api.updateAvatar(serverUrl, result.token, pendingAvatarDataUrl)
+                        result.copy(avatar = pendingAvatarDataUrl)
+                    }.getOrDefault(result)
+                } else {
+                    result
+                }
+
                 finishAuthenticatedSession(
                     serverUrl,
-                    result,
+                    effectiveResult,
                     resolvedIdentity,
                     if (isRegister) "Account created." else "Signed in."
                 )
@@ -1004,9 +1018,40 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             try {
-                val dataUrl = withContext(Dispatchers.IO) {
-                    MediaAttachmentHelper.prepareAvatarDataUrl(getApplication<Application>().contentResolver, uri)
+                val bmp = withContext(Dispatchers.IO) {
+                    MediaAttachmentHelper.loadEditableAvatarBitmap(getApplication<Application>().contentResolver, uri)
+                } ?: throw IllegalStateException("Invalid image file")
+                val dataUrl = try {
+                    withContext(Dispatchers.Default) {
+                        MediaAttachmentHelper.renderEditedAvatarDataUrl(
+                            source = bmp,
+                            zoom = 1f,
+                            offsetXRatio = 0f,
+                            offsetYRatio = 0f,
+                            rotationDeg = 0,
+                            brightness = 0f,
+                            contrast = 1f,
+                            saturation = 1f
+                        )
+                    }
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
+                api.updateAvatar(state.serverUrl, authToken, dataUrl)
+                _uiState.update {
+                    it.copy(avatar = dataUrl, statusMessage = "Profile picture updated!", isError = false)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to update profile picture")
+            }
+        }
+    }
+
+    fun updateProfilePictureDataUrl(dataUrl: String) {
+        val state = _uiState.value
+        if (authToken.isBlank() || dataUrl.isBlank()) return
+        viewModelScope.launch {
+            try {
                 api.updateAvatar(state.serverUrl, authToken, dataUrl)
                 _uiState.update {
                     it.copy(avatar = dataUrl, statusMessage = "Profile picture updated!", isError = false)
@@ -1444,7 +1489,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                     if (fresh.isNotEmpty()) {
-                        val merged = cacheStore.mergeServerAndCachedMessages(existing + fresh, cacheStore.loadCachedMediaForPair(state.username, state.peerUsername))
+                        val hidden = cacheStore.loadHiddenMessageKeys(state.username, state.peerUsername)
+                        val merged = cacheStore.mergeServerAndCachedMessages(
+                            existing + fresh,
+                            cacheStore.loadCachedMediaForPair(state.username, state.peerUsername)
+                        ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                         _uiState.update { current ->
                             if (current.screen == AppScreen.CHAT && current.peerUsername == state.peerUsername) {
                                 current.copy(messages = merged)
@@ -1492,10 +1541,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 }
+                val hidden = cacheStore.loadHiddenMessageKeys(state.username, state.peerUsername)
                 val merged = cacheStore.mergeServerAndCachedMessages(
                     bubbles,
                     cacheStore.loadCachedMediaForPair(state.username, state.peerUsername)
-                )
+                ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                 _uiState.update { current ->
                     if (current.screen == AppScreen.CHAT && current.peerUsername == state.peerUsername) {
                         current.copy(messages = merged)
@@ -1709,10 +1759,13 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         return peers.mapNotNull { peer ->
             val cached = cacheStore.loadChatCache(currentUser, peer.username)
             val media = cacheStore.loadCachedMediaForPair(currentUser, peer.username)
+            val hidden = cacheStore.loadHiddenMessageKeys(currentUser, peer.username)
             val combined = cacheStore.mergeServerAndCachedMessages(cached?.messages.orEmpty(), media)
+                .filterNot { cacheStore.isBubbleHidden(it, hidden) }
             val last = combined.lastOrNull() ?: return@mapNotNull null
             val previewText = when (last.mediaKind) {
                 "image" -> "Photo"
+                "video" -> "Video"
                 "file" -> last.fileName ?: "Document"
                 else -> last.text
             }
@@ -1776,11 +1829,12 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         derivePeerCryptoCached(id.keyPair.private, cached.peerPublicKey)
                     }
                     sharedSecret = cachedSecret
+                    val hidden = cacheStore.loadHiddenMessageKeys(state.username, peerUsername)
                     val cachedMerged = withContext(Dispatchers.Default) {
                         cacheStore.mergeServerAndCachedMessages(
                             cached.messages,
                             cacheStore.loadCachedMediaForPair(state.username, peerUsername)
-                        )
+                        ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                     }
                     _uiState.update {
                         it.copy(
@@ -1885,10 +1939,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
                     cacheStore.saveChatCache(state.username, peerUsername, peer.publicKey, peer.avatar, combined)
 
+                    val hidden = cacheStore.loadHiddenMessageKeys(state.username, peerUsername)
                     cacheStore.mergeServerAndCachedMessages(
                         combined,
                         cacheStore.loadCachedMediaForPair(state.username, peerUsername)
-                    )
+                    ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                 }
 
                 _uiState.update {
@@ -2050,23 +2105,74 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteMessage(messageId: Long) {
-        if (messageId <= 0L) return
+        val target = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        deleteMessages(listOf(target))
+    }
+
+    fun deleteMessages(targets: List<ChatBubble>) {
+        if (targets.isEmpty()) return
         val state = _uiState.value
-        val removed = state.messages.firstOrNull { it.id == messageId }
+        val targetKeys = targets.map { it.localKey }.toSet()
+        val peer = state.peerUsername
+        val me = state.username
+
         _uiState.update { s ->
-            s.copy(messages = s.messages.filterNot { it.id == messageId })
+            s.copy(messages = s.messages.filterNot { it.localKey in targetKeys })
         }
+
         viewModelScope.launch {
-            try {
-                api.deleteMessage(state.serverUrl, authToken, messageId)
-            } catch (e: Exception) {
-                if (removed != null) {
-                    _uiState.update { s ->
-                        if (s.messages.any { it.id == messageId }) s
-                        else s.copy(messages = (s.messages + removed).sortedBy { it.id })
+            val failedOwn = mutableListOf<ChatBubble>()
+            val hiddenToPersist = mutableListOf<String>()
+            val mediaIds = mutableSetOf<Long>()
+            val mediaIvs = mutableSetOf<String>()
+
+            for (msg in targets) {
+                val isOwnSent = msg.sender == me && msg.id > 0L
+                if (isOwnSent) {
+                    val deletedRemotely = runCatching {
+                        api.deleteMessage(state.serverUrl, authToken, msg.id)
+                    }.isSuccess
+                    if (!deletedRemotely) {
+                        failedOwn.add(msg)
+                        continue
                     }
+                } else {
+                    if (msg.id > 0L) hiddenToPersist.add("id:${msg.id}")
+                    if (msg.iv.isNotBlank()) hiddenToPersist.add("iv:${msg.iv}")
                 }
-                setError(e.message ?: "Failed to delete message")
+                if (msg.id > 0L) mediaIds.add(msg.id)
+                if (msg.iv.isNotBlank()) mediaIvs.add(msg.iv)
+            }
+
+            if (peer.isNotBlank() && hiddenToPersist.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    cacheStore.addHiddenMessageKeys(me, peer, hiddenToPersist)
+                }
+            }
+            if (peer.isNotBlank() && (mediaIds.isNotEmpty() || mediaIvs.isNotEmpty())) {
+                withContext(Dispatchers.IO) {
+                    cacheStore.removeCachedMediaForPair(me, peer, mediaIds, mediaIvs)
+                }
+            }
+
+            if (failedOwn.isNotEmpty()) {
+                _uiState.update { s ->
+                    val existing = s.messages.map { it.localKey }.toSet()
+                    val restored = failedOwn.filter { it.localKey !in existing }
+                    s.copy(
+                        messages = (s.messages + restored).sortedWith(compareBy<ChatBubble> { it.timestamp }.thenBy { it.id }),
+                        statusMessage = "Failed to delete ${failedOwn.size} sent message(s)",
+                        isError = true
+                    )
+                }
+            } else {
+                val removedCount = targets.size
+                _uiState.update {
+                    it.copy(
+                        statusMessage = if (removedCount == 1) "Message removed" else "$removedCount messages removed",
+                        isError = false
+                    )
+                }
             }
         }
     }
@@ -2301,19 +2407,25 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
-                if (fileSize > 5 * 1024 * 1024) {
-                    setError("File too large (max 5 MB).")
+                val isImage = mimeRaw.startsWith("image/")
+                val isVideo = mimeRaw.startsWith("video/")
+                val maxAllowed = if (isImage) 10 * 1024 * 1024 else 4_718_592
+                if (fileSize > maxAllowed) {
+                    setError(if (isImage) "Image too large (max 10 MB)." else "File or video too large (max 4.5 MB encrypted limit).")
                     return@launch
                 }
 
-                val isImage = mimeRaw.startsWith("image/")
                 val prepared = withContext(Dispatchers.IO) {
                     MediaAttachmentHelper.prepareOutgoingAttachment(resolver, uri, mimeRaw, isImage)
                 }
 
                 val envelope = JSONObject().apply {
                     put("__safemess__", "media")
-                    put("kind", if (isImage) "image" else "file")
+                    put("kind", when {
+                        isImage -> "image"
+                        isVideo -> "video"
+                        else -> "file"
+                    })
                     put("name", fileName)
                     put("mime", prepared.first)
                     put("size", prepared.second)
@@ -2451,6 +2563,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 val last = state.messages.last()
                 val text = when (last.mediaKind) {
                     "image" -> "Photo"
+                    "video" -> "Video"
                     "file" -> last.fileName ?: "Document"
                     else -> last.text
                 }

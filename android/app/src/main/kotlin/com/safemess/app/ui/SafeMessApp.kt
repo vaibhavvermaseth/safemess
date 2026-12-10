@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.net.toUri
@@ -62,6 +63,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.safemess.app.BuildConfig
+import com.safemess.app.ui.components.AvatarEditorDialog
 import com.safemess.app.ui.screens.AccountSecuritySheet
 import com.safemess.app.ui.screens.AuthScreen
 import com.safemess.app.ui.screens.ChangePasswordDialog
@@ -92,11 +94,19 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showAccountSecuritySheet by remember { mutableStateOf(false) }
     var snackbarIsError by remember { mutableStateOf(false) }
+    var pendingAvatarUriToEdit by remember { mutableStateOf<Uri?>(null) }
+    var avatarEditForSignup by remember { mutableStateOf(false) }
+    var pendingSignupAvatar by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) vm.updateProfilePicture(uri)
+        if (uri != null) pendingAvatarUriToEdit = uri
+    }
+
+    val openAvatarPicker: (Boolean) -> Unit = { forSignup ->
+        avatarEditForSignup = forSignup
+        imagePicker.launch("image/*")
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -201,7 +211,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                         onToggleTheme = vm::setThemeMode,
                         onToggleNotifications = vm::setNotificationsEnabled,
                         onPickAvatar = {
-                            imagePicker.launch("image/*")
+                            openAvatarPicker(false)
                             scope.launch { drawerState.close() }
                         },
                         onAllChats = {
@@ -341,7 +351,13 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 pendingGoogleKeyUnlock = state.pendingGoogleKeyUnlock,
                                 onUpdateServerUrl = vm::updateServerUrl,
                                 onLogin = { u, p -> vm.authenticate(u, p, isRegister = false) },
-                                onRegister = { u, p -> vm.authenticate(u, p, isRegister = true) },
+                                onRegister = { u, p ->
+                                    val av = pendingSignupAvatar
+                                    pendingSignupAvatar = null
+                                    vm.authenticate(u, p, isRegister = true, pendingAvatarDataUrl = av)
+                                },
+                                pendingSignupAvatar = pendingSignupAvatar,
+                                onPickSignupAvatar = { openAvatarPicker(true) },
                                 googleSignInEnabled = vm::googleSignInEnabled,
                                 onGoogleSignIn = vm::startGoogleAuth,
                                 onCompleteGoogleSignup = vm::completeGoogleSignup,
@@ -358,7 +374,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onRetryConnection = vm::retryConnection,
                                 onAddByHandle = vm::addContactByHandle,
                                 onCopyOwnHandle = { copyOwnHandle() },
-                                onSelectUser = vm::openConversation
+                                onSelectUser = vm::openConversation,
+                                onPickAvatar = { openAvatarPicker(false) }
                             )
 
                             AppScreen.CHAT -> ChatScreen(
@@ -370,6 +387,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onStartEdit = vm::startEditing,
                                 onCancelEdit = vm::cancelEditing,
                                 onDeleteMessage = vm::deleteMessage,
+                                onDeleteMessages = vm::deleteMessages,
                                 onToggleReaction = vm::toggleReaction,
                                 onTogglePin = vm::togglePin,
                                 onStartReply = vm::startReply,
@@ -391,6 +409,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         if (showAccountSecuritySheet) {
             AccountSecuritySheet(
                 state = state,
+                onPickAvatar = { openAvatarPicker(false) },
                 onSaveProfile = vm::updateHandleProfile,
                 onSaveServerUrl = vm::updateServerUrl,
                 onLinkGoogle = vm::linkGoogleAccount,
@@ -426,6 +445,21 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             MessageInfoBottomSheet(
                 info = info,
                 onDismiss = vm::dismissMessageInfo
+            )
+        }
+
+        pendingAvatarUriToEdit?.let { uri ->
+            AvatarEditorDialog(
+                sourceUri = uri,
+                onDismiss = { pendingAvatarUriToEdit = null },
+                onApply = { dataUrl ->
+                    pendingAvatarUriToEdit = null
+                    if (avatarEditForSignup || state.screen == AppScreen.AUTH) {
+                        pendingSignupAvatar = dataUrl
+                    } else {
+                        vm.updateProfilePictureDataUrl(dataUrl)
+                    }
+                }
             )
         }
 

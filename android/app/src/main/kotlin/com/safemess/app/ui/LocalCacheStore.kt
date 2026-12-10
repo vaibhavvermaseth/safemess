@@ -40,6 +40,60 @@ internal class LocalCacheStore(context: Context) {
         return File(dir, "$safeOwner.json")
     }
 
+    private fun hiddenMessagesFileFor(user1: String, user2: String): File {
+        val dir = File(appContext.filesDir, "hidden_messages").apply { mkdirs() }
+        return File(dir, "${encodedPair(user1, user2)}.json")
+    }
+
+    fun loadHiddenMessageKeys(user1: String, user2: String): Set<String> {
+        if (user1.isBlank() || user2.isBlank()) return emptySet()
+        val file = hiddenMessagesFileFor(user1, user2)
+        if (!file.exists()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(file.readText())
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "")
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun addHiddenMessageKeys(user1: String, user2: String, keys: Collection<String>) {
+        if (user1.isBlank() || user2.isBlank() || keys.isEmpty()) return
+        runCatching {
+            val merged = loadHiddenMessageKeys(user1, user2).toMutableSet()
+            keys.forEach { if (it.isNotBlank()) merged.add(it) }
+            val arr = JSONArray()
+            merged.forEach { arr.put(it) }
+            hiddenMessagesFileFor(user1, user2).writeText(arr.toString())
+        }
+    }
+
+    fun isBubbleHidden(b: ChatBubble, hiddenKeys: Set<String>): Boolean {
+        if (hiddenKeys.isEmpty()) return false
+        if (b.id > 0L && "id:${b.id}" in hiddenKeys) return true
+        if (b.iv.isNotBlank() && "iv:${b.iv}" in hiddenKeys) return true
+        return false
+    }
+
+    fun removeCachedMediaForPair(user1: String, user2: String, ids: Set<Long>, ivs: Set<String>) {
+        if (ids.isEmpty() && ivs.isEmpty()) return
+        val dir = mediaCacheDirFor(user1, user2)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
+        files.forEach { file ->
+            runCatching {
+                val obj = JSONObject(file.readText())
+                val id = obj.optLong("id", 0L)
+                val iv = obj.optString("iv", "")
+                if ((id > 0L && id in ids) || (iv.isNotBlank() && iv in ivs)) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
     fun saveUsersAndPreviews(
         owner: String,
         users: List<UserSummary>,

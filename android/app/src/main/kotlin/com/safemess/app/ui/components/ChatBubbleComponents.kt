@@ -53,7 +53,7 @@ internal fun BubbleContent(
     quotedTarget: ChatBubble?,
     bubbleFg: Color,
     metaFg: Color,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenMedia: () -> Unit,
     onSaveAttachment: () -> Unit
 ) {
     val colors = LocalMessengerColors.current
@@ -85,7 +85,7 @@ internal fun BubbleContent(
                         .heightIn(max = 320.dp)
                         .aspectRatio(imgRatio)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onOpenImage(imgBmp) }
+                        .clickable { onOpenMedia() }
                 ) {
                     Image(
                         bitmap = imgBmp,
@@ -137,6 +137,100 @@ internal fun BubbleContent(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(10.dp)
                 )
+            }
+        }
+        return
+    }
+
+    if (msg.mediaKind == "video" && msg.mediaBase64 != null) {
+        Column(modifier = Modifier.padding(4.dp)) {
+            if (quotedTarget != null) {
+                QuotedReplyBlock(
+                    quotedTarget = quotedTarget,
+                    myUsername = myUsername,
+                    isMine = isMine,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 200.dp, max = 260.dp)
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0E1621))
+                    .clickable(onClick = onOpenMedia)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(
+                            imageVector = SafeMessIcons.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = msg.fileName ?: "Video",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${formatFileSize(msg.fileSize)} · Tap to play",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        if (msg.pinned) {
+                            Icon(
+                                imageVector = SafeMessIcons.PushPin,
+                                contentDescription = "Pinned",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                        Text(
+                            text = if (msg.edited) "edited · $shortTs" else shortTs,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                        if (isMine) {
+                            DeliveryTickIcon(
+                                deliveredAt = msg.deliveredAt,
+                                seenAt = msg.seenAt,
+                                tintDefault = Color.White.copy(alpha = 0.85f),
+                                tintSeen = Color(0xFF8CE99A),
+                                size = 13.dp
+                            )
+                        }
+                    }
+                }
             }
         }
         return

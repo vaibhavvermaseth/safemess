@@ -35,21 +35,13 @@
 - [ ] **A Calendar Event** — Export/create a calendar event directly from a message's date/text.
 - [ ] **A Pinned Note** — Save any message into a structured **Pinned Notes** board (expanding beyond single-thread pin banners).
 
-### 1.6 Cross-Platform UI & Design Parity
-- [ ] **Unified Android & Web UI Theme (WhatsApp Web-style Parity)** — Restyle the Web client (`frontend/`) to match the Android Material You / Sapphire (`#0B57D0`) & Obsidian Slate (`#0E1621`) theme, conversation layout, speech bubbles, delivery ticks, composer, and navigation sheets documented in [DESIGN.md](../DESIGN.md) for a seamless Android-to-Web experience.
-
-### 1.7 Chat Selection, Media Viewer & Avatar Editor UX
-- [ ] **Multi-Select Messages (1-Item Edit/Info -> 2+ Bulk Delete & Select All)** — Long-press/select multiple text messages and photos with **Select All**; when exactly **1** message is selected show **Edit** & **Info**, and as soon as **2+** are selected restrict actions to **Delete** (both deleting own sent messages and removing received messages locally) + **Select All**.
-- [ ] **Smooth Selection & Send Animations** — Add fluid micro-animations when entering selection mode / toggling message selection and when sending new messages.
-- [ ] **Built-In Photo & Video Viewer** — Full in-app media viewer for sent and received **photos and videos** (including video playback alongside zoomable image viewing).
-- [ ] **Tap Avatar to Change + Crop, Rotate & Adjust Editor** — Tapping the profile picture lets users pick a new image and **crop, rotate, and adjust** it while initially setting or updating their avatar.
-
 ---
 
 ## 2. Added (Completed & Verified Capabilities)
 
 | Version | Feature Added | Where |
 | :--- | :--- | :--- |
+| `v2.4.1` | **Unified Web & Android Theme Parity (Sapphire `#0B57D0` / Obsidian Slate `#0E1621`)** + **Multi-Select Messages (1 -> Edit/Info/Delete, 2+ -> Delete & Select All, removing received messages locally)**, **Smooth Selection & Send Animations**, **In-App Photo & Video Viewer**, and **Clickable Profile Picture Crop/Rotate/Adjust Editor** (auth signup + settings/drawer/chats) | [style.css](../frontend/style.css), [app.js](../frontend/app.js), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt), [MediaViewerDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MediaViewerDialog.kt), [AvatarEditorDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/AvatarEditorDialog.kt) |
 | `v2.4.1` | Multi-layer **Local Caching & Efficiency Upgrades** (12 MiB LRU `ImageBitmapCache`, persistent Android `directory_cache`, IndexedDB v4 `users_cache`, cached ECDH peer crypto `peerCryptoCache`/`sharedKeyCache`, shared `OkHttpClient` pool, FastAPI `GZipMiddleware`, SQLite covering indexes & SHA-256 directory-sync digest skip) | [ImageBitmapCache.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/ImageBitmapCache.kt), [LocalCacheStore.kt](../android/app/src/main/kotlin/com/safemess/app/ui/LocalCacheStore.kt), [storage.js](../frontend/storage.js), [fallback_sync.py](../backend/fallback_sync.py), [db.py](../backend/db.py) |
 | `v2.4.1` | Scheduled daily WAL-safe `chat.db` `.zip` backup (`SafeMess-Daily-DB-Backup`, logon + hourly check, 30-day retention, gitignored secret config) | [backup-instabox-db.ps1](../scripts/backup-instabox-db.ps1), [install-backup-task.ps1](../scripts/install-backup-task.ps1) |
 | `v2.4.0`–`v2.4.1` | Play Store UGC **Block & Report User** controls (`blocked_users`, `user_reports`, mutual `_is_blocked` checks, Blocked users settings list) | [main.py](../backend/main.py), [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt), [app.js](../frontend/app.js) |

@@ -5,18 +5,26 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +81,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -90,7 +97,7 @@ import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.BubbleContent
-import com.safemess.app.ui.components.FullScreenImageDialog
+import com.safemess.app.ui.components.MediaViewerDialog
 import com.safemess.app.ui.components.PeerSecuritySheet
 import com.safemess.app.ui.components.SheetActionItem
 import com.safemess.app.ui.components.formatDateGroupLabel
@@ -109,6 +116,7 @@ fun ChatScreen(
     onStartEdit: (Long) -> Unit,
     onCancelEdit: () -> Unit,
     onDeleteMessage: (Long) -> Unit,
+    onDeleteMessages: (List<ChatBubble>) -> Unit = {},
     onToggleReaction: (Long, String) -> Unit,
     onTogglePin: (Long) -> Unit,
     onStartReply: (ChatBubble) -> Unit,
@@ -130,8 +138,10 @@ fun ChatScreen(
     var searchOpen by rememberSaveable(state.peerUsername) { mutableStateOf(false) }
     var showSecuritySheet by remember { mutableStateOf(false) }
     var sheetMessage by remember { mutableStateOf<ChatBubble?>(null) }
-    var viewingImage by remember { mutableStateOf<Pair<ImageBitmap, ChatBubble>?>(null) }
+    var viewingMediaKey by remember { mutableStateOf<String?>(null) }
+    var selectedKeys by remember(state.peerUsername) { mutableStateOf(setOf<String>()) }
     var didInitialScroll by remember(state.peerUsername) { mutableStateOf(false) }
+    val initialMessageKeys = remember(state.peerUsername) { state.messages.map { it.localKey }.toSet() }
 
     LaunchedEffect(state.editingMessageId) {
         val editingNow = state.editingMessageId != null
@@ -141,7 +151,10 @@ fun ChatScreen(
         wasEditing = editingNow
     }
 
-    BackHandler(enabled = searchOpen) {
+    BackHandler(enabled = selectedKeys.isNotEmpty()) {
+        selectedKeys = emptySet()
+    }
+    BackHandler(enabled = searchOpen && selectedKeys.isEmpty()) {
         searchOpen = false
         if (state.threadSearchQuery.isNotEmpty()) onThreadSearchChange("")
     }
@@ -160,6 +173,17 @@ fun ChatScreen(
             it.text.contains(q, ignoreCase = true) ||
                 (it.fileName?.contains(q, ignoreCase = true) == true)
         }
+    }
+
+    val selectedMessages = remember(displayedMessages, selectedKeys) {
+        displayedMessages.filter { it.localKey in selectedKeys }
+    }
+    val inSelectionMode = selectedKeys.isNotEmpty()
+    val selectableMessages = remember(displayedMessages) {
+        displayedMessages.filterNot { it.isDecryptionError }
+    }
+    val mediaGallery = remember(displayedMessages) {
+        displayedMessages.filter { (it.mediaKind == "image" || it.mediaKind == "video") && it.mediaBase64 != null }
     }
 
     val peerOnline = remember(state.users, state.peerUsername) {
@@ -191,95 +215,191 @@ fun ChatScreen(
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .imePadding()
     ) {
-        // Native Material 3 Top App Bar (Telegram / Google Messages peer header)
+        // Native Material 3 Top App Bar (or Contextual Multi-Select Bar)
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = if (inSelectionMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.statusBarsPadding()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = SafeMessIcons.ArrowBack,
-                            contentDescription = "Back to chats",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showSecuritySheet = true }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                    ) {
-                        AvatarCircle(
-                            username = state.peerUsername,
-                            avatarDataUrl = state.peerAvatar,
-                            size = 40.dp,
-                            showOnlineDot = peerOnline,
-                            onlineDotCutoutColor = MaterialTheme.colorScheme.surfaceContainer
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                AnimatedContent(
+                    targetState = inSelectionMode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + expandVertically()) togetherWith (fadeOut(tween(140)) + shrinkVertically())
+                    },
+                    label = "topBarMode"
+                ) { selecting ->
+                    if (selecting) {
+                        val onlyMsg = if (selectedMessages.size == 1) selectedMessages.first() else null
+                        val allSelected = selectableMessages.isNotEmpty() && selectedKeys.size >= selectableMessages.size
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { selectedKeys = emptySet() },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.Close,
+                                    contentDescription = "Cancel selection",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                             Text(
-                                text = state.peerUsername,
+                                text = "${selectedMessages.size} selected",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = when {
-                                    state.peerTyping -> "typing..."
-                                    peerOnline -> "online · E2EE"
-                                    else -> "End-to-end encrypted"
+                            IconButton(
+                                onClick = {
+                                    selectedKeys = if (allSelected) emptySet()
+                                    else selectableMessages.map { it.localKey }.toSet()
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    state.peerTyping -> MaterialTheme.colorScheme.primary
-                                    peerOnline -> colors.onlineText
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.SelectAll,
+                                    contentDescription = if (allSelected) "Clear all" else "Select all",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            if (onlyMsg != null) {
+                                IconButton(
+                                    onClick = {
+                                        onInspectInfo(onlyMsg)
+                                        selectedKeys = emptySet()
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = SafeMessIcons.Info,
+                                        contentDescription = "Message info",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                if (onlyMsg.sender == state.username && onlyMsg.id > 0L && onlyMsg.mediaKind == null) {
+                                    IconButton(
+                                        onClick = {
+                                            draft = onlyMsg.text
+                                            onStartEdit(onlyMsg.id)
+                                            selectedKeys = emptySet()
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = SafeMessIcons.Edit,
+                                            contentDescription = "Edit message",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (selectedMessages.isNotEmpty()) {
+                                        onDeleteMessages(selectedMessages)
+                                    }
+                                    selectedKeys = emptySet()
                                 },
-                                maxLines = 1
-                            )
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.Delete,
+                                    contentDescription = "Delete selected messages",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
-                    }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.ArrowBack,
+                                    contentDescription = "Back to chats",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
 
-                    IconButton(
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) onThreadSearchChange("")
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) SafeMessIcons.Close else SafeMessIcons.Search,
-                            contentDescription = "Search messages",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showSecuritySheet = true }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                AvatarCircle(
+                                    username = state.peerUsername,
+                                    avatarDataUrl = state.peerAvatar,
+                                    size = 40.dp,
+                                    showOnlineDot = peerOnline,
+                                    onlineDotCutoutColor = MaterialTheme.colorScheme.surfaceContainer
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = state.peerUsername,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = when {
+                                            state.peerTyping -> "typing..."
+                                            peerOnline -> "online · E2EE"
+                                            else -> "End-to-end encrypted"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = when {
+                                            state.peerTyping -> MaterialTheme.colorScheme.primary
+                                            peerOnline -> colors.onlineText
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
 
-                    IconButton(
-                        onClick = { showSecuritySheet = true },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = SafeMessIcons.Lock,
-                            contentDescription = "Encryption info",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                            IconButton(
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) onThreadSearchChange("")
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (searchOpen) SafeMessIcons.Close else SafeMessIcons.Search,
+                                    contentDescription = "Search messages",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showSecuritySheet = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.Lock,
+                                    contentDescription = "Encryption info",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -386,7 +506,11 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = latestPin.text.ifBlank { latestPin.fileName ?: "Photo" },
+                                    text = when (latestPin.mediaKind) {
+                                        "image" -> "Photo"
+                                        "video" -> latestPin.fileName ?: "Video"
+                                        else -> latestPin.text.ifBlank { latestPin.fileName ?: "File" }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -471,50 +595,149 @@ fun ChatScreen(
                     val bubbleBg = if (isMine) colors.outgoingBubble else colors.incomingBubble
                     val bubbleFg = if (isMine) colors.onOutgoingBubble else colors.onIncomingBubble
                     val metaFg = if (isMine) colors.outgoingMeta else colors.incomingMeta
+                    val isSelected = msg.localKey in selectedKeys
+                    val toggleMsgSelection = {
+                        selectedKeys = if (isSelected) selectedKeys - msg.localKey else selectedKeys + msg.localKey
+                    }
 
-                    Column(
-                        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                    val rowHighlight by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "rowSelectTint"
+                    )
+                    val selectScale by animateFloatAsState(
+                        targetValue = if (isSelected) 0.97f else 1f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "bubbleSelectScale"
+                    )
+                    val shouldPopIn = remember(msg.localKey) { msg.localKey !in initialMessageKeys }
+                    val enterProgress = remember(msg.localKey) { Animatable(if (shouldPopIn) 0f else 1f) }
+                    LaunchedEffect(msg.localKey) {
+                        if (shouldPopIn && enterProgress.value < 1f) {
+                            enterProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
+                            .animateItem(
+                                fadeInSpec = tween(220),
+                                placementSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+                                fadeOutSpec = tween(160)
+                            )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(rowHighlight)
+                            .then(
+                                if (inSelectionMode && !msg.isDecryptionError) {
+                                    Modifier.clickable { toggleMsgSelection() }
+                                } else Modifier
+                            )
+                            .graphicsLayer {
+                                val p = enterProgress.value
+                                alpha = p
+                                translationY = (1f - p) * 18f
+                                val s = (0.94f + 0.06f * p) * selectScale
+                                scaleX = s
+                                scaleY = s
+                            }
                             .padding(
                                 top = if (isFirstInGroup) 7.dp else 2.dp,
                                 bottom = if (isLastInGroup) 3.dp else 1.dp
                             )
                     ) {
-                        Surface(
-                            shape = bubbleShape,
-                            color = bubbleBg,
-                            tonalElevation = if (isMine) 0.dp else 1.dp,
-                            shadowElevation = 0.5.dp,
-                            modifier = Modifier
-                                .widthIn(max = 312.dp)
-                                .clip(bubbleShape)
-                                .combinedClickable(
-                                    onClick = {
-                                        if (msg.mediaKind == "file") {
-                                            onSaveAttachment(msg)
+                        AnimatedVisibility(
+                            visible = inSelectionMode && !msg.isDecryptionError,
+                            enter = expandHorizontally() + fadeIn(tween(160)) + scaleIn(initialScale = 0.6f),
+                            exit = shrinkHorizontally() + fadeOut(tween(120)) + scaleOut(targetScale = 0.6f)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .padding(start = 4.dp, end = 8.dp)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    )
+                                    .border(
+                                        width = 2.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = SafeMessIcons.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = bubbleShape,
+                                color = bubbleBg,
+                                tonalElevation = if (isMine) 0.dp else 1.dp,
+                                shadowElevation = 0.5.dp,
+                                modifier = Modifier
+                                    .widthIn(max = 312.dp)
+                                    .clip(bubbleShape)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (inSelectionMode && !msg.isDecryptionError) {
+                                                toggleMsgSelection()
+                                            } else if (msg.mediaKind == "image" || msg.mediaKind == "video") {
+                                                viewingMediaKey = msg.localKey
+                                            } else if (msg.mediaKind == "file") {
+                                                onSaveAttachment(msg)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!msg.isDecryptionError) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (inSelectionMode) {
+                                                    toggleMsgSelection()
+                                                } else {
+                                                    sheetMessage = msg
+                                                }
+                                            }
+                                        }
+                                    )
+                            ) {
+                                BubbleContent(
+                                    msg = msg,
+                                    isMine = isMine,
+                                    myUsername = state.username,
+                                    quotedTarget = quotedTarget,
+                                    bubbleFg = bubbleFg,
+                                    metaFg = metaFg,
+                                    onOpenMedia = {
+                                        if (inSelectionMode && !msg.isDecryptionError) {
+                                            toggleMsgSelection()
+                                        } else {
+                                            viewingMediaKey = msg.localKey
                                         }
                                     },
-                                    onLongClick = {
-                                        if (!msg.isDecryptionError) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            sheetMessage = msg
+                                    onSaveAttachment = {
+                                        if (inSelectionMode && !msg.isDecryptionError) {
+                                            toggleMsgSelection()
+                                        } else {
+                                            onSaveAttachment(msg)
                                         }
                                     }
                                 )
-                        ) {
-                            BubbleContent(
-                                msg = msg,
-                                isMine = isMine,
-                                myUsername = state.username,
-                                quotedTarget = quotedTarget,
-                                bubbleFg = bubbleFg,
-                                metaFg = metaFg,
-                                onOpenImage = { bmp -> viewingImage = bmp to msg },
-                                onSaveAttachment = { onSaveAttachment(msg) }
-                            )
-                        }
+                            }
 
                         // Spring-animated reaction pills tucked right below the bubble
                         if (msg.reactions.isNotEmpty() && msg.id > 0L) {
@@ -568,6 +791,7 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -794,12 +1018,13 @@ fun ChatScreen(
         )
     }
 
-    viewingImage?.let { (bmp, bubble) ->
-        FullScreenImageDialog(
-            imageBitmap = bmp,
-            caption = bubble.fileName ?: "",
-            onSave = { onSaveAttachment(bubble) },
-            onDismiss = { viewingImage = null }
+    viewingMediaKey?.let { key ->
+        MediaViewerDialog(
+            mediaBubbles = mediaGallery,
+            initialKey = key,
+            myUsername = state.username,
+            onSave = onSaveAttachment,
+            onDismiss = { viewingMediaKey = null }
         )
     }
 
@@ -856,6 +1081,14 @@ fun ChatScreen(
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
 
+                SheetActionItem(
+                    icon = SafeMessIcons.SelectAll,
+                    label = "Select messages",
+                    onClick = {
+                        selectedKeys = setOf(msg.localKey)
+                        sheetMessage = null
+                    }
+                )
                 SheetActionItem(
                     icon = SafeMessIcons.Reply,
                     label = "Reply",
@@ -915,17 +1148,15 @@ fun ChatScreen(
                         }
                     )
                 }
-                if (isMine && msg.id > 0L) {
-                    SheetActionItem(
-                        icon = SafeMessIcons.Delete,
-                        label = "Delete",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = {
-                            onDeleteMessage(msg.id)
-                            sheetMessage = null
-                        }
-                    )
-                }
+                SheetActionItem(
+                    icon = SafeMessIcons.Delete,
+                    label = if (isMine && msg.id > 0L) "Delete" else "Remove for me",
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = {
+                        onDeleteMessages(listOf(msg))
+                        sheetMessage = null
+                    }
+                )
             }
         }
     }

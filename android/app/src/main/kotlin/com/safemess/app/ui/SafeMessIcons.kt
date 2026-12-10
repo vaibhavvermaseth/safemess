@@ -383,4 +383,63 @@ object SafeMessIcons {
             verticalLineTo(4f); horizontalLineTo(20f); close()
         }
     }
+
+    val RotateLeft: ImageVector by lazy {
+        icon("RotateLeft") {
+            moveTo(7.11f, 8.53f); lineTo(5.7f, 7.11f); curveTo(4.8f, 8.27f, 4.24f, 9.61f, 4.07f, 11f)
+            horizontalLineTo(6.09f); curveTo(6.24f, 10.13f, 6.59f, 9.29f, 7.11f, 8.53f); close()
+            moveTo(6.09f, 13f); horizontalLineTo(4.07f); curveTo(4.24f, 14.39f, 4.8f, 15.73f, 5.7f, 16.89f)
+            lineTo(7.11f, 15.47f); curveTo(6.59f, 14.71f, 6.24f, 13.87f, 6.09f, 13f); close()
+            moveTo(7.1f, 18.32f); curveTo(8.26f, 19.22f, 9.61f, 19.76f, 11f, 19.93f)
+            verticalLineTo(17.91f); curveTo(10.13f, 17.75f, 9.29f, 17.41f, 8.53f, 16.89f); close()
+            moveTo(13f, 4.07f); verticalLineTo(1f); lineTo(8.45f, 5.55f); lineTo(13f, 10f); verticalLineTo(6.09f)
+            curveTo(15.84f, 6.57f, 18f, 9.03f, 18f, 12f); curveTo(18f, 14.97f, 15.84f, 17.43f, 13f, 17.91f)
+            verticalLineTo(19.93f); curveTo(16.95f, 19.44f, 20f, 16.08f, 20f, 12f)
+            curveTo(20f, 7.92f, 16.95f, 4.56f, 13f, 4.07f); close()
+        }
+    }
+
+    val RotateRight: ImageVector by lazy {
+        icon("RotateRight") {
+            moveTo(15.55f, 5.55f); lineTo(11f, 1f); verticalLineTo(4.07f)
+            curveTo(7.06f, 4.56f, 4f, 7.92f, 4f, 12f); curveTo(4f, 16.08f, 7.05f, 19.44f, 11f, 19.93f)
+            verticalLineTo(17.91f); curveTo(8.16f, 17.43f, 6f, 14.97f, 6f, 12f)
+            curveTo(6f, 9.03f, 8.16f, 6.57f, 11f, 6.09f); verticalLineTo(10f); close()
+            moveTo(19.93f, 11f); curveTo(19.76f, 9.61f, 19.2f, 8.27f, 18.3f, 7.11f)
+            lineTo(16.89f, 8.53f); curveTo(17.41f, 9.29f, 17.76f, 10.13f, 17.91f, 11f); close()
+            moveTo(13f, 17.91f); verticalLineTo(19.93f); curveTo(14.39f, 19.76f, 15.73f, 19.22f, 16.9f, 18.32f)
+            lineTo(15.48f, 16.9f); curveTo(14.71f, 17.41f, 13.87f, 17.75f, 13f, 17.91f); close()
+            moveTo(16.89f, 15.47f); lineTo(18.31f, 16.89f); curveTo(19.21f, 15.73f, 19.76f, 14.39f, 19.93f, 13f)
+            horizontalLineTo(17.91f); curveTo(17.76f, 13.87f, 17.41f, 14.71f, 16.89f, 15.47f); close()
+        }
+    }
+
+    val SelectAll: ImageVector by lazy {
+        icon("SelectAll") {
+            moveTo(3f, 5f); horizontalLineTo(5f); verticalLineTo(3f); curveTo(3.9f, 3f, 3f, 3.9f, 3f, 5f); close()
+            moveTo(3f, 13f); horizontalLineTo(5f); verticalLineTo(11f); horizontalLineTo(3f); close()
+            moveTo(7f, 21f); horizontalLineTo(9f); verticalLineTo(19f); horizontalLineTo(7f); close()
+            moveTo(3f, 9f); horizontalLineTo(5f); verticalLineTo(7f); horizontalLineTo(3f); close()
+            moveTo(13f, 3f); horizontalLineTo(11f); verticalLineTo(5f); horizontalLineTo(13f); close()
+            moveTo(19f, 3f); verticalLineTo(5f); horizontalLineTo(21f); curveTo(21f, 3.9f, 20.1f, 3f, 19f, 3f); close()
+            moveTo(5f, 21f); verticalLineTo(19f); horizontalLineTo(3f); curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f); close()
+            moveTo(3f, 17f); horizontalLineTo(5f); verticalLineTo(15f); horizontalLineTo(3f); close()
+            moveTo(9f, 3f); horizontalLineTo(7f); verticalLineTo(5f); horizontalLineTo(9f); close()
+            moveTo(11f, 21f); horizontalLineTo(13f); verticalLineTo(19f); horizontalLineTo(11f); close()
+            moveTo(19f, 13f); horizontalLineTo(21f); verticalLineTo(11f); horizontalLineTo(19f); close()
+            moveTo(19f, 21f); curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f); horizontalLineTo(19f); close()
+            moveTo(19f, 9f); horizontalLineTo(21f); verticalLineTo(7f); horizontalLineTo(19f); close()
+            moveTo(19f, 17f); horizontalLineTo(21f); verticalLineTo(15f); horizontalLineTo(19f); close()
+            moveTo(15f, 21f); horizontalLineTo(17f); verticalLineTo(19f); horizontalLineTo(15f); close()
+            moveTo(15f, 5f); horizontalLineTo(17f); verticalLineTo(3f); horizontalLineTo(15f); close()
+            moveTo(7f, 17f); horizontalLineTo(17f); verticalLineTo(7f); horizontalLineTo(7f); close()
+            moveTo(9f, 9f); horizontalLineTo(15f); verticalLineTo(15f); horizontalLineTo(9f); close()
+        }
+    }
+
+    val PlayArrow: ImageVector by lazy {
+        icon("PlayArrow") {
+            moveTo(8f, 5f); verticalLineTo(19f); lineTo(19f, 12f); close()
+        }
+    }
 }

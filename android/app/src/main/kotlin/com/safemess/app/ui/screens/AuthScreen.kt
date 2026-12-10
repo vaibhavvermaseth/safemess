@@ -1,5 +1,6 @@
 package com.safemess.app.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.safemess.app.network.AuthResult
 import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.ui.SafeMessIcons
+import com.safemess.app.ui.components.AvatarCircle
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +71,8 @@ fun AuthScreen(
     onUpdateServerUrl: (String) -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String) -> Unit,
+    pendingSignupAvatar: String? = null,
+    onPickSignupAvatar: () -> Unit = {},
     googleSignInEnabled: suspend (String) -> Boolean,
     onGoogleSignIn: () -> Unit,
     onCompleteGoogleSignup: (String, String) -> Unit,
@@ -181,6 +187,57 @@ fun AuthScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (isCreateMode) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onPickSignupAvatar)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            if (!pendingSignupAvatar.isNullOrBlank()) {
+                                AvatarCircle(
+                                    username = username.ifBlank { "U" },
+                                    avatarDataUrl = pendingSignupAvatar,
+                                    size = 46.dp
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = SafeMessIcons.Image,
+                                            contentDescription = "Add profile picture",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (pendingSignupAvatar.isNullOrBlank()) "Set profile picture (optional)" else "Profile photo ready",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tap to choose, crop, rotate & adjust",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -330,6 +331,7 @@ fun DrawerMenuContent(
 @Composable
 fun AccountSecuritySheet(
     state: SafeMessUiState,
+    onPickAvatar: () -> Unit = {},
     onSaveProfile: (String, String) -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onLinkGoogle: () -> Unit,
@@ -382,6 +384,44 @@ fun AccountSecuritySheet(
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onPickAvatar)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    AvatarCircle(
+                        username = state.username,
+                        avatarDataUrl = state.avatar,
+                        size = 56.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Profile picture",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Tap photo to change, crop, rotate & adjust",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = SafeMessIcons.Edit,
+                        contentDescription = "Edit profile photo",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
             val ownHandleVal = state.myHandle.ifBlank { state.username }
             SheetDetailRow(

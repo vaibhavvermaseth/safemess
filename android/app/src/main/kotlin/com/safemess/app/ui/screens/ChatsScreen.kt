@@ -94,6 +94,7 @@ fun ChatsScreen(
     onAddByHandle: (String) -> Unit,
     onCopyOwnHandle: () -> Unit,
     onSelectUser: (String) -> Unit,
+    onPickAvatar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -228,7 +229,7 @@ fun ChatsScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onOpenMenu)
+                                    .clickable(onClick = onPickAvatar)
                             ) {
                                 AvatarCircle(
                                     username = state.username,

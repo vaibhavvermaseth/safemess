@@ -13,8 +13,17 @@
       <div class="auth-brand">
         <div class="brand-monogram">S</div>
         <div>
-          <h1>safeMess <span class="ver-badge">v2.4.0</span></h1>
+          <h1>safeMess <span class="ver-badge">v2.4.1</span></h1>
           <p class="muted-text">Zero-Knowledge End-to-End Encrypted Messaging</p>
+        </div>
+      </div>
+      <div class="auth-avatar-row">
+        <button id="authAvatarPickBtn" type="button" class="avatar-pick-btn" title="Set profile picture (crop, rotate & adjust before Sign Up)">
+          <span id="authAvatarPreview" class="circle-avatar-md">+</span>
+        </button>
+        <div class="min-w-0">
+          <div class="auth-avatar-title">Profile Picture <span class="muted-small">(optional for Sign Up)</span></div>
+          <div id="authAvatarStatus" class="muted-small">Click circle to upload, crop, rotate &amp; adjust</div>
         </div>
       </div>
       <form id="authForm" class="auth-stack">
@@ -80,8 +89,8 @@
       </div>
 
       <div class="rail-bottom">
-        <button id="themeToggleBtn" type="button" class="rail-btn" title="Switch Paper / Obsidian theme">🌙</button>
-        <button id="railAvatarBtn" type="button" class="rail-avatar" title="Account & Status">
+        <button id="themeToggleBtn" type="button" class="rail-btn" title="Switch Light / Obsidian theme">🌙</button>
+        <button id="railAvatarBtn" type="button" class="rail-avatar" title="Click to change & edit profile picture">
           <span id="railAvatarText">?</span>
           <span id="railStatusDot" class="status-dot online"></span>
         </button>
@@ -91,7 +100,13 @@
     <!-- 2. Conversation & People Sidebar (280px) -->
     <section id="sidebarPane" class="sidebar">
       <div class="sidebar-header">
-        <span class="sidebar-title">safeMess</span>
+        <div class="sidebar-brand-row">
+          <button id="sidebarMyAvatarBtn" type="button" class="sidebar-self-avatar" title="Click profile picture to change, crop, rotate & adjust">
+            <span id="sidebarMyAvatarText">?</span>
+            <span class="avatar-edit-badge">✎</span>
+          </button>
+          <span class="sidebar-title">safeMess</span>
+        </div>
         <button id="myHandleChip" type="button" class="kbd-chip" style="border:none;cursor:pointer;" title="Click to copy your @username">@—</button>
       </div>
 
@@ -128,7 +143,7 @@
 
     <!-- 3. Main Conversation Canvas -->
     <main class="main-canvas">
-      <header class="thread-header">
+      <header id="threadHeader" class="thread-header">
         <div class="thread-header-left">
           <button id="mobileBackBtn" type="button" class="icon-btn mobile-only" title="People">←</button>
           <span id="peerStatusDot" class="status-dot offline"></span>
@@ -143,9 +158,24 @@
             <span class="mono-label">E2E</span>
           </div>
           <button id="toggleThreadSearchBtn" type="button" class="icon-btn hidden" title="Search in conversation">🔍</button>
+          <button id="toggleSelectModeBtn" type="button" class="icon-btn hidden" title="Select messages">☑</button>
           <button id="toggleDrawerBtn" type="button" class="icon-btn" title="Toggle Details Drawer (⌘I)">◫</button>
         </div>
       </header>
+
+      <!-- Multi-Select Action Bar -->
+      <div id="selectionBar" class="selection-bar hidden">
+        <div class="selection-bar-left">
+          <button id="clearSelectionBtn" type="button" class="icon-btn" title="Cancel selection">✕</button>
+          <strong id="selectionCountLabel" class="thread-title">0 selected</strong>
+        </div>
+        <div class="selection-bar-right">
+          <button id="selectAllMsgsBtn" type="button" class="btn-secondary sel-pill-btn">Select All</button>
+          <button id="selInfoBtn" type="button" class="btn-secondary sel-pill-btn hidden" title="Message Info">ⓘ Info</button>
+          <button id="selEditBtn" type="button" class="btn-secondary sel-pill-btn hidden" title="Edit Message">✎ Edit</button>
+          <button id="selDeleteBtn" type="button" class="btn-danger sel-pill-btn" title="Delete Selected">🗑 Delete</button>
+        </div>
+      </div>
 
       <div id="statusBanner" class="inline-banner hidden" role="status"></div>
 
@@ -199,8 +229,8 @@
             </div>
             <div class="composer-strip">
               <div class="composer-tools">
-                <input id="attachmentInput" type="file" accept="image/*,.pdf,.doc,.docx,.txt,.zip,.csv,.json" class="hidden" />
-                <button id="attachBtn" type="button" class="icon-btn-sm" title="Attach photo or document" disabled>📎</button>
+                <input id="attachmentInput" type="file" accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip,.csv,.json" class="hidden" />
+                <button id="attachBtn" type="button" class="icon-btn-sm" title="Attach photo, video or document" disabled>📎</button>
                 <button id="toggleFormatBtn" type="button" class="icon-btn-sm" title="Toggle formatting">&lt;/&gt;</button>
               </div>
               <div class="composer-submit">
@@ -273,7 +303,16 @@
       </div>
       <div class="modal-body">
         <input id="avatarFileInput" type="file" accept="image/*" class="hidden" />
-        <button id="changeAvatarBtn" type="button" class="btn-secondary" style="width:100%;">🖼️ Set Profile Picture</button>
+        <div class="settings-avatar-card">
+          <button id="settingsAvatarBtn" type="button" class="avatar-pick-btn" title="Click photo to change, crop, rotate & adjust">
+            <span id="settingsAvatarPreview" class="circle-avatar-lg">?</span>
+          </button>
+          <div class="min-w-0" style="flex:1;">
+            <div class="drawer-peer-name">Your Profile Picture</div>
+            <div class="muted-small">Click the photo to change, crop, rotate &amp; adjust</div>
+          </div>
+          <button id="changeAvatarBtn" type="button" class="btn-secondary">Edit Photo</button>
+        </div>
         <button id="shareLinkBtn" type="button" class="btn-secondary" style="width:100%;">🔗 Copy Invite Link</button>
         <div class="modal-divider"></div>
         <div class="drawer-section-label">Profile &amp; @username</div>
@@ -343,6 +382,56 @@
     <div class="modal-card" role="dialog" aria-modal="true">
       <div id="msgSheetReactions" class="sheet-reactions"></div>
       <div id="msgSheetActions" class="sheet-actions"></div>
+    </div>
+  </div>
+
+  <!-- In-App Photo & Video Media Viewer -->
+  <div id="mediaViewerBackdrop" class="media-viewer-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="media-viewer-top">
+      <div class="min-w-0">
+        <div id="viewerTitle" class="media-viewer-title">Media</div>
+        <div id="viewerMeta" class="media-viewer-meta"></div>
+      </div>
+      <div class="media-viewer-actions">
+        <button id="viewerZoomBtn" type="button" class="viewer-icon-btn" title="Toggle zoom">🔍</button>
+        <a id="viewerDownloadLink" class="viewer-icon-btn" style="text-decoration:none;" title="Save attachment">⬇</a>
+        <button id="closeMediaViewerBtn" type="button" class="viewer-icon-btn" title="Close (ESC)">✕</button>
+      </div>
+    </div>
+    <div class="media-viewer-stage">
+      <button id="viewerPrevBtn" type="button" class="viewer-nav-btn" title="Previous">‹</button>
+      <div id="viewerContent" class="viewer-content"></div>
+      <button id="viewerNextBtn" type="button" class="viewer-nav-btn" title="Next">›</button>
+    </div>
+  </div>
+
+  <!-- Profile Picture Crop / Rotate / Adjust Editor Modal -->
+  <div id="avatarEditorBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card avatar-editor-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span>Edit Profile Picture</span>
+        <button id="closeAvatarEditorBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="avatar-crop-stage">
+          <canvas id="avatarEditorCanvas" width="260" height="260"></canvas>
+          <div class="avatar-crop-ring" aria-hidden="true"></div>
+        </div>
+        <p class="muted-small" style="text-align:center;">Drag image to reposition · Use sliders to crop, rotate &amp; adjust</p>
+        <div class="editor-rotate-row">
+          <button id="avatarRotLeftBtn" type="button" class="btn-secondary" style="flex:1;">↺ Rotate -90°</button>
+          <button id="avatarRotRightBtn" type="button" class="btn-secondary" style="flex:1;">↻ Rotate +90°</button>
+          <button id="avatarEditorResetBtn" type="button" class="btn-secondary">Reset</button>
+        </div>
+        <label class="editor-slider-row"><span>Zoom</span><input id="avatarZoomRange" type="range" min="1" max="3.5" step="0.05" value="1" /></label>
+        <label class="editor-slider-row"><span>Brightness</span><input id="avatarBrightRange" type="range" min="50" max="160" step="2" value="100" /></label>
+        <label class="editor-slider-row"><span>Contrast</span><input id="avatarContrastRange" type="range" min="50" max="180" step="2" value="100" /></label>
+        <label class="editor-slider-row"><span>Saturation</span><input id="avatarSatRange" type="range" min="0" max="200" step="4" value="100" /></label>
+        <div class="auth-actions">
+          <button id="cancelAvatarEditorBtn" type="button" class="btn-secondary" style="flex:1;">Cancel</button>
+          <button id="applyAvatarEditorBtn" type="button" class="btn-primary" style="flex:1;">Save Photo</button>
+        </div>
+      </div>
     </div>
   </div>
 

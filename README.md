@@ -18,7 +18,7 @@ A self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 messaging a
 | Component | Technology |
 | :--- | :--- |
 | **Backend & DB** | Python, FastAPI, Uvicorn, WebSockets, SQLite (`chat.db`) |
-| **Web Client** | Vanilla HTML5, CSS3 (Claymorphism + Dark Mode), Vanilla JS, Web Crypto API, IndexedDB |
+| **Web Client** | Vanilla HTML5, CSS3 (Unified Material You Sapphire & Obsidian Slate theme), Vanilla JS, Web Crypto API, IndexedDB v5 |
 | **Android App** | Kotlin, Jetpack Compose (Material 3), OkHttp (REST + WebSockets), Java `KeyAgreement` / `Cipher` |
 | **Tunneling & Domain** | Cloudflare Tunnel (`cloudflared` over HTTP/2) on `https://safemess.d1vy.in` with Supabase Realtime backup relay |
 | **Local Admin** | FastAPI (`dev-admin/`) bound strictly to `127.0.0.1:8001` |
@@ -39,8 +39,8 @@ safeMess/
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Standalone web chat UI + slide-out drawer
-│   ├── style.css            # Claymorphism light/dark theme
-│   ├── app.js, crypto.js, storage.js, utils.js # ES-module Web Crypto, IndexedDB v4 (keypairs/media_cache/users_cache), sharedKeyCache & WS client
+│   ├── style.css            # Unified Material You Sapphire (#0B57D0) & Obsidian Slate (#0E1621) theme
+│   ├── app.js, crypto.js, storage.js, utils.js # ES-module Web Crypto, IndexedDB v5 (keypairs/media_cache/users_cache/hidden_messages), sharedKeyCache, multi-select, photo/video viewer, avatar editor & WS client
 │   ├── privacy.html         # Always-on Privacy Policy (/privacy)
 │   └── delete-account.*     # Self-service Web Account Deletion portal (/delete-account)
 ├── android/

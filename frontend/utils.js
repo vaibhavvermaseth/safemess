@@ -74,10 +74,40 @@ export function parseMediaPayload(rawText) {
   return null;
 }
 
+const AVATAR_PALETTE = [
+  "#1e64d8",
+  "#0f766e",
+  "#b45309",
+  "#6d28d9",
+  "#be185d",
+  "#2e7d32",
+  "#0369a1",
+  "#9333ea",
+];
+
+export function avatarColorFor(username) {
+  const s = String(username || "?");
+  let hash = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    hash = ((hash * 31) + s.charCodeAt(i)) | 0;
+  }
+  return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length];
+}
+
+export function safeVideoMime(mime) {
+  const allowed = new Set(["video/mp4", "video/webm", "video/ogg", "video/quicktime", "video/3gpp"]);
+  const m = String(mime || "").toLowerCase().trim();
+  return allowed.has(m) ? m : "video/mp4";
+}
+
 export function previewTextFor(msg) {
   if (!msg) return "";
   if (msg.isError) return msg.text;
   const media = parseMediaPayload(msg.text);
-  if (media) return media.kind === "image" ? "📷 Photo" : `📄 ${media.name || "Document"}`;
+  if (media) {
+    if (media.kind === "image") return "📷 Photo";
+    if (media.kind === "video") return `🎬 ${media.name || "Video"}`;
+    return `📄 ${media.name || "Document"}`;
+  }
   return msg.text;
 }

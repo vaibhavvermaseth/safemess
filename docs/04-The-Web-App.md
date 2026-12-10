@@ -4,12 +4,11 @@ The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.c
 
 ---
 
-## 4.1 Claymorphism Design & Responsive Layout (`index.html` + `style.css`)
+## 4.1 Unified Material You Theme & WhatsApp Web-Style Layout (`index.html` + `style.css`)
 
-Instead of flat boxes, the Web UI uses soft **Claymorphism**:
-- Layered outer shadows + subtle inner white highlights (`--clay-shadow`, `--clay-inset`) defined via CSS custom properties (`:root` and `body.dark`).
-- Supports automatic dark-mode detection via `window.matchMedia("(prefers-color-scheme: dark)")`, persisted in `localStorage("safemess_theme")`.
-- On mobile screens, responsive CSS media queries switch cleanly between the **People Directory** sidebar and the **Active Chat** panel.
+The Web UI mirrors the native Android palette and ergonomics documented in [DESIGN.md](../DESIGN.md):
+- **Unified Tokens:** Light mode Sapphire (`#0b57d0` accent, `#d3e3fd` outgoing bubble, `#ebf0f6` chat canvas, `#ffffff` sidebar/incoming bubble) and Dark mode Obsidian Slate (`#090f17` canvas, `#0e1621` sidebar, `#1f4e82` outgoing bubble, `#17212b` incoming bubble), detected via `window.matchMedia("(prefers-color-scheme: dark)")` and persisted in `localStorage("safemess_theme")`.
+- **Bubble & Avatar Craft:** Circular avatars using the deterministic 8-color `avatarColorFor` palette, asymmetric grouped speech bubbles with corner-tucked timestamps and `✓`/`✓✓` delivery ticks, pill search/composer bars, smooth entrance/selection animations, clickable own profile avatars (`#authAvatarPickBtn`, `#sidebarMyAvatarBtn`, `#railAvatarBtn`, `#settingsAvatarBtn`), interactive HTML5 Canvas crop/rotate/adjust editor (`#avatarEditorBackdrop`), multi-select bar (1 item -> Info/Edit/Delete; 2+ -> Delete & Select All), and an in-app photo/video viewer modal (`#mediaViewerBackdrop`).
 
 ---
 
@@ -27,16 +26,17 @@ The Web Cryptography API runs natively inside C++ in your browser (fast and hard
 
 ---
 
-## 4.3 Multi-Store `IndexedDB` (`safeMessKeysDB`, `DB_VERSION = 4`) in [storage.js](../frontend/storage.js)
+## 4.3 Multi-Store `IndexedDB` (`safeMessKeysDB`, `DB_VERSION = 5`) in [storage.js](../frontend/storage.js)
 
 Why `IndexedDB` instead of `localStorage`?
 1. `CryptoKey` objects can be stored cleanly alongside binary-heavy media data.
 2. `localStorage` is capped around 5 MB and blocks the UI thread synchronously; `IndexedDB` is asynchronous and holds hundreds of megabytes of cached photos/files smoothly.
 
-Three object stores live inside `safeMessKeysDB`:
+Four object stores live inside `safeMessKeysDB`:
 - **`keypairs`** (keyPath: `username`): persists your ECDH `privateKey`, `publicKey`, and `publicKeyBase64`.
-- **`media_cache`** (keyPath: `cacheKey`, indexed by `pair`): stores decrypted images and documents keyed by conversation pair (`[userA, userB].sort().join("::")`) and `iv` / message `id`.
+- **`media_cache`** (keyPath: `cacheKey`, indexed by `pair`): stores decrypted images, videos, and documents keyed by conversation pair (`[userA, userB].sort().join("::")`) and `iv` / message `id`.
 - **`users_cache`** (keyPath: `owner`): caches the authenticated user's directory/contact list (`saveUsersCache` / `loadUsersCache`) so `restoreSavedSession()` hydrates contacts and user identity instantaneously on startup before `/api/auth/me` or `/api/users/search` responds (updated when `searchUsers()` runs with `q === ""`).
+- **`hidden_messages`** (keyPath: `pair`): stores `id:`/`iv:` keys of received messages removed locally during single/multi-select deletion (`addHiddenMessageKeys`, `loadHiddenMessageKeys`, `removeCachedMediaByIdsOrIvs`) so server refreshes never resurrect locally dismissed messages.
 
 Because the server deletes `is_media = 1` rows as soon as your peer downloads them (`ackMediaDelivered`), loading a chat merges server history (`GET /api/messages/{me}/{peer}`) with `loadCachedMediaForPair(me, peer)`, deduplicating by `id` / `iv` so your shared photos and files stay visible in your browser forever!
 
