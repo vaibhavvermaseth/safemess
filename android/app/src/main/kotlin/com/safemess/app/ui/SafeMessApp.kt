@@ -75,7 +75,6 @@ import com.safemess.app.ui.screens.GroupManageSheet
 import com.safemess.app.ui.screens.HiddenChatsScreen
 import com.safemess.app.ui.screens.MessageInfoBottomSheet
 import com.safemess.app.ui.screens.SettingsScreen
-import com.safemess.app.ui.screens.StudentHubSheet
 import com.safemess.app.ui.screens.UpdateAvailableDialog
 import com.safemess.app.ui.theme.SafeMessTheme
 import kotlinx.coroutines.launch
@@ -99,7 +98,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var createGroupTarget by remember { mutableStateOf<Pair<Long?, String>?>(null) }
     var showGroupManageSheet by remember { mutableStateOf(false) }
-    var showStudentHubSheet by remember { mutableStateOf(false) }
     var snackbarIsError by remember { mutableStateOf(false) }
     var pendingAvatarUriToEdit by remember { mutableStateOf<Uri?>(null) }
     var avatarEditForSignup by remember { mutableStateOf(false) }
@@ -394,7 +392,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                     vm.refreshBlockedUsers(silent = true)
                                     vm.openSettings()
                                 },
-                                onOpenStudentHub = { showStudentHubSheet = true },
                                 onSearchChange = vm::updateSearchQuery,
                                 onRefresh = { vm.refreshUsers(silent = false) },
                                 onRetryConnection = vm::retryConnection,
@@ -470,8 +467,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onBlockUser = { vm.blockPeer(state.peerUsername) },
                                 onReportUser = { reason, details, alsoBlock ->
                                     vm.reportPeer(state.peerUsername, reason, details, alsoBlock)
-                                },
-                                onConvertMessage = vm::convertBubbleTo
+                                }
                             )
 
                             AppScreen.HIDDEN_CHATS -> HiddenChatsScreen(
@@ -486,21 +482,6 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                     }
                 }
             }
-        }
-
-        if (showStudentHubSheet) {
-            StudentHubSheet(
-                state = state,
-                onRefreshWorkspace = vm::refreshWorkspaceItems,
-                onRefreshMarketplace = vm::refreshMarketplace,
-                onCreateItem = vm::createWorkspaceItem,
-                onToggleItem = vm::toggleWorkspaceItem,
-                onDeleteItem = vm::deleteWorkspaceItem,
-                onCreateListing = vm::createMarketplaceListing,
-                onDeleteListing = vm::deleteMarketplaceListing,
-                onMessageSeller = vm::openConversation,
-                onDismiss = { showStudentHubSheet = false }
-            )
         }
 
         createGroupTarget?.let { (pid, pname) ->

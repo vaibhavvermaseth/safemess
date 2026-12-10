@@ -86,7 +86,6 @@
         </div>
         <div class="rail-divider"></div>
         <button id="openPaletteBtn" type="button" class="rail-icon-btn" title="Command Palette (⌘K)">⌘</button>
-        <button id="openStudentHubBtn" type="button" class="rail-icon-btn" title="Student Hub, Tasks &amp; Marketplace">🎓</button>
         <button id="openSettingsBtn" type="button" class="rail-icon-btn" title="Account & Security Settings">⚙</button>
         <button id="lockAppNowBtn" type="button" class="rail-icon-btn hidden" title="Lock safeMess now">🔒</button>
       </div>
@@ -581,56 +580,6 @@
         <div id="hiddenChatsList" class="auth-stack" style="max-height:55vh;overflow-y:auto;"></div>
         <div class="modal-divider"></div>
         <button id="changeHiddenPinBtn" type="button" class="btn-secondary" style="width:100%;">Change Hidden Chats PIN</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Student Hub, Tasks, Organised Notes & Campus Marketplace Modal -->
-  <div id="studentHubBackdrop" class="modal-backdrop hidden">
-    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:540px;">
-      <div class="modal-head">
-        <span>🎓 Student Hub, Tasks &amp; Marketplace</span>
-        <button id="closeStudentHubBtn" type="button" class="icon-btn-sm">✕</button>
-      </div>
-      <div class="modal-body" style="max-height:76vh;overflow-y:auto;">
-        <div class="filter-tabs" style="margin-bottom:10px;">
-          <button type="button" class="filter-tab active" data-hubtab="reminders">Reminders &amp; Exams</button>
-          <button type="button" class="filter-tab" data-hubtab="tasks">Tasks</button>
-          <button type="button" class="filter-tab" data-hubtab="notes">Notes</button>
-          <button type="button" class="filter-tab" data-hubtab="market">Marketplace</button>
-        </div>
-        <div id="hubWorkspacePanel" class="auth-stack">
-          <input id="hubTitleInput" type="text" placeholder="Title (assignment, task, or note)" maxlength="160" />
-          <div style="display:flex;gap:6px;">
-            <input id="hubTagInput" type="text" placeholder="Subject / Tag (e.g. DSA)" maxlength="40" style="flex:1;" />
-            <input id="hubExtraInput" type="text" placeholder="Assign @user or Due date" maxlength="40" style="flex:1;" />
-          </div>
-          <input id="hubDetailsInput" type="text" placeholder="Details (optional)" maxlength="400" />
-          <button id="hubAddItemBtn" type="button" class="btn-primary">Save Item</button>
-          <div id="hubItemsList" class="auth-stack" style="margin-top:8px;"></div>
-        </div>
-        <div id="hubMarketPanel" class="auth-stack hidden">
-          <input id="mktTitleInput" type="text" placeholder="Item title (e.g. Casio fx-991EX, Drafter)" maxlength="100" />
-          <div style="display:flex;gap:6px;">
-            <select id="mktTypeSelect" class="drawer-select" style="flex:1;">
-              <option value="rent">Rent</option>
-              <option value="sell">Sell</option>
-            </select>
-            <select id="mktCatSelect" class="drawer-select" style="flex:1;">
-              <option value="instrument">Instrument</option>
-              <option value="books">Books</option>
-              <option value="electronics">Electronics</option>
-              <option value="lab_gear">Lab Gear</option>
-            </select>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <input id="mktPriceInput" type="number" placeholder="Price (₹)" min="0" style="flex:1;" />
-            <input id="mktCampusInput" type="text" placeholder="Campus (e.g. GL Bajaj)" style="flex:1;" />
-          </div>
-          <input id="mktDescInput" type="text" placeholder="Condition / rent period details" maxlength="300" />
-          <button id="mktPostBtn" type="button" class="btn-primary">Post Listing</button>
-          <div id="mktListingsList" class="auth-stack" style="margin-top:8px;"></div>
-        </div>
       </div>
     </div>
   </div>

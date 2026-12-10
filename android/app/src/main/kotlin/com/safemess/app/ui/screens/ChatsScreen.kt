@@ -98,7 +98,6 @@ fun ChatsScreen(
     state: SafeMessUiState,
     onOpenMenu: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenStudentHub: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onRetryConnection: () -> Unit,
@@ -323,9 +322,6 @@ fun ChatsScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
-                            }
-                            TextButton(onClick = onOpenStudentHub) {
-                                Text("Hub")
                             }
                             IconButton(
                                 onClick = { onOpenCreateGroup(null, "") },

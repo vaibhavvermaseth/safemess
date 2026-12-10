@@ -46,12 +46,10 @@ import com.safemess.app.network.GroupInviteItem
 import com.safemess.app.network.GroupListResult
 import com.safemess.app.network.GroupMemberItem
 import com.safemess.app.network.GroupSummary
-import com.safemess.app.network.MarketplaceListing
 import com.safemess.app.network.MessageInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WireMessage
-import com.safemess.app.network.WorkspaceItem
 import com.safemess.app.network.WsEvent
 import com.safemess.app.service.SafeMessNotificationService
 import com.safemess.app.ui.components.ImageBitmapCache
@@ -171,8 +169,6 @@ data class SafeMessUiState(
     val pinnedChats: Set<String> = emptySet(),
     val hiddenChats: Set<String> = emptySet(),
     val hiddenChatPin: String = "",
-    val workspaceItems: List<WorkspaceItem> = emptyList(),
-    val marketplaceListings: List<MarketplaceListing> = emptyList(),
     val blockedUsers: List<BlockedUser> = emptyList(),
     val chatPreviews: Map<String, ChatPreview> = emptyMap(),
     val messages: List<ChatBubble> = emptyList(),
@@ -3800,125 +3796,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(statusMessage = "Group deleted.", isError = false) }
                 }
                 .onFailure { setError(it.message ?: "Delete group failed") }
-        }
-    }
-
-    fun refreshWorkspaceItems() {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            val items = runCatching { api.listWorkspaceItems(state.serverUrl, authToken, "all", "") }.getOrDefault(emptyList())
-            _uiState.update { it.copy(workspaceItems = items) }
-        }
-    }
-
-    fun createWorkspaceItem(
-        scopeType: String,
-        scopeId: String,
-        itemType: String,
-        title: String,
-        details: String = "",
-        subjectTag: String = "",
-        assignedTo: String? = null,
-        dueAt: String? = null
-    ) {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            runCatching {
-                api.createWorkspaceItem(
-                    state.serverUrl, authToken, scopeType, scopeId, itemType,
-                    title, details, subjectTag, assignedTo, dueAt
-                )
-            }.onSuccess {
-                refreshWorkspaceItems()
-                _uiState.update { it.copy(statusMessage = "Saved!", isError = false) }
-            }.onFailure { setError(it.message ?: "Failed to save item") }
-        }
-    }
-
-    fun convertBubbleTo(bubble: ChatBubble, itemType: String) {
-        val state = _uiState.value
-        val scopeType = when {
-            state.activeGroup != null -> "group"
-            state.peerUsername.isNotBlank() -> "chat"
-            else -> "personal"
-        }
-        val scopeId = when {
-            state.activeGroup != null -> state.activeGroup.id.toString()
-            state.peerUsername.isNotBlank() -> state.peerUsername
-            else -> state.username
-        }
-        val title = bubble.text.ifBlank { bubble.fileName ?: "Encrypted message" }.take(140)
-        createWorkspaceItem(
-            scopeType = scopeType,
-            scopeId = scopeId,
-            itemType = itemType,
-            title = title,
-            details = "From @${bubble.sender}"
-        )
-    }
-
-    fun toggleWorkspaceItem(itemId: Long) {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            runCatching { api.toggleWorkspaceItem(state.serverUrl, authToken, itemId) }
-                .onSuccess { refreshWorkspaceItems() }
-                .onFailure { setError(it.message ?: "Update failed") }
-        }
-    }
-
-    fun deleteWorkspaceItem(itemId: Long) {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            runCatching { api.deleteWorkspaceItem(state.serverUrl, authToken, itemId) }
-                .onSuccess { refreshWorkspaceItems() }
-                .onFailure { setError(it.message ?: "Delete failed") }
-        }
-    }
-
-    fun refreshMarketplace() {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            val list = runCatching { api.listMarketplace(state.serverUrl, authToken) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(marketplaceListings = list) }
-        }
-    }
-
-    fun createMarketplaceListing(
-        title: String,
-        description: String,
-        category: String,
-        listingType: String,
-        priceInr: Int,
-        rentPeriod: String,
-        campus: String
-    ) {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            runCatching {
-                api.createMarketplaceListing(
-                    state.serverUrl, authToken, title, description, category,
-                    listingType, priceInr, rentPeriod, campus
-                )
-            }.onSuccess {
-                refreshMarketplace()
-                _uiState.update { it.copy(statusMessage = "Listing posted!", isError = false) }
-            }.onFailure { setError(it.message ?: "Listing failed") }
-        }
-    }
-
-    fun deleteMarketplaceListing(listingId: Long) {
-        val state = _uiState.value
-        if (authToken.isBlank()) return
-        viewModelScope.launch {
-            runCatching { api.deleteMarketplaceListing(state.serverUrl, authToken, listingId) }
-                .onSuccess { refreshMarketplace() }
-                .onFailure { setError(it.message ?: "Remove failed") }
         }
     }
 

@@ -142,8 +142,7 @@ fun ChatScreen(
     onOpenGroupManage: () -> Unit = {},
     onWillOpenPicker: () -> Unit = {},
     onBlockUser: () -> Unit = {},
-    onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> },
-    onConvertMessage: (ChatBubble, String) -> Unit = { _, _ -> }
+    onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> }
 ) {
     val colors = LocalMessengerColors.current
     val clipboard = LocalClipboard.current
@@ -1240,55 +1239,6 @@ fun ChatScreen(
                         sheetMessage = null
                     }
                 )
-                Text(
-                    text = "Convert message into…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onConvertMessage(msg, "reminder")
-                            sheetMessage = null
-                        },
-                        label = { Text("⏰ Reminder") }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onConvertMessage(msg, "task")
-                            sheetMessage = null
-                        },
-                        label = { Text("✅ Task") }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onConvertMessage(msg, "calendar_event")
-                            val calIntent = android.content.Intent(android.content.Intent.ACTION_INSERT).apply {
-                                data = android.provider.CalendarContract.Events.CONTENT_URI
-                                putExtra(android.provider.CalendarContract.Events.TITLE, msg.text.ifBlank { "safeMess Event" }.take(100))
-                                putExtra(android.provider.CalendarContract.Events.DESCRIPTION, "From @${msg.sender}")
-                            }
-                            runCatching { context.startActivity(calIntent) }
-                            sheetMessage = null
-                        },
-                        label = { Text("📅 Calendar") }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onConvertMessage(msg, "pinned_note")
-                            sheetMessage = null
-                        },
-                        label = { Text("📌 Pinned Note") }
-                    )
-                }
                 SheetActionItem(
                     icon = SafeMessIcons.Reply,
                     label = "Reply",
