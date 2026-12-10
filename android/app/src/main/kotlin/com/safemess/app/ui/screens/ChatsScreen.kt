@@ -915,7 +915,7 @@ private fun AddByHandleBottomSheet(
             OutlinedTextField(
                 value = handleDraft,
                 onValueChange = { handleDraft = it },
-                label = { Text("@username (e.g. @divyansh.labs)") },
+                label = { Text("@username (e.g. @vaibhavvermaseth)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
