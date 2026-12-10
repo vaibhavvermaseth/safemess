@@ -215,6 +215,13 @@ internal fun BubbleContent(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
+                        if (!msg.expiresAt.isNullOrBlank()) {
+                            Text(
+                                text = "⏱ ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
                         Text(
                             text = if (msg.edited) "edited · $shortTs" else shortTs,
                             style = MaterialTheme.typography.labelSmall,
@@ -335,6 +342,13 @@ internal fun BubbleContent(
                     modifier = Modifier
                         .size(12.dp)
                         .padding(end = 3.dp)
+                )
+            }
+            if (!msg.expiresAt.isNullOrBlank()) {
+                Text(
+                    text = "⏱ ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = metaFg
                 )
             }
             if (msg.edited) {

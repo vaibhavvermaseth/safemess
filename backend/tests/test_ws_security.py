@@ -87,3 +87,66 @@ def test_sqlite_indexes_and_directory_sync_digest_skip(client: TestClient, monke
     # Identical state skips redundant Supabase HTTP POST
     assert fallback_sync.sync_directory_to_supabase_sync(app_main.get_db_connection) is True
     assert len(calls) == 1
+
+
+def test_online_status_privacy_hides_presence(client: TestClient):
+    alice = register_user(client, "priv.alice").json()
+    bob = register_user(client, "priv.bob", pk=VALID_PK_2).json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['token']}"}
+
+    assert client.post("/api/contacts/add", json={"username": "priv.bob"}, headers=h_alice).status_code == 200
+
+    with client.websocket_connect(f"/ws/priv.bob?token={bob['token']}"):
+        # Visible by default
+        search1 = client.get("/api/users/search?q=priv.bob", headers=h_alice)
+        assert search1.status_code == 200
+        assert search1.json()["users"][0]["online"] is True
+
+        # Bob disables online status visibility
+        priv_res = client.put("/api/profile/privacy", json={"show_online_status": False}, headers=h_bob)
+        assert priv_res.status_code == 200
+        assert priv_res.json()["show_online_status"] is False
+
+        search2 = client.get("/api/users/search?q=priv.bob", headers=h_alice)
+        assert search2.json()["users"][0]["online"] is False
+        pk_res = client.get("/api/users/priv.bob/public-key", headers=h_alice)
+        assert pk_res.status_code == 200
+        assert pk_res.json()["online"] is False
+
+
+def test_disappearing_messages_expiry_and_purge(client: TestClient):
+    alice = register_user(client, "ephem.alice").json()
+    bob = register_user(client, "ephem.bob", pk=VALID_PK_2).json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['token']}"}
+
+    assert client.post("/api/contacts/add", json={"username": "ephem.bob"}, headers=h_alice).status_code == 200
+    send_res = client.post(
+        "/api/messages/send",
+        json={
+            "recipient": "ephem.bob",
+            "ciphertext": VALID_CT,
+            "iv": VALID_IV,
+            "expires_in_seconds": 60,
+        },
+        headers=h_alice,
+    )
+    assert send_res.status_code == 200
+    msg = send_res.json()["message"]
+    assert msg["expires_at"] is not None
+
+    hist1 = client.get("/api/messages/ephem.alice/ephem.bob", headers=h_bob)
+    assert hist1.status_code == 200
+    assert len(hist1.json()["messages"]) == 1
+
+    # Simulate expiry passing in SQLite and verify auto-purge on history & info lookup
+    conn = app_main.get_db_connection()
+    with conn:
+        conn.execute("UPDATE messages SET expires_at = datetime('now', '-5 seconds') WHERE id = ?", (msg["id"],))
+    conn.close()
+
+    hist2 = client.get("/api/messages/ephem.alice/ephem.bob", headers=h_bob)
+    assert hist2.status_code == 200
+    assert hist2.json()["messages"] == []
+    assert client.get(f"/api/messages/{msg['id']}/info", headers=h_bob).status_code == 404

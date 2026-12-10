@@ -235,6 +235,16 @@ class SendMessageRequest(BaseModel):
     is_media: bool = False
     reply_to_id: Optional[int] = None
     client_msg_id: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
+
+    @field_validator("expires_in_seconds")
+    @classmethod
+    def validate_expires_in(cls, value: Optional[int]) -> Optional[int]:
+        if value is None or value == 0:
+            return None
+        if value < 1 or value > 2_592_000:
+            raise ValueError("expires_in_seconds must be between 1 and 2592000 (30 days)")
+        return value
 
     @field_validator("recipient")
     @classmethod
@@ -344,3 +354,7 @@ class MarkSeenRequest(BaseModel):
         if not cleaned or len(cleaned) > 64:
             raise ValueError("Peer username must not be empty")
         return cleaned
+
+
+class PrivacySettingsRequest(BaseModel):
+    show_online_status: bool

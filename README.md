@@ -35,7 +35,7 @@ safeMess/
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts & security audit logs
 │   ├── google_auth.py       # Supabase Google OAuth PKCE & Android deep-link handler
 │   ├── fallback_sync.py     # ES256 fallback relay tokens, SHA-256 digest-skipped sync & drain loop
-│   ├── tests/               # Pytest OWASP API, IDOR, block/report, index & sync test suite (12 tests)
+│   ├── tests/               # Pytest OWASP API, IDOR, block/report, index, sync & privacy test suite (14 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Standalone web chat UI + slide-out drawer
@@ -130,6 +130,6 @@ Open **`http://127.0.0.1:8001`**. Full engineering documentation lives in [docs/
 - `GET /api/users/{username}/public-key` — Fetch peer SPKI public key & avatar (requires auth + mutual contact)
 - `GET /api/messages/{user1}/{user2}` & `POST /api/messages/send` — Fetch history or send via HTTP fallback
 - `PUT /api/messages/{id}` & `DELETE /api/messages/{id}` — Edit or delete own encrypted messages
-- `PUT /api/profile/handle`, `PUT /api/profile/avatar`, `POST /api/profile/change-password`, & `POST /api/profile/delete-account` — Manage identity, re-wrap keys, or permanently delete account
+- `PUT /api/profile/handle`, `PUT /api/profile/avatar`, `GET/PUT /api/profile/privacy`, `POST /api/profile/change-password`, & `POST /api/profile/delete-account` — Manage identity, online status privacy, re-wrap keys, or permanently delete account
 - `GET /privacy` & `GET /delete-account` — Public Privacy Policy and self-service Account Deletion Portal
 - `WS /ws/{username}?token=...` — Real-time encrypted message routing

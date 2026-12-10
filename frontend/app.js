@@ -75,6 +75,9 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     allUsers: [],
     sidebarFilter: "all",
     threadSearchQuery: "",
+    showOnlineStatus: true,
+    disappearTimerSecs: 0,
+    appLocked: false,
     selectedMsgKeys: new Set(),
     hiddenMsgKeys: new Set(),
     newAnimatedKeys: new Set(),
@@ -113,6 +116,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const authAvatarStatus = document.getElementById("authAvatarStatus");
   const openPaletteBtn = document.getElementById("openPaletteBtn");
   const openSettingsBtn = document.getElementById("openSettingsBtn");
+  const lockAppNowBtn = document.getElementById("lockAppNowBtn");
   const themeToggleBtn = document.getElementById("themeToggleBtn");
 
   const sidebarPane = document.getElementById("sidebarPane");
@@ -129,6 +133,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const peerStatusDot = document.getElementById("peerStatusDot");
   const activePeerLabel = document.getElementById("activePeerLabel");
   const peerSubStatus = document.getElementById("peerSubStatus");
+  const disappearPill = document.getElementById("disappearPill");
+  const disappearPillLabel = document.getElementById("disappearPillLabel");
   const sharedSecretPill = document.getElementById("sharedSecretPill");
   const toggleThreadSearchBtn = document.getElementById("toggleThreadSearchBtn");
   const toggleSelectModeBtn = document.getElementById("toggleSelectModeBtn");
@@ -177,6 +183,21 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
   const notificationsToggle = document.getElementById("notificationsToggle");
   const darkModeToggle = document.getElementById("darkModeToggle");
+  const disappearDrawerWrap = document.getElementById("disappearDrawerWrap");
+  const disappearTimerSelect = document.getElementById("disappearTimerSelect");
+  const onlinePrivacyToggle = document.getElementById("onlinePrivacyToggle");
+  const appLockStatusText = document.getElementById("appLockStatusText");
+  const appLockForm = document.getElementById("appLockForm");
+  const appLockPinSetupInput = document.getElementById("appLockPinSetupInput");
+  const disableAppLockBtn = document.getElementById("disableAppLockBtn");
+  const registerWebAuthnBtn = document.getElementById("registerWebAuthnBtn");
+  const appLockOverlay = document.getElementById("appLockOverlay");
+  const appLockHandleText = document.getElementById("appLockHandleText");
+  const appLockUnlockForm = document.getElementById("appLockUnlockForm");
+  const appLockPinInput = document.getElementById("appLockPinInput");
+  const appLockError = document.getElementById("appLockError");
+  const unlockBiometricBtn = document.getElementById("unlockBiometricBtn");
+  const appLockLogoutBtn = document.getElementById("appLockLogoutBtn");
   const blockPeerBtn = document.getElementById("blockPeerBtn");
   const reportPeerBtn = document.getElementById("reportPeerBtn");
 
@@ -375,8 +396,126 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   }
 
   function isMsgHidden(msg) {
-    return hiddenKeysForMsg(msg).some((k) => state.hiddenMsgKeys.has(k));
+    if (hiddenKeysForMsg(msg).some((k) => state.hiddenMsgKeys.has(k))) return true;
+    if (msg?.expires_at) {
+      const iso = String(msg.expires_at).replace(" ", "T") + (String(msg.expires_at).endsWith("Z") ? "" : "Z");
+      const ms = Date.parse(iso);
+      if (!Number.isNaN(ms) && ms <= Date.now()) return true;
+    }
+    return false;
   }
+
+  function formatDisappearLabel(secs) {
+    if (!secs || secs <= 0) return "";
+    if (secs < 3600) return `${Math.round(secs / 60)}m`;
+    if (secs < 86400) return `${Math.round(secs / 3600)}h`;
+    return `${Math.round(secs / 86400)}d`;
+  }
+
+  function syncDisappearUI() {
+    const label = formatDisappearLabel(state.disappearTimerSecs);
+    if (disappearPill) {
+      disappearPill.classList.toggle("hidden", !label || !state.recipient);
+      if (disappearPillLabel) disappearPillLabel.textContent = label;
+    }
+    if (disappearTimerSelect) {
+      disappearTimerSelect.value = String(state.disappearTimerSecs || 0);
+    }
+    if (disappearDrawerWrap) {
+      disappearDrawerWrap.classList.toggle("hidden", !state.recipient);
+    }
+  }
+
+  function loadDisappearTimerFor(user1, user2) {
+    if (!user1 || !user2) return 0;
+    const pair = [user1, user2].sort().join("::");
+    const raw = Number(localStorage.getItem(`safemess_disappear::${pair}`) || 0);
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+
+  function getAppLockConfig(username = state.username) {
+    if (!username) return null;
+    try {
+      const raw = localStorage.getItem(`safemess_applock::${username}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.salt && parsed.pinHash ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function hashPinWithSalt(pin, saltHex) {
+    const data = new TextEncoder().encode(`${saltHex}:${pin}`);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function refreshAppLockSettingsUI() {
+    const cfg = getAppLockConfig();
+    const enabled = Boolean(cfg);
+    lockAppNowBtn?.classList.toggle("hidden", !enabled);
+    disableAppLockBtn?.classList.toggle("hidden", !enabled);
+    if (appLockStatusText) {
+      appLockStatusText.textContent = !enabled
+        ? "App Lock is off."
+        : cfg.credIdB64
+          ? "App Lock active (PIN + Biometric Passkey ready)."
+          : "App Lock active (PIN protection enabled).";
+    }
+    const canWebAuthn = enabled && Boolean(window.PublicKeyCredential) && window.isSecureContext;
+    registerWebAuthnBtn?.classList.toggle("hidden", !canWebAuthn);
+    if (registerWebAuthnBtn && cfg?.credIdB64) {
+      registerWebAuthnBtn.textContent = "🪪 Re-register Biometric / Passkey";
+    } else if (registerWebAuthnBtn) {
+      registerWebAuthnBtn.textContent = "🪪 Enable Biometric / Passkey Unlock";
+    }
+  }
+
+  function lockAppNow() {
+    const cfg = getAppLockConfig();
+    if (!cfg || !appLockOverlay) return;
+    state.appLocked = true;
+    if (appLockPinInput) appLockPinInput.value = "";
+    appLockError?.classList.add("hidden");
+    if (appLockHandleText) {
+      appLockHandleText.textContent = `@${state.handle || state.username} · Verify biometrics or PIN`;
+    }
+    unlockBiometricBtn?.classList.toggle("hidden", !(cfg.credIdB64 && window.PublicKeyCredential && window.isSecureContext));
+    appLockOverlay.classList.remove("hidden");
+    appLockPinInput?.focus();
+  }
+
+  function unlockAppNow() {
+    state.appLocked = false;
+    appLockOverlay?.classList.add("hidden");
+    if (appLockPinInput) appLockPinInput.value = "";
+    appLockError?.classList.add("hidden");
+  }
+
+  async function purgeExpiredLocalMessages() {
+    if (!state.username || !state.recipient || !state.messages.length) return;
+    const now = Date.now();
+    const expired = state.messages.filter((m) => {
+      if (!m?.expires_at) return false;
+      const iso = String(m.expires_at).replace(" ", "T") + (String(m.expires_at).endsWith("Z") ? "" : "Z");
+      const ms = Date.parse(iso);
+      return !Number.isNaN(ms) && ms <= now;
+    });
+    if (!expired.length) return;
+    const expKeys = new Set(expired.map((m) => msgKeyOf(m)));
+    const pair = [state.username, state.recipient].sort().join("::");
+    const mediaIds = expired.map((m) => Number(m.id)).filter((v) => v > 0);
+    const mediaIvs = expired.map((m) => m.iv).filter(Boolean);
+    state.messages = state.messages.filter((m) => !expKeys.has(msgKeyOf(m)));
+    expKeys.forEach((k) => state.selectedMsgKeys.delete(k));
+    renderMessages();
+    if (mediaIds.length || mediaIvs.length) {
+      await removeCachedMediaByIdsOrIvs(pair, mediaIds, mediaIvs).catch(() => {});
+    }
+  }
+
+  let expirySweepTimer = setInterval(() => { purgeExpiredLocalMessages(); }, 10000);
 
   function setSqAvatar(el, username, avatarDataUrl) {
     if (!el) return;
@@ -949,9 +1088,15 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       bubble.appendChild(txtEl);
     }
 
-    // Corner-tucked timestamp, pin, edited & delivery ticks inside bubble
+    // Corner-tucked timestamp, pin, ephemeral timer, edited & delivery ticks inside bubble
     const metaRow = document.createElement("div");
     metaRow.className = "msg-meta-row";
+    if (msg.expires_at) {
+      const expEl = document.createElement("span");
+      expEl.textContent = "⏱";
+      expEl.title = `Disappears at ${msg.expires_at}`;
+      metaRow.appendChild(expEl);
+    }
     if (msg.pinned) {
       const pinEl = document.createElement("span");
       pinEl.className = "msg-pin-tag";
@@ -1089,6 +1234,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       ["Seen (✓✓)", info.seen_at || "Not seen yet"],
       ["Edited", info.edited ? "Yes" : "No"],
       ["Pinned", info.pinned ? "Yes" : "No"],
+      ...(info.expires_at || msg.expires_at ? [["Disappears", info.expires_at || msg.expires_at]] : []),
     ];
     for (const [k, v] of rows) {
       const row = document.createElement("div");
@@ -1287,6 +1433,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     state.handle = data.handle || data.username;
     state.displayName = data.display_name || "";
     state.avatar = data.avatar || "";
+    state.showOnlineStatus = data.show_online_status !== false;
+    if (onlinePrivacyToggle) onlinePrivacyToggle.checked = state.showOnlineStatus;
     state.token = data.token;
     state.keyPair = resolvedKeys.keyPair;
     state.publicKeyBase64 = resolvedKeys.publicKeyBase64;
@@ -1300,6 +1448,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       token: state.token,
     }));
     setAuthenticatedUI(true);
+    refreshAppLockSettingsUI();
     updateDebugCryptoPanel();
     refreshGoogleLinkStatus();
     connectWebSocket(state.backendUrl, state.username, state.token);
@@ -1579,10 +1728,13 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     state.fallbackConfig = null;
     state.transportMode = "primary";
     state.recipient = "";
+    state.disappearTimerSecs = 0;
+    syncDisappearUI();
     state.messages = [];
     state.selectedMsgKeys.clear();
     state.hiddenMsgKeys.clear();
     state.newAnimatedKeys.clear();
+    unlockAppNow();
     revokeAllMediaBlobs();
     state.keyPair = null;
     state.sharedSecretKey = null;
@@ -2147,6 +2299,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
             reactions: msg.reactions || {},
             pinned: Boolean(msg.pinned),
             reply_to_id: msg.reply_to_id || null,
+            expires_at: msg.expires_at || null,
             iv: msg.iv,
           });
         } catch {
@@ -2253,6 +2406,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       const peerCrypto = await getOrDerivePeerCrypto(keyData.public_key);
       state.recipient = keyData.username;
       state.recipientAvatar = keyData.avatar || "";
+      state.disappearTimerSecs = loadDisappearTimerFor(state.username, keyData.username);
+      syncDisappearUI();
       state.recipientFingerprint = peerCrypto.fingerprint;
       state.sharedSecretKey = peerCrypto.sharedSecretKey;
 
@@ -2303,6 +2458,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
             reactions: item.reactions || {},
             pinned: Boolean(item.pinned),
             reply_to_id: item.reply_to_id || null,
+            expires_at: item.expires_at || null,
             iv: item.iv,
           });
         } catch {
@@ -2351,7 +2507,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
-  async function sendEncryptedPayload({ recipient, ciphertext, iv, isMedia = false, replyToId = null, clientMsgId }) {
+  async function sendEncryptedPayload({ recipient, ciphertext, iv, isMedia = false, replyToId = null, clientMsgId, expiresInSeconds = null }) {
+    const expSecs = expiresInSeconds && Number(expiresInSeconds) > 0 ? Number(expiresInSeconds) : null;
     if (state.transportMode === "supabase") {
       const res = await callSupabaseRelay("send", {
         recipient,
@@ -2364,6 +2521,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
+        expires_at: expSecs ? new Date(Date.now() + expSecs * 1000).toISOString().slice(0, 19).replace("T", " ") : null,
       };
     }
 
@@ -2376,11 +2534,13 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         is_media: isMedia,
         reply_to_id: replyToId,
         client_msg_id: clientMsgId,
+        ...(expSecs ? { expires_in_seconds: expSecs } : {}),
       };
       state.ws.send(JSON.stringify(wirePayload));
       return {
         id: `local_${Date.now()}`,
         timestamp: new Date().toISOString().slice(0, 19),
+        expires_at: expSecs ? new Date(Date.now() + expSecs * 1000).toISOString().slice(0, 19).replace("T", " ") : null,
       };
     }
 
@@ -2399,6 +2559,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
           is_media: isMedia,
           reply_to_id: replyToId,
           client_msg_id: clientMsgId,
+          ...(expSecs ? { expires_in_seconds: expSecs } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -2406,6 +2567,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         return {
           id: data.message.id || `srv_${Date.now()}`,
           timestamp: data.message.timestamp || new Date().toISOString().slice(0, 19),
+          expires_at: data.message.expires_at || (expSecs ? new Date(Date.now() + expSecs * 1000).toISOString().slice(0, 19).replace("T", " ") : null),
         };
       }
       if (res.status >= 400 && res.status < 500) {
@@ -2429,6 +2591,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       return {
         id: res?.message?.id || `fb_${Date.now()}`,
         timestamp: res?.message?.timestamp || new Date().toISOString().slice(0, 19),
+        expires_at: expSecs ? new Date(Date.now() + expSecs * 1000).toISOString().slice(0, 19).replace("T", " ") : null,
       };
     }
     throw new Error("Server unreachable — reconnecting.");
@@ -2473,6 +2636,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         isMedia: false,
         replyToId: replyId,
         clientMsgId,
+        expiresInSeconds: state.disappearTimerSecs || null,
       });
       appendMessageBubble({
         id: sentMeta.id,
@@ -2480,6 +2644,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         text: plaintext,
         timestamp: sentMeta.timestamp,
         reply_to_id: replyId,
+        expires_at: sentMeta.expires_at || null,
         iv,
       });
       cancelReply();
@@ -2557,6 +2722,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         isMedia: true,
         replyToId: null,
         clientMsgId,
+        expiresInSeconds: state.disappearTimerSecs || null,
       });
       const msgId = sentMeta.id;
       const localTs = sentMeta.timestamp;
@@ -2568,6 +2734,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         sender: state.username,
         text: envelope,
         timestamp: localTs,
+        expires_at: sentMeta.expires_at || null,
         iv,
       });
     } catch (err) {
@@ -3197,6 +3364,132 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   themeToggleBtn.addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
   darkModeToggle.addEventListener("change", () => applyTheme(darkModeToggle.checked));
 
+  // Privacy Controls: Disappearing Messages, Online Status, App Lock & WebAuthn Biometrics
+  disappearTimerSelect?.addEventListener("change", () => {
+    if (!state.username || !state.recipient) return;
+    const secs = Number(disappearTimerSelect.value) || 0;
+    state.disappearTimerSecs = secs;
+    const pair = [state.username, state.recipient].sort().join("::");
+    if (secs > 0) localStorage.setItem(`safemess_disappear::${pair}`, String(secs));
+    else localStorage.removeItem(`safemess_disappear::${pair}`);
+    syncDisappearUI();
+    showToast(secs > 0 ? `Disappearing messages set to ${formatDisappearLabel(secs)}` : "Disappearing messages turned off");
+  });
+
+  onlinePrivacyToggle?.addEventListener("change", async () => {
+    if (!state.token) return;
+    const nextVal = Boolean(onlinePrivacyToggle.checked);
+    try {
+      const res = await fetch(`${state.backendUrl}/api/profile/privacy`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ show_online_status: nextVal }),
+      });
+      if (!res.ok) throw new Error("Failed to update online privacy");
+      state.showOnlineStatus = nextVal;
+      showToast(nextVal ? "Online status visible to peers" : "Online status hidden from peers");
+    } catch (err) {
+      onlinePrivacyToggle.checked = state.showOnlineStatus;
+      showBanner(err.message || "Could not update privacy setting", "error");
+    }
+  });
+
+  lockAppNowBtn?.addEventListener("click", lockAppNow);
+  appLockLogoutBtn?.addEventListener("click", () => logout());
+
+  appLockForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.username) return;
+    const pin = (appLockPinSetupInput?.value || "").trim();
+    if (!/^\d{4,12}$/.test(pin)) {
+      return showBanner("App Lock PIN must be 4–12 digits.", "error");
+    }
+    const existing = getAppLockConfig();
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => b.toString(16).padStart(2, "0")).join("");
+    const pinHash = await hashPinWithSalt(pin, salt);
+    localStorage.setItem(`safemess_applock::${state.username}`, JSON.stringify({
+      salt,
+      pinHash,
+      credIdB64: existing?.credIdB64 || "",
+    }));
+    if (appLockPinSetupInput) appLockPinSetupInput.value = "";
+    refreshAppLockSettingsUI();
+    showToast("App Lock PIN saved");
+  });
+
+  disableAppLockBtn?.addEventListener("click", () => {
+    if (!state.username) return;
+    localStorage.removeItem(`safemess_applock::${state.username}`);
+    unlockAppNow();
+    refreshAppLockSettingsUI();
+    showToast("App Lock disabled");
+  });
+
+  registerWebAuthnBtn?.addEventListener("click", async () => {
+    const cfg = getAppLockConfig();
+    if (!cfg || !window.PublicKeyCredential || !window.isSecureContext) return;
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const userId = new TextEncoder().encode(state.username);
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: "safeMess", id: window.location.hostname },
+          user: { id: userId, name: state.handle || state.username, displayName: state.displayName || state.username },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+          timeout: 60000,
+        },
+      });
+      if (!cred?.rawId) throw new Error("No passkey credential returned");
+      const bytes = new Uint8Array(cred.rawId);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+      cfg.credIdB64 = btoa(bin);
+      localStorage.setItem(`safemess_applock::${state.username}`, JSON.stringify(cfg));
+      refreshAppLockSettingsUI();
+      showToast("Biometric / Passkey unlock enabled");
+    } catch (err) {
+      showBanner(`Biometric setup canceled or unsupported: ${err.message}`, "error");
+    }
+  });
+
+  appLockUnlockForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cfg = getAppLockConfig();
+    if (!cfg) return unlockAppNow();
+    const pin = (appLockPinInput?.value || "").trim();
+    const candidateHash = await hashPinWithSalt(pin, cfg.salt);
+    if (candidateHash === cfg.pinHash) {
+      unlockAppNow();
+    } else if (appLockError) {
+      appLockError.textContent = "Incorrect PIN. Try again.";
+      appLockError.classList.remove("hidden");
+    }
+  });
+
+  unlockBiometricBtn?.addEventListener("click", async () => {
+    const cfg = getAppLockConfig();
+    if (!cfg?.credIdB64 || !window.PublicKeyCredential) return;
+    try {
+      const rawId = base64ToUint8Array(cfg.credIdB64);
+      await navigator.credentials.get({
+        publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          allowCredentials: [{ id: rawId, type: "public-key" }],
+          userVerification: "required",
+          timeout: 60000,
+        },
+      });
+      unlockAppNow();
+    } catch (err) {
+      if (appLockError) {
+        appLockError.textContent = `Biometric check failed: ${err.message}`;
+        appLockError.classList.remove("hidden");
+      }
+    }
+  });
+
   shareLinkBtn.addEventListener("click", async () => {
     await navigator.clipboard.writeText(window.location.origin).catch(() => {});
     showToast(`Copied invite link: ${window.location.origin}`);
@@ -3255,6 +3548,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     state.publicKeyBase64 = storedKeys.publicKeyBase64;
     state.publicKeyFingerprint = await computeFingerprint(storedKeys.publicKeyBase64);
     setAuthenticatedUI(true);
+    refreshAppLockSettingsUI();
+    if (getAppLockConfig(saved.username)) lockAppNow();
     updateDebugCryptoPanel();
     const cachedUsers = await loadUsersCache(saved.username).catch(() => null);
     if (Array.isArray(cachedUsers) && cachedUsers.length) {
@@ -3275,6 +3570,8 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       state.handle = me.handle || me.username;
       state.displayName = me.display_name || "";
       state.avatar = me.avatar || "";
+      state.showOnlineStatus = me.show_online_status !== false;
+      if (onlinePrivacyToggle) onlinePrivacyToggle.checked = state.showOnlineStatus;
       state.token = saved.token;
       state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
       state.publicKeyBase64 = storedKeys.publicKeyBase64;

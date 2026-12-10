@@ -145,6 +145,7 @@ def init_db() -> None:
                     display_name TEXT NOT NULL DEFAULT '',
                     inbox_key TEXT NOT NULL DEFAULT '',
                     token_version INTEGER NOT NULL DEFAULT 1,
+                    show_online_status INTEGER NOT NULL DEFAULT 1,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -170,6 +171,8 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE users ADD COLUMN inbox_key TEXT NOT NULL DEFAULT ''")
             if "token_version" not in user_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+            if "show_online_status" not in user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN show_online_status INTEGER NOT NULL DEFAULT 1")
 
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users (LOWER(handle)) WHERE handle != ''"
@@ -236,6 +239,7 @@ def init_db() -> None:
                     pinned INTEGER NOT NULL DEFAULT 0,
                     reply_to_id INTEGER DEFAULT NULL,
                     client_msg_id TEXT DEFAULT NULL,
+                    expires_at DATETIME DEFAULT NULL,
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
                 """
@@ -257,6 +261,8 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE messages ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
             if "client_msg_id" not in msg_cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN client_msg_id TEXT DEFAULT NULL")
+            if "expires_at" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL")
 
             conn.execute(
                 """
@@ -272,6 +278,9 @@ def init_db() -> None:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_recipient_seen ON messages (recipient, sender, seen_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_expires_at ON messages (expires_at) WHERE expires_at IS NOT NULL"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_sessions_username ON sessions (username)"
@@ -320,6 +329,7 @@ def _parse_reactions(raw: Optional[str]) -> dict:
 
 
 def _serialize_message(row: sqlite3.Row) -> dict:
+    keys = row.keys()
     return {
         "id": row["id"],
         "sender": row["sender"],
@@ -333,8 +343,20 @@ def _serialize_message(row: sqlite3.Row) -> dict:
         "reactions": _parse_reactions(row["reactions_json"]),
         "pinned": bool(row["pinned"]),
         "reply_to_id": row["reply_to_id"],
+        "expires_at": row["expires_at"] if "expires_at" in keys else None,
         "timestamp": row["timestamp"],
     }
+
+
+def purge_expired_messages(conn: sqlite3.Connection) -> int:
+    with conn:
+        cur = conn.execute(
+            "DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP"
+        )
+        deleted = cur.rowcount or 0
+    if deleted > 0:
+        conn.execute("PRAGMA incremental_vacuum(500)")
+    return deleted
 
 
 def _toggle_reaction_in_db(conn: sqlite3.Connection, message_id: int, username: str, emoji: str) -> Optional[dict]:
@@ -433,6 +455,7 @@ def _ack_delivered_in_db(conn: sqlite3.Connection, message_id: int, recipient: s
 
 
 def enforce_storage_limits(conn: sqlite3.Connection) -> bool:
+    purge_expired_messages(conn)
     with conn:
         conn.execute(
             "DELETE FROM messages WHERE is_media = 1 AND timestamp < datetime('now', '-14 days')"

@@ -21,7 +21,7 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `LocalCacheStore` (`chat_cache`, `media_cache`, `directory_cache`, `hidden_messages`), 12 MiB `ImageBitmapCache`, `peerCryptoCache`, `MediaViewerDialog`, `AvatarEditorDialog`, multi-select animations, shared `OkHttpClient` pool, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
-| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.1`). |
+| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.6.0`). |
 | **[FEATURE_TRACKER.md](./FEATURE_TRACKER.md)** | **Feature Roadmap & Progress Tracker** | Live backlog (`To Add` — motto *"Your Conversations belong to you."*) + categorized changelog (`Added`, `Fixed`, `Changed`, `Removed`). |
 | **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
@@ -40,7 +40,7 @@ safeMess/
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts, audit logs
 │   ├── google_auth.py       # Google OAuth PKCE flow & Android safemess:// deep-link support
 │   ├── fallback_sync.py     # ES256 relay tokens, SHA-256 digest-skipped directory sync & drain loop
-│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index & sync suite (12 tests)
+│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index, sync & privacy suite (14 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)
@@ -59,6 +59,7 @@ safeMess/
 │           └── kotlin/com/safemess/app/
 │               ├── MainActivity.kt                      # Edge-to-edge & OAuth deep-link entry
 │               ├── crypto/SecurePrefs.kt                # AndroidKeyStore AES-256-GCM prefs wrapper
+│               ├── crypto/AppLockHelper.kt          # Salted SHA-256 PIN + BiometricPrompt unlock helper
 │               ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
 │               ├── network/SafeMessApi.kt               # OkHttp REST/shared ConnectionPool + WebSocket + Supabase relay
 │               ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications

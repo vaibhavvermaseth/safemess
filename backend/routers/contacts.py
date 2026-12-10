@@ -52,7 +52,7 @@ def add_contact_by_handle(
     try:
         peer_row = conn.execute(
             """
-            SELECT username, handle, display_name, public_key, avatar, created_at
+            SELECT username, handle, display_name, public_key, avatar, show_online_status, created_at
             FROM users
             WHERE LOWER(handle) = LOWER(?) OR LOWER(username) = LOWER(?)
             """,
@@ -87,7 +87,7 @@ def add_contact_by_handle(
             "public_key": peer_row["public_key"],
             "avatar": peer_row["avatar"],
             "created_at": peer_row["created_at"],
-            "online": manager.is_online(peer_name),
+            "online": bool(peer_row["show_online_status"]) and manager.is_online(peer_name),
         },
     }
 
@@ -235,7 +235,7 @@ def search_users(
     conn = get_db_connection()
     try:
         base_sql = """
-            SELECT DISTINCT u.username, u.handle, u.display_name, u.avatar, u.created_at
+            SELECT DISTINCT u.username, u.handle, u.display_name, u.avatar, u.show_online_status, u.created_at
             FROM users u
             WHERE u.username != ?
               AND (
@@ -270,7 +270,7 @@ def search_users(
                 "display_name": row["display_name"] or "",
                 "avatar": row["avatar"],
                 "created_at": row["created_at"],
-                "online": manager.is_online(row["username"]),
+                "online": bool(row["show_online_status"]) and manager.is_online(row["username"]),
             }
             for row in rows
         ]
@@ -293,7 +293,7 @@ def get_public_key(
     try:
         row = conn.execute(
             """
-            SELECT username, handle, display_name, public_key, avatar, created_at
+            SELECT username, handle, display_name, public_key, avatar, show_online_status, created_at
             FROM users
             WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)
             """,
@@ -323,5 +323,6 @@ def get_public_key(
         "display_name": row["display_name"] or "",
         "public_key": row["public_key"],
         "avatar": row["avatar"],
+        "online": bool(row["show_online_status"]) and manager.is_online(row["username"]),
         "created_at": row["created_at"],
     }

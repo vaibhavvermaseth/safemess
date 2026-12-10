@@ -66,6 +66,7 @@ data class AuthResult(
     val avatar: String = "",
     val handle: String = "",
     val displayName: String = "",
+    val showOnlineStatus: Boolean = true,
     val fallback: FallbackConfig? = null
 )
 
@@ -115,6 +116,7 @@ data class WireMessage(
     val reactions: Map<String, List<String>> = emptyMap(),
     val pinned: Boolean = false,
     val replyToId: Long? = null,
+    val expiresAt: String? = null,
     val timestamp: String
 )
 
@@ -127,6 +129,7 @@ data class MessageInfo(
     val seenAt: String?,
     val edited: Boolean,
     val pinned: Boolean,
+    val expiresAt: String? = null,
     val reactions: Map<String, List<String>>
 )
 
@@ -139,7 +142,7 @@ data class AppVersionInfo(
 
 sealed class WsEvent {
     data class Message(val msg: WireMessage) : WsEvent()
-    data class Ack(val id: Long, val iv: String) : WsEvent()
+    data class Ack(val id: Long, val iv: String, val expiresAt: String? = null) : WsEvent()
     data class Edited(val id: Long, val sender: String, val ciphertext: String, val iv: String) : WsEvent()
     data class Deleted(val id: Long) : WsEvent()
     data class Status(val id: Long, val deliveredAt: String?, val seenAt: String?) : WsEvent()
@@ -370,6 +373,7 @@ class SafeMessApi {
                 avatar = parsed.optString("avatar", ""),
                 handle = parsed.optString("handle", parsed.getString("username")),
                 displayName = parsed.optString("display_name", ""),
+                showOnlineStatus = parsed.optBoolean("show_online_status", true),
                 fallback = FallbackConfig.fromJson(parsed.optJSONObject("fallback"))
     )
 
@@ -590,6 +594,7 @@ class SafeMessApi {
                 avatar = obj.optString("avatar", ""),
                 handle = obj.optString("handle", obj.getString("username")),
                 displayName = obj.optString("display_name", ""),
+                showOnlineStatus = obj.optBoolean("show_online_status", true),
                 fallback = FallbackConfig.fromJson(obj.optJSONObject("fallback"))
             )
         }
@@ -828,6 +833,22 @@ class SafeMessApi {
         }
     }
 
+    suspend fun updateOnlinePrivacy(baseUrl: String, token: String, showOnlineStatus: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply { put("show_online_status", showOnlineStatus) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/profile/privacy")
+            .header("Authorization", "Bearer $token")
+            .put(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val obj = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "Privacy update failed (${res.code})")
+            }
+            obj?.optBoolean("show_online_status", showOnlineStatus) ?: showOnlineStatus
+        }
+    }
+
     suspend fun changePassword(
         baseUrl: String,
         token: String,
@@ -870,7 +891,8 @@ class SafeMessApi {
         iv: String,
         isMedia: Boolean = false,
         replyToId: Long? = null,
-        clientMsgId: String
+        clientMsgId: String,
+        expiresInSeconds: Int? = null
     ): WireMessage = withContext(Dispatchers.IO) {
         val bodyJson = JSONObject().apply {
             put("recipient", recipient)
@@ -879,6 +901,7 @@ class SafeMessApi {
             put("is_media", isMedia)
             put("client_msg_id", clientMsgId)
             if (replyToId != null && replyToId > 0L) put("reply_to_id", replyToId)
+            if (expiresInSeconds != null && expiresInSeconds > 0) put("expires_in_seconds", expiresInSeconds)
         }
         val request = Request.Builder()
             .url("${normalizeBaseUrl(baseUrl)}/api/messages/send")
@@ -960,6 +983,7 @@ class SafeMessApi {
         reactions = parseReactionsMap(obj.optJSONObject("reactions")),
         pinned = obj.optBoolean("pinned", false),
         replyToId = if (obj.isNull("reply_to_id")) null else obj.optLong("reply_to_id", 0L).takeIf { it > 0L },
+        expiresAt = obj.optString("expires_at", "").ifBlank { null }.takeIf { it != "null" },
         timestamp = obj.optString("timestamp", "")
     )
 
@@ -1019,6 +1043,7 @@ class SafeMessApi {
                 seenAt = obj.optString("seen_at", "").ifBlank { null }.takeIf { it != "null" },
                 edited = obj.optBoolean("edited", false),
                 pinned = obj.optBoolean("pinned", false),
+                expiresAt = obj.optString("expires_at", "").ifBlank { null }.takeIf { it != "null" },
                 reactions = parseReactionsMap(obj.optJSONObject("reactions"))
             )
         }
@@ -1220,7 +1245,8 @@ class SafeMessApi {
                         "ack" -> onEvent(
                             WsEvent.Ack(
                                 id = obj.optLong("id", 0L),
-                                iv = obj.optString("iv", "")
+                                iv = obj.optString("iv", ""),
+                                expiresAt = obj.optString("expires_at", "").ifBlank { null }.takeIf { it != "null" }
                             )
                         )
                         "message_edited" -> onEvent(

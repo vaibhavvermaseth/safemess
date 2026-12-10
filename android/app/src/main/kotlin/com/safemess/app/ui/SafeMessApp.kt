@@ -65,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.safemess.app.BuildConfig
 import com.safemess.app.ui.components.AvatarEditorDialog
 import com.safemess.app.ui.screens.AccountSecuritySheet
+import com.safemess.app.ui.screens.AppLockOverlay
 import com.safemess.app.ui.screens.AuthScreen
 import com.safemess.app.ui.screens.ChangePasswordDialog
 import com.safemess.app.ui.screens.ChatScreen
@@ -106,6 +107,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
 
     val openAvatarPicker: (Boolean) -> Unit = { forSignup ->
         avatarEditForSignup = forSignup
+        vm.suppressNextAppLock()
         imagePicker.launch("image/*")
     }
 
@@ -142,6 +144,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         val url = state.pendingOAuthBrowserUrl
         if (!url.isNullOrBlank()) {
             vm.consumePendingOAuthBrowserUrl()
+            vm.suppressNextAppLock()
             val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
                 putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
                 putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
@@ -163,6 +166,14 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             snackbarIsError = state.isError
             snackbarHostState.showSnackbar(msg)
             vm.clearStatus()
+        }
+    }
+
+    LaunchedEffect(state.isAppLocked) {
+        if (state.isAppLocked) {
+            showAccountSecuritySheet = false
+            showChangePasswordDialog = false
+            if (drawerState.isOpen) drawerState.close()
         }
     }
 
@@ -226,6 +237,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                         onOpenChangePassword = {
                             showChangePasswordDialog = true
                             scope.launch { drawerState.close() }
+                        },
+                        onLockNow = {
+                            scope.launch { drawerState.close() }
+                            vm.lockAppNow()
                         },
                         onCheckUpdates = {
                             vm.checkForUpdates(manual = true)
@@ -395,6 +410,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onInspectInfo = vm::inspectMessageInfo,
                                 onThreadSearchChange = vm::updateThreadSearch,
                                 onTypingChange = vm::notifyTyping,
+                                onDisappearTimerChange = vm::setDisappearTimer,
+                                onWillOpenPicker = vm::suppressNextAppLock,
                                 onBlockUser = { vm.blockPeer(state.peerUsername) },
                                 onReportUser = { reason, details, alsoBlock ->
                                     vm.reportPeer(state.peerUsername, reason, details, alsoBlock)
@@ -414,6 +431,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onSaveServerUrl = vm::updateServerUrl,
                 onLinkGoogle = vm::linkGoogleAccount,
                 onUnlinkGoogle = vm::unlinkGoogleAccount,
+                onToggleOnlinePrivacy = vm::setShowOnlineStatus,
+                onEnableAppLock = vm::enableAppLock,
+                onToggleBiometricLock = vm::setBiometricLockEnabled,
+                onDisableAppLock = vm::disableAppLock,
                 onCheckUsername = vm::checkUsernameAvailability,
                 onUnblockUser = vm::unblockPeer,
                 onLogoutAll = {
@@ -428,6 +449,18 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onOpenDeleteAccountPage = openDeleteAccountPortal,
                 onCopyHandle = { copyOwnHandle() },
                 onDismiss = { showAccountSecuritySheet = false }
+            )
+        }
+
+        if (state.isAppLocked) {
+            AppLockOverlay(
+                username = state.username,
+                canUseBiometrics = state.canUseBiometrics,
+                biometricEnabled = state.biometricLockEnabled,
+                errorText = state.appLockError,
+                onUnlockPin = vm::verifyPinAndUnlock,
+                onRequestBiometric = vm::promptBiometricUnlock,
+                onLogout = vm::logout
             )
         }
 

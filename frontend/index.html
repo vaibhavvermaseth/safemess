@@ -86,6 +86,7 @@
         <div class="rail-divider"></div>
         <button id="openPaletteBtn" type="button" class="rail-icon-btn" title="Command Palette (⌘K)">⌘</button>
         <button id="openSettingsBtn" type="button" class="rail-icon-btn" title="Account & Security Settings">⚙</button>
+        <button id="lockAppNowBtn" type="button" class="rail-icon-btn hidden" title="Lock safeMess now">🔒</button>
       </div>
 
       <div class="rail-bottom">
@@ -153,6 +154,10 @@
         </div>
 
         <div class="thread-header-right">
+          <div id="disappearPill" class="disappear-pill hidden" title="Disappearing messages timer">
+            <span>⏱</span>
+            <span id="disappearPillLabel" class="mono-label">24h</span>
+          </div>
           <div id="sharedSecretPill" class="e2e-pill" title="End-to-End Encrypted">
             <span>🔒</span>
             <span class="mono-label">E2E</span>
@@ -287,6 +292,16 @@
           <span>🌙 Obsidian Mode</span>
           <input id="darkModeToggle" type="checkbox" />
         </label>
+        <div id="disappearDrawerWrap" class="hidden" style="margin-top:4px;">
+          <label for="disappearTimerSelect" class="muted-small" style="display:block;margin-bottom:4px;">⏱ Disappearing Messages</label>
+          <select id="disappearTimerSelect" class="drawer-select">
+            <option value="0">Off</option>
+            <option value="60">1 minute</option>
+            <option value="3600">1 hour</option>
+            <option value="86400">24 hours</option>
+            <option value="604800">7 days</option>
+          </select>
+        </div>
         <a href="/privacy" target="_blank" rel="noopener noreferrer" class="drawer-action-btn" style="text-decoration:none;text-align:center;">Privacy Policy</a>
         <button id="blockPeerBtn" type="button" class="drawer-action-btn hidden" style="color:var(--danger);margin-top:6px;">Block User</button>
         <button id="reportPeerBtn" type="button" class="drawer-action-btn hidden" style="color:var(--danger);margin-top:6px;">Report User</button>
@@ -322,6 +337,23 @@
           <input id="displayNameEditInput" type="text" placeholder="Display Name (optional)" autocomplete="off" />
           <button type="submit" class="btn-secondary">Save Profile</button>
         </form>
+        <div class="modal-divider"></div>
+        <div class="drawer-section-label">Privacy Controls</div>
+        <label class="toggle-row">
+          <span>🟢 Show Online Status to Peers</span>
+          <input id="onlinePrivacyToggle" type="checkbox" checked />
+        </label>
+        <div class="modal-divider"></div>
+        <div class="drawer-section-label">App Lock &amp; Biometric Unlock</div>
+        <p id="appLockStatusText" class="muted-small">App Lock is off.</p>
+        <form id="appLockForm" class="auth-stack">
+          <input id="appLockPinSetupInput" type="password" inputmode="numeric" placeholder="Set App Lock PIN (4–12 digits)" autocomplete="off" />
+          <div class="auth-actions">
+            <button id="saveAppLockPinBtn" type="submit" class="btn-secondary" style="flex:1;">Enable / Update PIN</button>
+            <button id="disableAppLockBtn" type="button" class="btn-danger hidden">Disable</button>
+          </div>
+        </form>
+        <button id="registerWebAuthnBtn" type="button" class="btn-secondary hidden" style="width:100%;">🪪 Enable Biometric / Passkey Unlock</button>
         <div class="modal-divider"></div>
         <div class="drawer-section-label">Blocked Users</div>
         <div id="blockedUsersList" class="auth-stack" style="margin-bottom:8px;">
@@ -432,6 +464,28 @@
           <button id="applyAvatarEditorBtn" type="button" class="btn-primary" style="flex:1;">Save Photo</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="appLockOverlay" class="app-lock-overlay hidden" role="dialog" aria-modal="true">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-monogram">🔒</div>
+        <div>
+          <h1>safeMess Locked</h1>
+          <p id="appLockHandleText" class="muted-text">Verify biometrics or PIN to view your chats</p>
+        </div>
+      </div>
+      <form id="appLockUnlockForm" class="auth-stack">
+        <div class="field">
+          <label for="appLockPinInput">App Lock PIN</label>
+          <input id="appLockPinInput" type="password" inputmode="numeric" placeholder="Enter your PIN" autocomplete="off" />
+        </div>
+        <div id="appLockError" class="muted-small hidden" style="color:var(--danger);"></div>
+        <button id="unlockPinBtn" type="submit" class="btn-primary" style="width:100%;">Unlock</button>
+        <button id="unlockBiometricBtn" type="button" class="btn-secondary hidden" style="width:100%;">🪪 Unlock with Biometrics / Passkey</button>
+        <button id="appLockLogoutBtn" type="button" class="btn-danger" style="width:100%;">Log Out</button>
+      </form>
     </div>
   </div>
 

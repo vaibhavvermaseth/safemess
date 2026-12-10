@@ -53,7 +53,8 @@ When a user selects an attachment in the paperclip picker (`handleAttachmentSele
 
 ## 4.5 Privacy, Key Verification, XSS Hardening & Account Deletion
 
-- **Fingerprint Verification**: The info drawer displays your SHA-256 public key fingerprint (`myFingerprintEl`), peer fingerprint (`peerFingerprintEl`), and ECDH shared-secret status.
+- **Fingerprint Verification & Privacy Controls**: The info drawer displays your SHA-256 public key fingerprint (`myFingerprintEl`), peer fingerprint (`peerFingerprintEl`), ECDH shared-secret status, and per-conversation **Disappearing Messages** timer (`Off` / `1m` / `1h` / `24h` / `7d`, persisted in `localStorage("safemess_disappear::<pair>")` with a 10s local expiry sweep).
+- **App Lock & Online Status Privacy**: Settings includes the **Show online status** toggle (`GET/PUT /api/profile/privacy`), plus **App Lock** (`safemess_applock::<user>`, salted SHA-256 PIN + HTTPS WebAuthn platform biometric/passkey unlock via `#appLockOverlay` and rail lock button `#lockAppNowBtn`).
 - **XSS & Attachment Safety**: Message date dividers and message info rows are built using safe DOM `createElement` + `.textContent` (no `.innerHTML` string interpolation), and attachment `data:` URLs enforce strict MIME allowlists (`safeImageDataUrl` / `safeAttachmentDataUrl`) + sanitized download filenames (`safeDownloadName`).
 - **Self-Service Identity, Moderation & Account Deletion**:
   - Sign-up and Settings validate `@username` availability live against `GET /api/users/check-username`.

@@ -1,8 +1,10 @@
 package com.safemess.app.security
 
+import com.safemess.app.crypto.AppLockHelper
 import com.safemess.app.ui.SafeMessViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,5 +36,23 @@ class SecurityChecksTest {
         assertEquals("", SafeMessViewModel.normalizeHandle("   "))
         assertTrue(SafeMessViewModel.isValidHandle("a".repeat(30)))
         assertFalse(SafeMessViewModel.isValidHandle("admin.user-bad"))
+    }
+
+    @Test
+    fun `app lock salted pin hashing and constant time verification`() {
+        val salt1 = AppLockHelper.generateSalt()
+        val salt2 = AppLockHelper.generateSalt()
+        assertEquals(32, salt1.length)
+        assertNotEquals(salt1, salt2)
+
+        val hash1 = AppLockHelper.hashPin("258096", salt1)
+        val hash2 = AppLockHelper.hashPin("258096", salt2)
+        assertEquals(64, hash1.length)
+        assertNotEquals(hash1, hash2)
+
+        assertTrue(AppLockHelper.verifyPin("258096", salt1, hash1))
+        assertFalse(AppLockHelper.verifyPin("258095", salt1, hash1))
+        assertFalse(AppLockHelper.verifyPin("", salt1, hash1))
+        assertFalse(AppLockHelper.verifyPin("258096", "", hash1))
     }
 }

@@ -40,6 +40,39 @@ internal class LocalCacheStore(context: Context) {
         return File(dir, "$safeOwner.json")
     }
 
+    private fun disappearTimerFileFor(user1: String, user2: String): File {
+        val dir = File(appContext.filesDir, "disappear_timers").apply { mkdirs() }
+        return File(dir, "${encodedPair(user1, user2)}.txt")
+    }
+
+    fun saveDisappearTimer(user1: String, user2: String, seconds: Int) {
+        if (user1.isBlank() || user2.isBlank()) return
+        runCatching {
+            val file = disappearTimerFileFor(user1, user2)
+            if (seconds > 0) file.writeText(seconds.toString())
+            else file.delete()
+        }
+    }
+
+    fun loadDisappearTimer(user1: String, user2: String): Int {
+        if (user1.isBlank() || user2.isBlank()) return 0
+        return runCatching {
+            val f = disappearTimerFileFor(user1, user2)
+            if (f.exists()) f.readText().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0 else 0
+        }.getOrDefault(0)
+    }
+
+    fun isBubbleExpired(b: ChatBubble, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val raw = b.expiresAt?.trim()?.takeIf { it.isNotBlank() } ?: return false
+        val normalized = raw.replace("T", " ").substringBefore('.').removeSuffix("Z").take(19)
+        val parsed = runCatching {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.parse(normalized)?.time
+        }.getOrNull() ?: return false
+        return parsed <= nowMillis
+    }
+
     private fun hiddenMessagesFileFor(user1: String, user2: String): File {
         val dir = File(appContext.filesDir, "hidden_messages").apply { mkdirs() }
         return File(dir, "${encodedPair(user1, user2)}.json")
@@ -199,6 +232,7 @@ internal class LocalCacheStore(context: Context) {
                 put("mimeType", bubble.mimeType ?: "application/octet-stream")
                 put("fileSize", bubble.fileSize)
                 put("mediaBase64", bubble.mediaBase64)
+                if (!bubble.expiresAt.isNullOrBlank()) put("expiresAt", bubble.expiresAt)
             }
             file.writeText(json.toString())
         }
@@ -224,7 +258,8 @@ internal class LocalCacheStore(context: Context) {
                     fileName = obj.optString("fileName", "").ifBlank { null },
                     mimeType = obj.optString("mimeType", "").ifBlank { null },
                     fileSize = obj.optLong("fileSize", 0L),
-                    mediaBase64 = obj.optString("mediaBase64", "").ifBlank { null }
+                    mediaBase64 = obj.optString("mediaBase64", "").ifBlank { null },
+                    expiresAt = obj.optString("expiresAt", "").ifBlank { null }
                 )
             }.getOrNull()
         }
@@ -246,7 +281,9 @@ internal class LocalCacheStore(context: Context) {
             if (cached.iv.isNotBlank()) seenIvs.add(cached.iv)
             combined.add(cached)
         }
-        return combined.sortedWith(compareBy<ChatBubble> { it.timestamp }.thenBy { it.id })
+        return combined
+            .filterNot { isBubbleExpired(it) }
+            .sortedWith(compareBy<ChatBubble> { it.timestamp }.thenBy { it.id })
     }
 
     fun saveChatCache(
@@ -271,6 +308,7 @@ internal class LocalCacheStore(context: Context) {
                     put("seenAt", b.seenAt ?: "")
                     put("pinned", b.pinned)
                     if (b.replyToId != null) put("replyToId", b.replyToId)
+                    if (!b.expiresAt.isNullOrBlank()) put("expiresAt", b.expiresAt)
                     val rObj = JSONObject()
                     b.reactions.forEach { (k, v) ->
                         val uArr = JSONArray()
@@ -327,7 +365,8 @@ internal class LocalCacheStore(context: Context) {
                             seenAt = obj.optString("seenAt", "").ifBlank { null },
                             reactions = reactions,
                             pinned = obj.optBoolean("pinned", false),
-                            replyToId = if (obj.isNull("replyToId")) null else obj.optLong("replyToId", 0L).takeIf { it > 0L }
+                            replyToId = if (obj.isNull("replyToId")) null else obj.optLong("replyToId", 0L).takeIf { it > 0L },
+                            expiresAt = obj.optString("expiresAt", "").ifBlank { null }
                         )
                     )
                 }

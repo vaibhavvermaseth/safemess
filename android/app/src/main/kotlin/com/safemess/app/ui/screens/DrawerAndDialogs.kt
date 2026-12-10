@@ -1,6 +1,9 @@
 package com.safemess.app.ui.screens
 
+import android.app.Activity
 import android.content.ClipData
+import android.os.CancellationSignal
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +63,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.safemess.app.BuildConfig
@@ -82,6 +89,7 @@ fun DrawerMenuContent(
     onAllChats: () -> Unit,
     onOpenAccountSecurity: () -> Unit,
     onOpenChangePassword: () -> Unit,
+    onLockNow: () -> Unit = {},
     onCheckUpdates: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onCopyHandle: () -> Unit,
@@ -210,6 +218,15 @@ fun DrawerMenuContent(
                 icon = { Icon(SafeMessIcons.Key, contentDescription = null) },
                 modifier = Modifier.padding(itemPadding)
             )
+            if (state.appLockEnabled) {
+                NavigationDrawerItem(
+                    label = { Text("Lock app now") },
+                    selected = false,
+                    onClick = onLockNow,
+                    icon = { Icon(SafeMessIcons.Lock, contentDescription = null) },
+                    modifier = Modifier.padding(itemPadding)
+                )
+            }
             if (BuildConfig.ENABLE_IN_APP_OTA) {
                 NavigationDrawerItem(
                     label = { Text("Check for updates") },
@@ -336,6 +353,10 @@ fun AccountSecuritySheet(
     onSaveServerUrl: (String) -> Unit,
     onLinkGoogle: () -> Unit,
     onUnlinkGoogle: () -> Unit,
+    onToggleOnlinePrivacy: (Boolean) -> Unit = {},
+    onEnableAppLock: (String, Boolean) -> Boolean = { _, _ -> false },
+    onToggleBiometricLock: (Boolean) -> Unit = {},
+    onDisableAppLock: () -> Unit = {},
     onCheckUsername: suspend (String) -> Pair<Boolean, String?> = { true to null },
     onUnblockUser: (String) -> Unit = {},
     onLogoutAll: () -> Unit,
@@ -351,6 +372,9 @@ fun AccountSecuritySheet(
     var displayDraft by remember(state.displayName) { mutableStateOf(state.displayName) }
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var pinDraft by remember { mutableStateOf("") }
+    var pinBioDraft by remember(state.biometricLockEnabled) { mutableStateOf(state.biometricLockEnabled || state.canUseBiometrics) }
     var deletePwDraft by remember { mutableStateOf("") }
     var handleHint by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
     val colors = LocalMessengerColors.current
@@ -495,6 +519,96 @@ fun AccountSecuritySheet(
 
             HorizontalDivider(color = colors.hairlineDivider)
 
+            Text(
+                text = "Privacy Controls",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleOnlinePrivacy(!state.showOnlineStatus) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Show online status",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Allow contacts to see when you're online",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = state.showOnlineStatus,
+                    onCheckedChange = onToggleOnlinePrivacy
+                )
+            }
+
+            SheetDetailRow(
+                label = "App Lock (PIN & Biometrics)",
+                value = if (state.appLockEnabled) {
+                    if (state.biometricLockEnabled) "Enabled (PIN + Biometrics)" else "Enabled (PIN)"
+                } else {
+                    "Off"
+                }
+            )
+
+            if (state.appLockEnabled && state.canUseBiometrics) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleBiometricLock(!state.biometricLockEnabled) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Unlock with fingerprint / face",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = state.biometricLockEnabled,
+                        onCheckedChange = onToggleBiometricLock
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        pinDraft = ""
+                        pinBioDraft = state.canUseBiometrics
+                        showPinDialog = true
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (state.appLockEnabled) "Change PIN" else "Set App Lock PIN")
+                }
+                if (state.appLockEnabled) {
+                    OutlinedButton(
+                        onClick = onDisableAppLock,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Disable")
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.hairlineDivider)
+
             OutlinedTextField(
                 value = serverDraft,
                 onValueChange = { serverDraft = it },
@@ -591,6 +705,67 @@ fun AccountSecuritySheet(
         }
     }
 
+    if (showPinDialog) {
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text(if (state.appLockEnabled) "Update App Lock PIN" else "Set App Lock PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter a 4 to 12 digit PIN required whenever safeMess is opened or resumed.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pinDraft,
+                        onValueChange = { next -> pinDraft = next.filter { it.isDigit() }.take(12) },
+                        label = { Text("4-12 digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (state.canUseBiometrics) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { pinBioDraft = !pinBioDraft }
+                        ) {
+                            Text(
+                                text = "Also enable biometric unlock",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Switch(
+                                checked = pinBioDraft,
+                                onCheckedChange = { pinBioDraft = it }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (onEnableAppLock(pinDraft, pinBioDraft)) {
+                            showPinDialog = false
+                            pinDraft = ""
+                        }
+                    },
+                    enabled = pinDraft.length >= 4
+                ) {
+                    Text("Save PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = {
@@ -675,6 +850,9 @@ fun MessageInfoBottomSheet(
             SheetDetailRow("Seen", info.seenAt ?: "Not seen yet", monospaceValue = true)
             SheetDetailRow("Edited", if (info.edited) "Yes" else "No")
             SheetDetailRow("Pinned", if (info.pinned) "Yes" else "No")
+            if (!info.expiresAt.isNullOrBlank()) {
+                SheetDetailRow("Disappears", info.expiresAt, monospaceValue = true)
+            }
         }
     }
 }
@@ -789,4 +967,111 @@ fun UpdateAvailableDialog(
             }
         }
     )
+}
+
+@Composable
+fun AppLockOverlay(
+    username: String,
+    canUseBiometrics: Boolean,
+    biometricEnabled: Boolean,
+    errorText: String?,
+    onUnlockPin: (String) -> Unit,
+    onRequestBiometric: (Activity) -> CancellationSignal?,
+    onLogout: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    var pinInput by remember { mutableStateOf("") }
+
+    DisposableEffect(activity, biometricEnabled, canUseBiometrics) {
+        val signal = if (activity != null && biometricEnabled && canUseBiometrics) {
+            onRequestBiometric(activity)
+        } else {
+            null
+        }
+        onDispose { signal?.cancel() }
+    }
+
+    BackHandler(enabled = true) {}
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = SafeMessIcons.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "safeMess Locked",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (username.isNotBlank()) {
+                Text(
+                    text = "@$username",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            OutlinedTextField(
+                value = pinInput,
+                onValueChange = { next -> pinInput = next.filter { it.isDigit() }.take(12) },
+                label = { Text("Enter PIN") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!errorText.isNullOrBlank()) {
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    val entered = pinInput
+                    pinInput = ""
+                    onUnlockPin(entered)
+                },
+                enabled = pinInput.length >= 4,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Unlock")
+            }
+            if (activity != null && biometricEnabled && canUseBiometrics) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { onRequestBiometric(activity) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Use Biometrics")
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(onClick = onLogout) {
+                Text("Sign out", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
 }

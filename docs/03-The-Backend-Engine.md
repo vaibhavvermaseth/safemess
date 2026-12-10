@@ -24,14 +24,14 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
    - `password_hash` (`$argon2id$...`, auto-upgrading legacy PBKDF2 hashes on login)
    - `public_key` (X.509 SPKI Base64 ECDH `P-256` key, bounded 64–256 decoded bytes)
    - `encrypted_private_key`, `key_salt`, `key_iv` (for zero-knowledge multi-device restore)
-   - `avatar` (verified JPEG/PNG/WebP Base64 Data URL <= 200 KB), `inbox_key`, `token_version`
+   - `avatar` (verified JPEG/PNG/WebP Base64 Data URL <= 200 KB), `inbox_key`, `token_version`, `show_online_status` (boolean online visibility flag)
 2. **`contacts`**:
    - `(owner, peer)` mutual relationship pairs enabling IDOR-protected key exchange and chat access, indexed by `idx_contacts_peer`.
 3. **`sessions`**:
    - `token` (`sha256:<hex>`), `username`, `expires_at` (14-day sliding TTL), `token_version`, `created_at` (indexed by `idx_sessions_username`).
 4. **`messages`**:
-   - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `timestamp`
-   - Indexed by `idx_messages_pair_time`, `idx_messages_client_id`, and covering `idx_messages_recipient_seen`.
+   - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `expires_at`, `timestamp`
+   - Indexed by `idx_messages_pair_time`, `idx_messages_client_id`, `idx_messages_expires_at`, and covering `idx_messages_recipient_seen`; `purge_expired_messages(conn)` deletes expired disappearing messages before queries and inside `enforce_storage_limits`.
 5. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
    - `blocked_users` (`(blocker, blocked)` PRIMARY KEY, plus `idx_blocked_users_blocked`): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
    - `user_reports` (`id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`): accepts validated abuse reports (`spam`, `harassment`, `impersonation`, `other`) via `POST /api/contacts/report` with optional `also_block=true`.

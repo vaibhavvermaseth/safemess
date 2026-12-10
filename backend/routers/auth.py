@@ -24,6 +24,7 @@ from schemas import (
     DeleteAccountRequest,
     KeyBackupRequest,
     LoginRequest,
+    PrivacySettingsRequest,
     RegisterRequest,
     UpdateHandleRequest,
 )
@@ -89,7 +90,7 @@ def register_user(request: Request, payload: RegisterRequest, background_tasks: 
         row = conn.execute(
             """
             SELECT id, username, handle, display_name, public_key, encrypted_private_key,
-                   key_salt, key_iv, avatar, created_at
+                   key_salt, key_iv, avatar, show_online_status, created_at
             FROM users WHERE username = ?
             """,
             (payload.username,),
@@ -112,6 +113,7 @@ def register_user(request: Request, payload: RegisterRequest, background_tasks: 
         "key_salt": row["key_salt"],
         "key_iv": row["key_iv"],
         "avatar": row["avatar"],
+        "show_online_status": bool(row["show_online_status"]),
         "created_at": row["created_at"],
         "fallback": fallback_cfg,
     }
@@ -176,7 +178,7 @@ def login_user(request: Request, payload: LoginRequest, background_tasks: Backgr
         updated = conn.execute(
             """
             SELECT id, username, handle, display_name, public_key, encrypted_private_key,
-                   key_salt, key_iv, avatar, created_at
+                   key_salt, key_iv, avatar, show_online_status, created_at
             FROM users WHERE username = ?
             """,
             (actual_username,),
@@ -200,6 +202,7 @@ def login_user(request: Request, payload: LoginRequest, background_tasks: Backgr
         "key_salt": updated["key_salt"],
         "key_iv": updated["key_iv"],
         "avatar": updated["avatar"],
+        "show_online_status": bool(updated["show_online_status"]),
         "created_at": updated["created_at"],
         "fallback": fallback_cfg,
     }
@@ -211,7 +214,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
     conn = get_db_connection()
     try:
         row = conn.execute(
-            "SELECT id, username, handle, display_name, public_key, avatar, created_at FROM users WHERE username = ?",
+            "SELECT id, username, handle, display_name, public_key, avatar, show_online_status, created_at FROM users WHERE username = ?",
             (current_user,),
         ).fetchone()
         if row is None:
@@ -227,9 +230,51 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         "display_name": row["display_name"] or "",
         "public_key": row["public_key"],
         "avatar": row["avatar"],
+        "show_online_status": bool(row["show_online_status"]),
         "created_at": row["created_at"],
         "fallback": fallback_cfg,
     }
+
+
+@router.get("/api/profile/privacy")
+def get_privacy_settings(authorization: Optional[str] = Header(default=None)) -> dict:
+    current_user = require_auth_user(authorization)
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT show_online_status FROM users WHERE username = ?", (current_user,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return {"status": "ok", "show_online_status": bool(row["show_online_status"])}
+    finally:
+        conn.close()
+
+
+@router.put("/api/profile/privacy")
+def update_privacy_settings(
+    request: Request,
+    payload: PrivacySettingsRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    rate_limiter.check("privacy_update", current_user, limit=30, window_seconds=300)
+    conn = get_db_connection()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE users SET show_online_status = ? WHERE username = ?",
+                (1 if payload.show_online_status else 0, current_user),
+            )
+        record_audit_event(
+            conn,
+            "privacy_update",
+            current_user,
+            get_client_ip(request),
+            "ok",
+            f"show_online={payload.show_online_status}",
+        )
+    finally:
+        conn.close()
+    return {"status": "ok", "show_online_status": bool(payload.show_online_status)}
 
 
 @router.get("/api/fallback/config")

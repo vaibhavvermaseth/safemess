@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -211,7 +213,7 @@ fun SheetDetailRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PeerSecuritySheet(
     peerUsername: String,
@@ -219,6 +221,8 @@ fun PeerSecuritySheet(
     myFingerprint: String,
     peerFingerprint: String,
     isOnline: Boolean,
+    disappearTimerSecs: Int = 0,
+    onDisappearTimerChange: (Int) -> Unit = {},
     onSearchInChat: () -> Unit,
     onBlockUser: () -> Unit,
     onReportUser: (String, String, Boolean) -> Unit,
@@ -315,6 +319,32 @@ fun PeerSecuritySheet(
                     }
                 }
             )
+
+            HorizontalDivider(color = colors.hairlineDivider)
+
+            Text(
+                text = "Disappearing messages (new messages)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    0 to "Off",
+                    60 to "1m",
+                    3600 to "1h",
+                    86400 to "24h",
+                    604800 to "7d"
+                ).forEach { (secs, label) ->
+                    FilterChip(
+                        selected = disappearTimerSecs == secs,
+                        onClick = { onDisappearTimerChange(secs) },
+                        label = { Text(label) }
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier

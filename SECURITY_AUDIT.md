@@ -1,7 +1,7 @@
-# safeMess Security Audit, Penetration Test & Play Compliance Report (`v2.4.1`)
+# safeMess Security Audit, Penetration Test & Play Compliance Report (`v2.6.0`)
 
 **Audit Date:** December 10, 2026
-**Target Release:** `v2.5.0` (`versionCode = 28`, branch `divyansh`; builds on hardened `v2.4.0` baseline)
+**Target Release:** `v2.6.0` (`versionCode = 29`, branch `divyansh`; builds on hardened `v2.4.0` baseline)
 **Support & Privacy Contact:** `divyanshlabs.support@gmail.com`
 **Public Privacy Policy URL:** `https://safemess.d1vy.in/privacy` (always-on Cloudflare Worker `safemess-privacy` + backend origin route `/privacy`)
 
@@ -11,7 +11,7 @@
 
 safeMess `v2.4.0` completed a full security hardening overhaul across the FastAPI backend, SQLite & Supabase fallback layers, web client, and native Android application, replacing legacy `slug-4digits` UIDs with normalized Instagram/Telegram/Discord-style `@username` handles (`^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$`, 3–30 chars) and removing all temporary transport/debug UI telemetry (`Instabox`/`Supabase` pills, transport diagnostics modal, and `POST /api/logs`).
 
-All automated security & efficiency unit/integration tests (`pytest` 12/12 passed), Android security unit tests (`SecurityChecksTest` 3/3 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium across `3,969` LoC), R8 release builds (`play` `1,842,691` bytes signed with a fresh 4096-bit Play upload key and `sideload` `1,855,019` bytes), Android Lint (`0` errors, `21` warnings), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
+All automated security & efficiency unit/integration tests (`pytest` 14/14 passed), Android security unit tests (`SecurityChecksTest` 4/4 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium across `4,122` LoC), R8 release builds (`play` `1,859,107` bytes signed with a fresh 4096-bit Play upload key and `sideload` `1,871,431` bytes), Android Lint (`0` errors, `21` warnings), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
 
 In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_users`, `user_reports`), live `@username` availability validation, collapsed self-hosted server URL settings under `"Advanced"` on the Auth screen, SQLite `WAL` concurrency + `busy_timeout`, WebSocket frame/rate-limit/revocation hardening (`_safe_int`, `disconnect_all_for_user`), and Web/Android timer & Bitmap memory-leak fixes.
 
@@ -48,11 +48,11 @@ In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_us
 | Check | Command / Target | Outcome |
 | :--- | :--- | :--- |
 | **Dependency Vulnerability Scan** | `python -m pip_audit -r backend\requirements.txt` | **PASS** — `No known vulnerabilities found` (`exit 0`) |
-| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,911 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
-| **Backend API Security & Penetration Suite** | `python -m pytest backend\tests -v` | **PASS** — `11 passed in 9.42s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, block/report enforcement, WS malformed frame guard, WS media ack, and WS `logout-all` kick) |
+| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 4,122 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
+| **Backend API Security & Penetration Suite** | `python -m pytest backend\tests -v` | **PASS** — `14 passed in 12.23s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, block/report enforcement, WS malformed frame guard, WS media ack, WS `logout-all` kick, online status privacy, and disappearing messages expiry/purge) |
 | **Web Client Syntax & Cleanup Check** | `node --input-type=module --check` (`utils.js`, `storage.js`, `crypto.js`, `app.js`) & `node --check frontend\delete-account.js` | **PASS** — `exit 0`, zero telemetry leftovers |
-| **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `3 tests completed, 0 failed` (`SecurityChecksTest` 3/3; unused template screen tests removed) |
-| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `16` warnings; `lintVitalSideloadRelease`: `0` errors; `app-play-release.apk` (`1,777,155` bytes), `app-sideload-release.apk` (`1,773,099` bytes) |
+| **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `4 tests completed, 0 failed` (`SecurityChecksTest` 4/4 including `AppLockHelper` salted PIN verification) |
+| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `21` warnings; `lintVitalSideloadRelease`: `0` errors; `app-play-release.apk` (`1,859,107` bytes), `app-sideload-release.apk` (`1,871,431` bytes) |
 | **APK Bytecode & Permission Check** | `aapt2 dump permissions` + `apksigner verify` + `zipfile` binary scan | **PASS** — `play` signed by fresh 4096-bit Play upload key (`48a5b9...`) & omits `REQUEST_INSTALL_PACKAGES`; `sideload` preserves OTA key (`171032...`); `0` occurrences of `safemess123`, `service_role`, or `eyJhbGci` |
 | **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/delete-account`, `/api/app/version`, `/api/users/check-username`, `/api/contacts/blocked`, `/crypto.js`, `/storage.js`, `/utils.js`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart; test DB cleared (`users=0`, Supabase synced) |
 
@@ -89,6 +89,7 @@ In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_us
 | `android.permission.ACCESS_NETWORK_STATE` | `play` & `sideload` | Detect network transitions (`NetworkCallback`) to seamlessly reconnect WebSockets or switch between primary and backup relay without polling battery drain. |
 | `android.permission.POST_NOTIFICATIONS` | `play` & `sideload` | User-opt-in notifications alerting the recipient when a new encrypted message arrives (runtime permission requested on Android 13+). |
 | `android.permission.FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_DATA_SYNC` | `play` & `sideload` | Keep encrypted message WebSocket alerts reliable when the user enables background notifications in Settings (`foregroundServiceType="dataSync"`). |
+| `android.permission.USE_BIOMETRIC` | `play` & `sideload` | Optional local biometric unlock (`BiometricPrompt`) for App Lock; biometric checks stay strictly on-device and never leave the phone. |
 | `android.permission.REQUEST_INSTALL_PACKAGES` | **`sideload` ONLY** | Excluded entirely from `play` builds (`ENABLE_IN_APP_OTA = false`); used strictly in self-hosted GitHub/direct APK builds to install signed OTA updates. |
 
 ---

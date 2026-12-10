@@ -1,7 +1,7 @@
 # safeMess — Feature Roadmap & Progress Tracker
 
 > **Motto:** *"Your Conversations belong to you."*
-> **Current Live Release:** `v2.5.0` (`versionCode = 28`, branch `divyansh`)
+> **Current Live Release:** `v2.6.0` (`versionCode = 29`, branch `divyansh`)
 > **Living Maintenance Rule:** Update this file—and regenerate the side-pane progress dashboard—whenever any feature is **Added**, **Fixed**, **Changed**, **Removed**, or queued in **To Add**.
 
 ---
@@ -9,27 +9,22 @@
 ## 1. To Add (Planned Product Roadmap)
 
 ### 1.1 Messaging & Intelligence
-- [ ] **Real-time Language Translation** — Translate incoming/outgoing chat messages inline in real time while preserving E2EE decryption on device.
+- [ ] **Real-time Language Translation** — Translate incoming/outgoing chat messages inline in real time using **zero-knowledge on-device/local models only** (Android ML Kit offline models; zero plaintext ever leaves the device).
 - [ ] **Schedule Messages** — Queue encrypted messages (`ciphertext` + `iv` + target timestamp) to be delivered automatically at a scheduled time.
 
-### 1.2 Privacy Controls
-- [ ] **App Lock + Biometric Auth** — Lock the Android/Web app behind fingerprint/face biometrics or device PIN before revealing chats.
-- [ ] **Disappearing Messages** — Per-conversation ephemeral message timers (auto-delete both locally and on relay after expiry).
-- [ ] **Online Status Privacy** — Toggle whether peers can see live online / last-seen presence (`online status`).
-
-### 1.3 Student-Centric Suite
+### 1.2 Student-Centric Suite
 - [ ] **Study Groups** — Encrypted group chats organized by **subjects, branches, and colleges**.
 - [ ] **Assignment & Exam Reminders in Chat** — Create shared assignment deadlines and exam countdown reminders directly inside group/1-on-1 chats.
 - [ ] **Assign Tasks to Group Members** — Delegate tasks to specific study-group members with completion tracking.
 - [ ] **Organised Notes Sharing** — Subject/topic-tagged encrypted note library inside chats instead of buried media attachments.
 - [ ] **Campus Marketplace** — Peer-to-peer board where students can **buy or rent instruments** and academic gear from fellow students.
 
-### 1.4 Data Saver & Media Quality Mode
+### 1.3 Data Saver & Media Quality Mode
 - [ ] **Low Data / High Data Media Toggle**:
   - **Low Data Mode (Default):** Reduce image/file quality before encryption & send to save bandwidth and storage.
   - **High Data Mode:** Retain original full quality for images and documents when selected.
 
-### 1.5 Convert Any Message Into…
+### 1.4 Convert Any Message Into…
 - [ ] **A Reminder** — Turn any message into a time-based alert/notification.
 - [ ] **A Task** — Convert any message into an actionable to-do item.
 - [ ] **A Calendar Event** — Export/create a calendar event directly from a message's date/text.
@@ -41,6 +36,7 @@
 
 | Version | Feature Added | Where |
 | :--- | :--- | :--- |
+| `v2.6.0` | **Privacy Controls:** **App Lock + Biometric Auth** (salted SHA-256 PIN + Android `BiometricPrompt` / WebAuthn platform passkey), **Disappearing Messages** (`Off`/`1m`/`1h`/`24h`/`7d` per-thread timer with server `expires_at` purge & 10s client expiry sweep), and **Online Status Privacy** (`GET/PUT /api/profile/privacy`, server-enforced `show_online_status`) | [db.py](../backend/db.py), [auth.py](../backend/routers/auth.py), [messages.py](../backend/routers/messages.py), [app.js](../frontend/app.js), [AppLockHelper.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/AppLockHelper.kt), [DrawerAndDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/DrawerAndDialogs.kt) |
 | `v2.4.1` | **Unified Web & Android Theme Parity (Sapphire `#0B57D0` / Obsidian Slate `#0E1621`)** + **Multi-Select Messages (1 -> Edit/Info/Delete, 2+ -> Delete & Select All, removing received messages locally)**, **Smooth Selection & Send Animations**, **In-App Photo & Video Viewer**, and **Clickable Profile Picture Crop/Rotate/Adjust Editor** (auth signup + settings/drawer/chats) | [style.css](../frontend/style.css), [app.js](../frontend/app.js), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt), [MediaViewerDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MediaViewerDialog.kt), [AvatarEditorDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/AvatarEditorDialog.kt) |
 | `v2.4.1` | Multi-layer **Local Caching & Efficiency Upgrades** (12 MiB LRU `ImageBitmapCache`, persistent Android `directory_cache`, IndexedDB v4 `users_cache`, cached ECDH peer crypto `peerCryptoCache`/`sharedKeyCache`, shared `OkHttpClient` pool, FastAPI `GZipMiddleware`, SQLite covering indexes & SHA-256 directory-sync digest skip) | [ImageBitmapCache.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/ImageBitmapCache.kt), [LocalCacheStore.kt](../android/app/src/main/kotlin/com/safemess/app/ui/LocalCacheStore.kt), [storage.js](../frontend/storage.js), [fallback_sync.py](../backend/fallback_sync.py), [db.py](../backend/db.py) |
 | `v2.4.1` | Scheduled daily WAL-safe `chat.db` `.zip` backup (`SafeMess-Daily-DB-Backup`, logon + hourly check, 30-day retention, gitignored secret config) | [backup-instabox-db.ps1](../scripts/backup-instabox-db.ps1), [install-backup-task.ps1](../scripts/install-backup-task.ps1) |

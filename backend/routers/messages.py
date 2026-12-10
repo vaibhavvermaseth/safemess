@@ -19,6 +19,7 @@ from db import (
     enforce_storage_limits,
     get_db_connection,
     get_username_for_token,
+    purge_expired_messages,
     require_auth_user,
 )
 from schemas import EditMessageRequest, MarkSeenRequest, ReactRequest, SendMessageRequest
@@ -38,10 +39,11 @@ def get_message_info(
     rate_limiter.check("msg_info", current_user, limit=60, window_seconds=60)
     conn = get_db_connection()
     try:
+        purge_expired_messages(conn)
         row = conn.execute(
             """
             SELECT id, sender, recipient, edited, is_media, delivered_at, seen_at,
-                   reactions_json, pinned, reply_to_id, timestamp
+                   reactions_json, pinned, reply_to_id, expires_at, timestamp
             FROM messages WHERE id = ?
             """,
             (message_id,),
@@ -63,6 +65,7 @@ def get_message_info(
         "is_media": bool(row["is_media"]),
         "pinned": bool(row["pinned"]),
         "reply_to_id": row["reply_to_id"],
+        "expires_at": row["expires_at"],
         "reactions": _parse_reactions(row["reactions_json"]),
     }
 
@@ -93,14 +96,16 @@ def get_message_history(
     try:
         if _is_blocked(conn, u1, u2):
             raise HTTPException(status_code=403, detail="Conversation unavailable")
+        purge_expired_messages(conn)
         rows = conn.execute(
             """
             SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
-                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
+                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, expires_at, timestamp
             FROM messages
             WHERE ((sender = ? AND recipient = ?)
                OR (sender = ? AND recipient = ?))
               AND id > ?
+              AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
             ORDER BY timestamp ASC, id ASC
             """,
             (u1, u2, u2, u1, after_id),
@@ -129,6 +134,7 @@ async def _store_and_dispatch_message(
     is_media: bool = False,
     reply_to_id: Optional[int] = None,
     client_msg_id: Optional[str] = None,
+    expires_in_seconds: Optional[int] = None,
 ) -> dict:
     """Validates, stores (deduplicated by client_msg_id), and fans out a message over WebSockets."""
     cleaned_recipient = normalize_handle(recipient)
@@ -170,6 +176,9 @@ async def _store_and_dispatch_message(
             raise HTTPException(status_code=507, detail="Server storage limit (10 GB) reached")
 
         resolved_client_msg_id = (client_msg_id or "").strip() or f"{sender}:{cleaned_iv}"
+        exp_sec = _safe_int(expires_in_seconds) if expires_in_seconds is not None else 0
+        if exp_sec < 0 or exp_sec > 2_592_000:
+            raise HTTPException(status_code=400, detail="Invalid disappearing message timer")
         with conn:
             conn.execute(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
@@ -179,21 +188,41 @@ async def _store_and_dispatch_message(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
                 (target_username, sender),
             )
-            cursor = conn.execute(
-                """
-                INSERT OR IGNORE INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sender,
-                    target_username,
-                    cleaned_cipher,
-                    cleaned_iv,
-                    1 if is_media_flag else 0,
-                    reply_to_id,
-                    resolved_client_msg_id,
-                ),
-            )
+            if exp_sec > 0:
+                cursor = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO messages (
+                        sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id, expires_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+                    """,
+                    (
+                        sender,
+                        target_username,
+                        cleaned_cipher,
+                        cleaned_iv,
+                        1 if is_media_flag else 0,
+                        reply_to_id,
+                        resolved_client_msg_id,
+                        f"+{exp_sec} seconds",
+                    ),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO messages (sender, recipient, ciphertext, iv, is_media, reply_to_id, client_msg_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sender,
+                        target_username,
+                        cleaned_cipher,
+                        cleaned_iv,
+                        1 if is_media_flag else 0,
+                        reply_to_id,
+                        resolved_client_msg_id,
+                    ),
+                )
             msg_id = cursor.lastrowid
             if not msg_id:
                 existing_row = conn.execute(
@@ -204,7 +233,7 @@ async def _store_and_dispatch_message(
         row = conn.execute(
             """
             SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
-                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, timestamp
+                   delivered_at, seen_at, reactions_json, pinned, reply_to_id, expires_at, timestamp
             FROM messages WHERE id = ?
             """,
             (msg_id,),
@@ -245,6 +274,7 @@ async def send_message_http(
         is_media=payload.is_media,
         reply_to_id=payload.reply_to_id,
         client_msg_id=payload.client_msg_id,
+        expires_in_seconds=payload.expires_in_seconds,
     )
     return {"status": "ok", "message": outbound}
 
@@ -518,6 +548,7 @@ async def _handle_ws_frame(cleaned_user: str, websocket: WebSocket, data: dict) 
             is_media=bool(data.get("is_media", False)),
             reply_to_id=data.get("reply_to_id"),
             client_msg_id=data.get("client_msg_id"),
+            expires_in_seconds=data.get("expires_in_seconds"),
         )
     except HTTPException as exc:
         await websocket.send_json({"type": "error", "detail": str(exc.detail)})

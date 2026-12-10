@@ -125,6 +125,8 @@ fun ChatScreen(
     onThreadSearchChange: (String) -> Unit,
     onTypingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onDisappearTimerChange: (Int) -> Unit = {},
+    onWillOpenPicker: () -> Unit = {},
     onBlockUser: () -> Unit = {},
     onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> }
 ) {
@@ -358,11 +360,18 @@ fun ChatScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val disappearLabel = when (state.disappearTimerSecs) {
+                                        60 -> " · ⏱ 1m"
+                                        3600 -> " · ⏱ 1h"
+                                        86400 -> " · ⏱ 24h"
+                                        604800 -> " · ⏱ 7d"
+                                        else -> ""
+                                    }
                                     Text(
                                         text = when {
                                             state.peerTyping -> "typing..."
-                                            peerOnline -> "online · E2EE"
-                                            else -> "End-to-end encrypted"
+                                            peerOnline -> "online · E2EE$disappearLabel"
+                                            else -> "End-to-end encrypted$disappearLabel"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = when {
@@ -919,7 +928,10 @@ fun ChatScreen(
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 IconButton(
-                    onClick = { docPicker.launch(arrayOf("*/*")) },
+                    onClick = {
+                        onWillOpenPicker()
+                        docPicker.launch(arrayOf("*/*"))
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -1011,6 +1023,8 @@ fun ChatScreen(
             myFingerprint = state.myFingerprint,
             peerFingerprint = state.peerFingerprint,
             isOnline = peerOnline,
+            disappearTimerSecs = state.disappearTimerSecs,
+            onDisappearTimerChange = onDisappearTimerChange,
             onSearchInChat = { searchOpen = true },
             onBlockUser = onBlockUser,
             onReportUser = onReportUser,

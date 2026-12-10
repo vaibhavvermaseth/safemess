@@ -1,6 +1,7 @@
 package com.safemess.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,6 +14,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -28,6 +30,7 @@ import com.safemess.app.BuildConfig
 import com.safemess.app.MainActivity
 import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
+import com.safemess.app.crypto.AppLockHelper
 import com.safemess.app.crypto.E2eeCryptoManager
 import com.safemess.app.crypto.SecurePrefs
 import com.safemess.app.crypto.StoredIdentity
@@ -80,7 +83,8 @@ data class ChatBubble(
     val seenAt: String? = null,
     val reactions: Map<String, List<String>> = emptyMap(),
     val pinned: Boolean = false,
-    val replyToId: Long? = null
+    val replyToId: Long? = null,
+    val expiresAt: String? = null
 )
 
 enum class AppScreen {
@@ -122,6 +126,13 @@ data class SafeMessUiState(
     val pendingGoogleKeyUnlock: AuthResult? = null,
     val pendingOAuthBrowserUrl: String? = null,
     val notificationsEnabled: Boolean = true,
+    val showOnlineStatus: Boolean = true,
+    val disappearTimerSecs: Int = 0,
+    val appLockEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
+    val canUseBiometrics: Boolean = false,
+    val isAppLocked: Boolean = false,
+    val appLockError: String? = null,
     val statusMessage: String? = null,
     val isError: Boolean = false,
     val myHandle: String = "",
@@ -172,7 +183,11 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     saved
                 }
             },
-            notificationsEnabled = prefs.getBoolean("notifications_enabled", true)
+            notificationsEnabled = prefs.getBoolean("notifications_enabled", true),
+            showOnlineStatus = prefs.getBoolean("show_online_status", true),
+            appLockEnabled = !prefs.getString("app_lock_pin_hash", null).isNullOrBlank(),
+            biometricLockEnabled = prefs.getBoolean("app_lock_bio", false),
+            canUseBiometrics = AppLockHelper.canUseBiometrics(application)
         )
     )
     val uiState: StateFlow<SafeMessUiState> = _uiState.asStateFlow()
@@ -200,6 +215,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var pendingGoogleExpiresAtWallMs: Long = 0L
     private var lastUsersRefreshAtMs: Long = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var ignoreNextBackgroundLock: Boolean = false
+    private var expirySweepJob: Job? = null
 
     companion object {
         private const val NOTIF_CHANNEL_ID = "safemess_messages"
@@ -218,9 +235,41 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         registerNetworkCallback()
         restoreSavedSession()
         restorePendingGoogleOAuth()
+        startExpirySweep()
         if (BuildConfig.ENABLE_IN_APP_OTA) {
             checkForUpdates(manual = false)
         }
+    }
+
+    private fun startExpirySweep() {
+        expirySweepJob?.cancel()
+        expirySweepJob = viewModelScope.launch {
+            while (true) {
+                delay(10_000L)
+                purgeExpiredLocalMessages()
+            }
+        }
+    }
+
+    private fun purgeExpiredLocalMessages() {
+        val current = _uiState.value
+        if (current.messages.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val hasExpired = current.messages.any { cacheStore.isBubbleExpired(it, nowMs) }
+        if (hasExpired) {
+            val filtered = current.messages.filterNot { cacheStore.isBubbleExpired(it, nowMs) }
+            _uiState.update { state ->
+                if (state.messages.size == current.messages.size) state.copy(messages = filtered) else state
+            }
+        }
+    }
+
+    private fun computeExpiresAtUtc(seconds: Int): String? {
+        if (seconds <= 0) return null
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        return fmt.format(java.util.Date(System.currentTimeMillis() + seconds * 1000L))
     }
 
     private fun registerNetworkCallback() {
@@ -401,22 +450,29 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     syncActiveConversationQuietly()
                 }
             }
-        } else if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
-            reconnectJob?.cancel()
-            unreachableBannerJob?.cancel()
-            unreachableBannerJob = null
-            stopSupabaseFallback(clearState = false)
-            val prev = webSocket
-            webSocket = null
-            activeWsParams = null
-            isWsConnecting = false
-            prev?.close(1000, "Moved to background")
-            _uiState.update { it.copy(wsConnected = false, showConnectionBanner = false) }
-            runCatching {
-                ContextCompat.startForegroundService(
-                    app,
-                    Intent(app, SafeMessNotificationService::class.java)
-                )
+        } else {
+            if (ignoreNextBackgroundLock) {
+                ignoreNextBackgroundLock = false
+            } else if (authToken.isNotBlank() && _uiState.value.appLockEnabled) {
+                _uiState.update { it.copy(isAppLocked = true, appLockError = null) }
+            }
+            if (authToken.isNotBlank() && _uiState.value.notificationsEnabled) {
+                reconnectJob?.cancel()
+                unreachableBannerJob?.cancel()
+                unreachableBannerJob = null
+                stopSupabaseFallback(clearState = false)
+                val prev = webSocket
+                webSocket = null
+                activeWsParams = null
+                isWsConnecting = false
+                prev?.close(1000, "Moved to background")
+                _uiState.update { it.copy(wsConnected = false, showConnectionBanner = false) }
+                runCatching {
+                    ContextCompat.startForegroundService(
+                        app,
+                        Intent(app, SafeMessNotificationService::class.java)
+                    )
+                }
             }
         }
     }
@@ -482,13 +538,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             identity = localId
             authToken = savedToken
             sharedSecret = null
+            val lockOnRestore = !prefs.getString("app_lock_pin_hash", null).isNullOrBlank()
             _uiState.update {
                 it.copy(
                     screen = AppScreen.PEOPLE,
                     username = savedUser,
                     myHandle = savedHandle,
                     displayName = savedDisplayName,
-                    myFingerprint = localId.fingerprint
+                    myFingerprint = localId.fingerprint,
+                    isAppLocked = lockOnRestore
                 )
             }
             viewModelScope.launch(Dispatchers.IO) {
@@ -507,7 +565,18 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             try {
                 val me = api.getSessionMe(serverUrl, savedToken)
                 if (me == null) {
-                    prefs.edit().remove("auth_token").remove("auth_username").remove("auth_handle").remove("auth_display_name").remove("auth_uid").remove("fallback_config").apply()
+                    prefs.edit()
+            .remove("auth_token")
+            .remove("auth_username")
+            .remove("auth_handle")
+            .remove("auth_display_name")
+            .remove("auth_uid")
+            .remove("fallback_config")
+            .remove("show_online_status")
+            .remove("app_lock_pin_salt")
+            .remove("app_lock_pin_hash")
+            .remove("app_lock_bio")
+            .apply()
                     fallbackConfig = null
                     stopSupabaseFallback(clearState = true)
                     val prev = webSocket
@@ -533,6 +602,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 prefs.edit()
                     .putString("auth_handle", resolvedHandle)
                     .putString("auth_display_name", me.displayName)
+                    .putBoolean("show_online_status", me.showOnlineStatus)
                     .apply()
 
                 _uiState.update {
@@ -542,7 +612,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         myHandle = resolvedHandle,
                         displayName = me.displayName,
                         avatar = me.avatar,
-                        myFingerprint = id.fingerprint
+                        myFingerprint = id.fingerprint,
+                        showOnlineStatus = me.showOnlineStatus
                     )
                 }
                 refreshGoogleLinkStatus()
@@ -590,6 +661,141 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(notificationsEnabled = enabled) }
     }
 
+    fun suppressNextAppLock() {
+        ignoreNextBackgroundLock = true
+    }
+
+    fun lockAppNow() {
+        if (_uiState.value.appLockEnabled) {
+            _uiState.update { it.copy(isAppLocked = true, appLockError = null) }
+        }
+    }
+
+    fun enableAppLock(pin: String, enableBiometrics: Boolean): Boolean {
+        val cleaned = pin.trim()
+        if (cleaned.length !in 4..12 || !cleaned.all { it.isDigit() }) {
+            setError("PIN must be 4 to 12 digits.")
+            return false
+        }
+        val salt = AppLockHelper.generateSalt()
+        val hash = AppLockHelper.hashPin(cleaned, salt)
+        val canBio = AppLockHelper.canUseBiometrics(getApplication())
+        val bio = enableBiometrics && canBio
+        prefs.edit()
+            .putString("app_lock_pin_salt", salt)
+            .putString("app_lock_pin_hash", hash)
+            .putBoolean("app_lock_bio", bio)
+            .apply()
+        _uiState.update {
+            it.copy(
+                appLockEnabled = true,
+                biometricLockEnabled = bio,
+                canUseBiometrics = canBio,
+                isAppLocked = false,
+                appLockError = null,
+                statusMessage = "App Lock enabled.",
+                isError = false
+            )
+        }
+        return true
+    }
+
+    fun setBiometricLockEnabled(enabled: Boolean) {
+        val canBio = AppLockHelper.canUseBiometrics(getApplication())
+        if (enabled && !canBio) {
+            setError("Biometric authentication is not enrolled on this device.")
+            return
+        }
+        prefs.edit().putBoolean("app_lock_bio", enabled).apply()
+        _uiState.update {
+            it.copy(
+                biometricLockEnabled = enabled,
+                canUseBiometrics = canBio,
+                statusMessage = if (enabled) "Biometric unlock enabled." else "Biometric unlock disabled.",
+                isError = false
+            )
+        }
+    }
+
+    fun disableAppLock() {
+        prefs.edit()
+            .remove("app_lock_pin_salt")
+            .remove("app_lock_pin_hash")
+            .remove("app_lock_bio")
+            .apply()
+        _uiState.update {
+            it.copy(
+                appLockEnabled = false,
+                biometricLockEnabled = false,
+                isAppLocked = false,
+                appLockError = null,
+                statusMessage = "App Lock disabled.",
+                isError = false
+            )
+        }
+    }
+
+    fun verifyPinAndUnlock(pin: String) {
+        val salt = prefs.getString("app_lock_pin_salt", null).orEmpty()
+        val hash = prefs.getString("app_lock_pin_hash", null).orEmpty()
+        if (salt.isBlank() || hash.isBlank()) {
+            _uiState.update { it.copy(isAppLocked = false, appLockError = null) }
+            return
+        }
+        if (AppLockHelper.verifyPin(pin.trim(), salt, hash)) {
+            _uiState.update { it.copy(isAppLocked = false, appLockError = null) }
+        } else {
+            _uiState.update { it.copy(appLockError = "Incorrect PIN. Please try again.") }
+        }
+    }
+
+    fun promptBiometricUnlock(activity: Activity): CancellationSignal? {
+        return AppLockHelper.promptBiometricUnlock(
+            activity = activity,
+            title = "Unlock safeMess",
+            subtitle = "Confirm your biometric identity to access encrypted chats",
+            onSuccess = {
+                _uiState.update { it.copy(isAppLocked = false, appLockError = null) }
+            },
+            onError = { msg ->
+                _uiState.update { it.copy(appLockError = msg) }
+            }
+        )
+    }
+
+    fun setShowOnlineStatus(enabled: Boolean) {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+        val prev = state.showOnlineStatus
+        prefs.edit().putBoolean("show_online_status", enabled).apply()
+        _uiState.update { it.copy(showOnlineStatus = enabled) }
+        viewModelScope.launch {
+            try {
+                val saved = api.updateOnlinePrivacy(state.serverUrl, authToken, enabled)
+                prefs.edit().putBoolean("show_online_status", saved).apply()
+                _uiState.update {
+                    it.copy(
+                        showOnlineStatus = saved,
+                        statusMessage = if (saved) "Online status is visible." else "Online status hidden.",
+                        isError = false
+                    )
+                }
+            } catch (e: Exception) {
+                prefs.edit().putBoolean("show_online_status", prev).apply()
+                _uiState.update { it.copy(showOnlineStatus = prev) }
+                setError(e.message ?: "Could not update online privacy")
+            }
+        }
+    }
+
+    fun setDisappearTimer(seconds: Int) {
+        val state = _uiState.value
+        if (state.username.isBlank() || state.peerUsername.isBlank()) return
+        val normalized = if (seconds > 0) seconds else 0
+        cacheStore.saveDisappearTimer(state.username, state.peerUsername, normalized)
+        _uiState.update { it.copy(disappearTimerSecs = normalized) }
+    }
+
     fun clearStatus() {
         _uiState.update { it.copy(statusMessage = null, isError = false) }
     }
@@ -614,6 +820,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             .putString("auth_username", result.username)
             .putString("auth_handle", resolvedHandle)
             .putString("auth_display_name", result.displayName)
+            .putBoolean("show_online_status", result.showOnlineStatus)
             .remove("auth_uid")
             .apply()
 
@@ -626,6 +833,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 displayName = result.displayName,
                 avatar = result.avatar,
                 myFingerprint = resolvedIdentity.fingerprint,
+                showOnlineStatus = result.showOnlineStatus,
+                isAppLocked = false,
+                appLockError = null,
                 pendingGoogleSignup = null,
                 pendingGoogleKeyUnlock = null,
                 isBusy = false,
@@ -1519,7 +1729,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             seenAt = item.seenAt,
                             reactions = item.reactions,
                             pinned = item.pinned,
-                            replyToId = item.replyToId
+                            replyToId = item.replyToId,
+                            expiresAt = item.expiresAt
                         )
                         if (bubble.mediaKind != null) {
                             cacheStore.saveBubbleToMediaCache(state.username, state.peerUsername, bubble)
@@ -1563,7 +1774,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     state.copy(
                         messages = state.messages.map { b ->
                             if (b.id == 0L && b.iv == event.iv) {
-                                val updated = b.copy(id = event.id)
+                                val updated = b.copy(
+                                    id = event.id,
+                                    expiresAt = event.expiresAt ?: b.expiresAt
+                                )
                                 if (updated.mediaKind != null && st.peerUsername.isNotBlank()) {
                                     cacheStore.saveBubbleToMediaCache(st.username, st.peerUsername, updated)
                                 }
@@ -1674,7 +1888,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         seenAt = wireMsg.seenAt,
                         reactions = wireMsg.reactions,
                         pinned = wireMsg.pinned,
-                        replyToId = wireMsg.replyToId
+                        replyToId = wireMsg.replyToId,
+                        expiresAt = wireMsg.expiresAt
                     )
                 } catch (_: Exception) {
                     ChatBubble(
@@ -1836,6 +2051,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             cacheStore.loadCachedMediaForPair(state.username, peerUsername)
                         ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                     }
+                    val savedTimerSecs = cacheStore.loadDisappearTimer(state.username, peerUsername)
                     _uiState.update {
                         it.copy(
                             screen = AppScreen.CHAT,
@@ -1843,6 +2059,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             peerAvatar = cached.peerAvatar,
                             peerFingerprint = cachedFp,
                             hasSharedSecret = true,
+                            disappearTimerSecs = savedTimerSecs,
                             messages = cachedMerged,
                             editingMessageId = null,
                             replyingToBubble = null,
@@ -1904,7 +2121,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                                 seenAt = item.seenAt,
                                 reactions = item.reactions,
                                 pinned = item.pinned,
-                                replyToId = item.replyToId
+                                replyToId = item.replyToId,
+                                expiresAt = item.expiresAt
                             )
                             if (bubble.mediaKind != null) {
                                 cacheStore.saveBubbleToMediaCache(state.username, peerUsername, bubble)
@@ -1946,6 +2164,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     ).filterNot { cacheStore.isBubbleHidden(it, hidden) }
                 }
 
+                val loadedTimerSecs = cacheStore.loadDisappearTimer(state.username, peerUsername)
                 _uiState.update {
                     it.copy(
                         screen = AppScreen.CHAT,
@@ -1953,6 +2172,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         peerAvatar = peer.avatar,
                         peerFingerprint = peerFp,
                         hasSharedSecret = true,
+                        disappearTimerSecs = loadedTimerSecs,
                         messages = merged,
                         editingMessageId = null,
                         replyingToBubble = null,
@@ -2057,7 +2277,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         seenAt = bubble.seenAt,
                         edited = bubble.edited,
                         pinned = bubble.pinned,
-                        reactions = bubble.reactions
+                        reactions = bubble.reactions,
+                        expiresAt = bubble.expiresAt
                     )
                 )
             }
@@ -2074,7 +2295,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     seenAt = bubble.seenAt,
                     edited = bubble.edited,
                     pinned = bubble.pinned,
-                    reactions = bubble.reactions
+                    reactions = bubble.reactions,
+                    expiresAt = bubble.expiresAt
                 )
             }
             _uiState.update { it.copy(inspectedMessageInfo = info) }
@@ -2205,6 +2427,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        val disappearSecs = state.disappearTimerSecs.takeIf { it > 0 }
+        val optimisticExpiresAt = disappearSecs?.let { computeExpiresAtUtc(it) }
         val ws = webSocket
         if (!state.isFallbackActive && ws != null) {
             try {
@@ -2218,6 +2442,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     put("iv", encrypted.iv)
                     put("client_msg_id", clientMsgId)
                     if (replyId != null) put("reply_to_id", replyId)
+                    if (disappearSecs != null) put("expires_in_seconds", disappearSecs)
                 }
                 val sent = ws.send(payload.toString())
                 if (sent) {
@@ -2228,7 +2453,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         text = trimmed,
                         timestamp = "Just now",
                         iv = encrypted.iv,
-                        replyToId = replyId
+                        replyToId = replyId,
+                        expiresAt = optimisticExpiresAt
                     )
                     _uiState.update { it.copy(replyingToBubble = null, messages = it.messages + localBubble) }
                     return
@@ -2260,7 +2486,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         iv = encrypted.iv,
                         isMedia = false,
                         replyToId = replyId,
-                        clientMsgId = clientMsgId
+                        clientMsgId = clientMsgId,
+                        expiresInSeconds = disappearSecs
                     )
                     markServerContacted()
                     val localBubble = ChatBubble(
@@ -2270,7 +2497,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         text = trimmed,
                         timestamp = sentMsg.timestamp.ifBlank { "Just now" },
                         iv = encrypted.iv,
-                        replyToId = replyId
+                        replyToId = replyId,
+                        expiresAt = sentMsg.expiresAt ?: optimisticExpiresAt
                     )
                     _uiState.update { cur ->
                         val dup = cur.messages.any {
@@ -2314,7 +2542,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     text = trimmed,
                     timestamp = sentMsg.timestamp.ifBlank { "Just now" },
                     iv = encrypted.iv,
-                    replyToId = replyId
+                    replyToId = replyId,
+                    expiresAt = optimisticExpiresAt
                 )
                 _uiState.update { cur ->
                     val dup = cur.messages.any { it.iv == encrypted.iv && it.sender == state.username }
@@ -2341,7 +2570,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         seenAt: String? = null,
         reactions: Map<String, List<String>> = emptyMap(),
         pinned: Boolean = false,
-        replyToId: Long? = null
+        replyToId: Long? = null,
+        expiresAt: String? = null
     ): ChatBubble {
         if (plaintext.startsWith("{")) {
             val obj = runCatching { JSONObject(plaintext) }.getOrNull()
@@ -2363,7 +2593,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     seenAt = seenAt,
                     reactions = reactions,
                     pinned = pinned,
-                    replyToId = replyToId
+                    replyToId = replyToId,
+                    expiresAt = expiresAt
                 )
             }
         }
@@ -2379,7 +2610,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             seenAt = seenAt,
             reactions = reactions,
             pinned = pinned,
-            replyToId = replyToId
+            replyToId = replyToId,
+            expiresAt = expiresAt
         )
     }
 
@@ -2432,6 +2664,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     put("data", prepared.third)
                 }.toString()
 
+                val disappearSecs = state.disappearTimerSecs.takeIf { it > 0 }
+                var resolvedExpiresAt = disappearSecs?.let { computeExpiresAtUtc(it) }
                 val encrypted = crypto.encrypt(secret, envelope)
                 val clientMsgId = "${state.username}:${encrypted.iv}"
                 var msgId = 0L
@@ -2448,6 +2682,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         put("iv", encrypted.iv)
                         put("is_media", true)
                         put("client_msg_id", clientMsgId)
+                        if (disappearSecs != null) put("expires_in_seconds", disappearSecs)
                     }.toString()
                 ) == true
 
@@ -2464,7 +2699,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                                 iv = encrypted.iv,
                                 isMedia = true,
                                 replyToId = null,
-                                clientMsgId = clientMsgId
+                                clientMsgId = clientMsgId,
+                                expiresInSeconds = disappearSecs
                             )
                         } catch (httpErr: ApiHttpException) {
                             if (httpErr.statusCode in 400..499) throw httpErr
@@ -2475,6 +2711,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                             markServerContacted()
                             msgId = httpSent.id
                             if (httpSent.timestamp.isNotBlank()) timestampStr = httpSent.timestamp
+                            if (!httpSent.expiresAt.isNullOrBlank()) resolvedExpiresAt = httpSent.expiresAt
                         }
                     }
                     if (msgId == 0L) {
@@ -2503,7 +2740,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     plaintext = envelope,
                     timestamp = timestampStr,
                     edited = false,
-                    iv = encrypted.iv
+                    iv = encrypted.iv,
+                    expiresAt = resolvedExpiresAt
                 )
                 cacheStore.saveBubbleToMediaCache(state.username, state.peerUsername, localBubble)
                 _uiState.update { it.copy(messages = it.messages + localBubble) }
@@ -2629,7 +2867,18 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val oldUser = _uiState.value.username
         val oldToken = authToken
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
-        prefs.edit().remove("auth_token").remove("auth_username").remove("auth_handle").remove("auth_display_name").remove("auth_uid").remove("fallback_config").apply()
+        prefs.edit()
+            .remove("auth_token")
+            .remove("auth_username")
+            .remove("auth_handle")
+            .remove("auth_display_name")
+            .remove("auth_uid")
+            .remove("fallback_config")
+            .remove("show_online_status")
+            .remove("app_lock_pin_salt")
+            .remove("app_lock_pin_hash")
+            .remove("app_lock_bio")
+            .apply()
         cacheStore.clearDirectoryCache(oldUser)
         ImageBitmapCache.clear()
         synchronized(peerCryptoCache) { peerCryptoCache.clear() }
@@ -2639,6 +2888,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
+        expirySweepJob?.cancel()
         unreachableBannerJob = null
         stopSupabaseFallback(clearState = true)
         val prev = webSocket
@@ -2652,7 +2902,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             SafeMessUiState(
                 serverUrl = it.serverUrl,
-                notificationsEnabled = it.notificationsEnabled
+                notificationsEnabled = it.notificationsEnabled,
+                canUseBiometrics = it.canUseBiometrics
             )
         }
     }
@@ -2675,6 +2926,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         networkCallback = null
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
+        expirySweepJob?.cancel()
         stopSupabaseFallback(clearState = false)
         val prev = webSocket
         webSocket = null
