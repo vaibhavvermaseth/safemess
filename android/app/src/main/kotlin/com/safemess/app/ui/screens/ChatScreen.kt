@@ -106,6 +106,7 @@ import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.ScheduledBubble
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.BubbleContent
+import com.safemess.app.ui.components.ProfilePhotoViewerDialog
 import com.safemess.app.ui.components.ImageBitmapCache
 import com.safemess.app.ui.components.MediaViewerDialog
 import com.safemess.app.ui.components.PeerSecuritySheet
@@ -157,6 +158,7 @@ fun ChatScreen(
     var showScheduleDialog by remember { mutableStateOf(false) }
     var sheetMessage by remember { mutableStateOf<ChatBubble?>(null) }
     var viewingMediaKey by remember { mutableStateOf<String?>(null) }
+    var viewingProfilePhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selectedKeys by remember(state.peerUsername) { mutableStateOf(setOf<String>()) }
     var didInitialScroll by remember(state.peerUsername) { mutableStateOf(false) }
     val initialMessageKeys = remember(state.peerUsername) { state.messages.map { it.localKey }.toSet() }
@@ -366,7 +368,10 @@ fun ChatScreen(
                                     avatarDataUrl = state.peerAvatar,
                                     size = 40.dp,
                                     showOnlineDot = peerOnline,
-                                    onlineDotCutoutColor = MaterialTheme.colorScheme.surfaceContainer
+                                    onlineDotCutoutColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.clickable {
+                                        viewingProfilePhoto = state.peerUsername to state.peerAvatar
+                                    }
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -1141,6 +1146,14 @@ fun ChatScreen(
             onBlockUser = onBlockUser,
             onReportUser = onReportUser,
             onDismiss = { showSecuritySheet = false }
+        )
+    }
+
+    viewingProfilePhoto?.let { (title, avatarData) ->
+        ProfilePhotoViewerDialog(
+            title = title,
+            avatarDataUrl = avatarData,
+            onDismiss = { viewingProfilePhoto = null }
         )
     }
 

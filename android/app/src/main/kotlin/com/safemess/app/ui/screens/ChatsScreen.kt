@@ -88,6 +88,7 @@ import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.DeliveryTickIcon
+import com.safemess.app.ui.components.ProfilePhotoViewerDialog
 import com.safemess.app.ui.components.formatShortTimestamp
 import com.safemess.app.ui.theme.LocalMessengerColors
 
@@ -123,6 +124,7 @@ fun ChatsScreen(
     var hideCodeDraft by remember { mutableStateOf("") }
     var showAddToGroupDialog by remember { mutableStateOf(false) }
     var pendingDeleteGroupId by remember { mutableStateOf<Long?>(null) }
+    var viewingProfilePhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val listState = rememberLazyListState()
     val fabExpanded by remember {
@@ -555,7 +557,10 @@ fun ChatsScreen(
                                     AvatarCircle(
                                         username = node.group.name,
                                         avatarDataUrl = node.group.avatarData,
-                                        size = 38.dp
+                                        size = 38.dp,
+                                        modifier = Modifier.clickable {
+                                            viewingProfilePhoto = node.group.name to node.group.avatarData
+                                        }
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -610,6 +615,10 @@ fun ChatsScreen(
                                 },
                                 onLongClick = {
                                     selectedPeers = if (isSelected) selectedPeers - user.username else selectedPeers + user.username
+                                },
+                                onAvatarClick = {
+                                    val lbl = user.displayName.ifBlank { "@${user.handle.ifBlank { user.username }}" }
+                                    viewingProfilePhoto = lbl to user.avatar
                                 }
                             )
                         }
@@ -738,6 +747,14 @@ fun ChatsScreen(
         )
     }
 
+    viewingProfilePhoto?.let { (title, avatarData) ->
+        ProfilePhotoViewerDialog(
+            title = title,
+            avatarDataUrl = avatarData,
+            onDismiss = { viewingProfilePhoto = null }
+        )
+    }
+
     if (showAddHandleSheet) {
         AddByHandleBottomSheet(
             myHandle = state.myHandle.ifBlank { state.username },
@@ -762,7 +779,8 @@ private fun ConversationListRow(
     isHidden: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    onAvatarClick: () -> Unit = {}
 ) {
     val colors = LocalMessengerColors.current
     Column(
@@ -789,7 +807,8 @@ private fun ConversationListRow(
                 avatarDataUrl = user.avatar,
                 size = 50.dp,
                 showOnlineDot = user.online,
-                onlineDotCutoutColor = MaterialTheme.colorScheme.surface
+                onlineDotCutoutColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.clickable(onClick = onAvatarClick)
             )
 
             Spacer(modifier = Modifier.width(14.dp))

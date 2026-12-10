@@ -46,6 +46,7 @@ import com.safemess.app.network.UserSummary
 import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.components.AvatarCircle
+import com.safemess.app.ui.components.ProfilePhotoViewerDialog
 import com.safemess.app.ui.theme.LocalMessengerColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,6 +64,7 @@ fun HiddenChatsScreen(
     val colors = LocalMessengerColors.current
     var showChangePinDialog by remember { mutableStateOf(false) }
     var newPinDraft by remember { mutableStateOf("") }
+    var viewingProfilePhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Scaffold(
         topBar = {
@@ -137,7 +139,11 @@ fun HiddenChatsScreen(
                             avatarDataUrl = user.avatar,
                             size = 48.dp,
                             showOnlineDot = user.online,
-                            onlineDotCutoutColor = MaterialTheme.colorScheme.surface
+                            onlineDotCutoutColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.clickable {
+                                val lbl = user.displayName.ifBlank { "@${user.handle.ifBlank { user.username }}" }
+                                viewingProfilePhoto = lbl to user.avatar
+                            }
                         )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -168,6 +174,14 @@ fun HiddenChatsScreen(
                 }
             }
         }
+    }
+
+    viewingProfilePhoto?.let { (title, avatarData) ->
+        ProfilePhotoViewerDialog(
+            title = title,
+            avatarDataUrl = avatarData,
+            onDismiss = { viewingProfilePhoto = null }
+        )
     }
 
     if (showChangePinDialog) {

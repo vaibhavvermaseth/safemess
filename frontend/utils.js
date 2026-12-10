@@ -100,6 +100,17 @@ export function safeVideoMime(mime) {
   return allowed.has(m) ? m : "video/mp4";
 }
 
+export function formatUnsupportedFeatureText(rawText) {
+  if (!rawText || !rawText.startsWith("{")) return rawText;
+  try {
+    const obj = JSON.parse(rawText);
+    if (obj && obj.__safemess__ && obj.__safemess__ !== "media") {
+      return obj.fallback_text || "This message uses a newer safeMess feature. Update the app to check it out.";
+    }
+  } catch {}
+  return rawText;
+}
+
 export function previewTextFor(msg) {
   if (!msg) return "";
   if (msg.isError) return msg.text;
@@ -109,7 +120,7 @@ export function previewTextFor(msg) {
     if (media.kind === "video") return `🎬 ${media.name || "Video"}`;
     return `📄 ${media.name || "Document"}`;
   }
-  return msg.text;
+  return formatUnsupportedFeatureText(msg.text);
 }
 
 export function parseUtcDate(raw) {

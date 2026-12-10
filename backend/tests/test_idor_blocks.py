@@ -53,7 +53,7 @@ def test_security_headers_cors_and_removed_debug_endpoint(client: TestClient):
 
     priv = client.get("/privacy")
     assert priv.status_code == 200
-    assert "divyanshlabs.support@gmail.com" in priv.text
+    assert "vaibhavvermaseth@gmail.com" in priv.text
 
     logs_res = client.post("/api/logs", json={"level": "info", "event": "x", "details": "y"})
     assert logs_res.status_code in (404, 405)
@@ -68,7 +68,7 @@ def test_security_headers_cors_and_removed_debug_endpoint(client: TestClient):
 
     del_page = client.get("/delete-account")
     assert del_page.status_code == 200
-    assert "divyanshlabs.support@gmail.com" in del_page.text
+    assert "vaibhavvermaseth@gmail.com" in del_page.text
     assert client.get("/delete-account.js").status_code == 200
 
 

@@ -3003,6 +3003,25 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     expiresAt = expiresAt
                 )
             }
+            if (obj != null && obj.has("__safemess__") && obj.optString("__safemess__") != "media") {
+                val fallback = obj.optString("fallback_text", "")
+                    .ifBlank { "This message uses a newer safeMess feature. Update the app to check it out." }
+                return ChatBubble(
+                    id = id,
+                    localKey = localKey,
+                    sender = sender,
+                    text = fallback,
+                    timestamp = timestamp,
+                    edited = edited,
+                    iv = iv,
+                    deliveredAt = deliveredAt,
+                    seenAt = seenAt,
+                    reactions = reactions,
+                    pinned = pinned,
+                    replyToId = replyToId,
+                    expiresAt = expiresAt
+                )
+            }
         }
         return ChatBubble(
             id = id,

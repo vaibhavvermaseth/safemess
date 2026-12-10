@@ -21,8 +21,9 @@ android {
     minSdk = 26
     targetSdk = 36
     versionCode = 37
-    versionName = "2.9.2"
+    versionName = "1.0.0"
     buildConfigField("String", "CREATOR_SIGNATURE", "\"vaibhavvermaseth\"")
+    buildConfigField("String", "BUILD_LABEL", "\"Polished Build\"")
   }
 
   signingConfigs {

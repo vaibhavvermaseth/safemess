@@ -2,6 +2,7 @@
 
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
 > **Branch & Release Policy:** Develop and test all changes on `divyansh`. **Only deploy/roll out to `instabox.sh` (`https://safemess.d1vy.in` & OTA APK) from `main`** after merging `divyansh` into `main` (enforced by `scripts/deploy-from-main.ps1`).
+> **Backward-Compatibility Rule:** All updates must remain compatible with older app versions. New API/WS fields must be additive/optional, and when an older client receives an unsupported `__safemess__` feature envelope, it must gracefully display `"This message uses a newer safeMess feature. Update the app to check it out."` instead of crashing or failing decryption.
 > **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
 > **Last Verified Baseline:** `v2.9.0` (`versionCode = 35`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.

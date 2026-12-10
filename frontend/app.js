@@ -895,6 +895,37 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     mediaViewerBackdrop.classList.remove("hidden");
   }
 
+  function openProfilePhotoViewer(title, avatarDataUrl) {
+    if (!mediaViewerBackdrop || !viewerContent) return;
+    viewerTitle.textContent = title || "Profile Photo";
+    viewerMeta.textContent = "Profile Photo";
+    viewerPrevBtn?.classList.add("hidden");
+    viewerNextBtn?.classList.add("hidden");
+    viewerZoomBtn?.classList.add("hidden");
+    viewerContent.innerHTML = "";
+    const safeUrl = safeImageDataUrl(avatarDataUrl);
+    if (safeUrl) {
+      const img = document.createElement("img");
+      img.src = safeUrl;
+      img.alt = title || "Profile Photo";
+      img.style.maxWidth = "90vw";
+      img.style.maxHeight = "80vh";
+      img.style.borderRadius = "16px";
+      img.style.objectFit = "contain";
+      viewerContent.appendChild(img);
+      if (viewerDownloadLink) viewerDownloadLink.href = safeUrl;
+    } else {
+      const circle = document.createElement("div");
+      circle.className = "sq-avatar-lg";
+      circle.style.width = "180px";
+      circle.style.height = "180px";
+      circle.style.fontSize = "56px";
+      setSqAvatar(circle, title || "?", "");
+      viewerContent.appendChild(circle);
+    }
+    mediaViewerBackdrop.classList.remove("hidden");
+  }
+
   function renderMediaViewer() {
     const item = state.mediaGallery[state.viewerIndex];
     if (!item) return closeMediaViewer();
@@ -1714,7 +1745,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       left.className = "user-left";
       const av = document.createElement("div");
       av.className = "sq-avatar-sm";
+      av.style.cursor = "zoom-in";
       setSqAvatar(av, user.username, user.avatar);
+      av.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openProfilePhotoViewer(user.display_name || `@${user.handle || user.username}`, user.avatar);
+      });
       const nameSpan = document.createElement("span");
       nameSpan.className = "user-name-txt";
       const h = user.handle || user.username;
@@ -4805,6 +4841,19 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   });
 
   restoreSavedSession();
+
+  drawerPeerAvatar?.addEventListener("click", () => {
+    if (state.activeGroup) {
+      openProfilePhotoViewer(state.activeGroup.name, state.activeGroup.avatar_data || "");
+    } else if (state.recipient) {
+      openProfilePhotoViewer(`@${state.recipient}`, state.recipientAvatar || "");
+    }
+  });
+  groupAvatarPreview?.addEventListener("click", () => {
+    if (state.activeGroup) {
+      openProfilePhotoViewer(state.activeGroup.name, state.activeGroup.avatar_data || "");
+    }
+  });
 
   // --- Hidden Chats Vault, Data Saver, Convert Message & Student Hub (v2.9.0) ---
   const dataSaverToggle = document.getElementById("dataSaverToggle");
