@@ -51,3 +51,39 @@ def test_ws_media_delivered_ack_deletes_media_row(client: TestClient):
     row = conn.execute("SELECT id FROM messages WHERE id = ?", (msg_id,)).fetchone()
     conn.close()
     assert row is None
+
+
+def test_sqlite_indexes_and_directory_sync_digest_skip(client: TestClient, monkeypatch):
+    register_user(client, "cache.alice")
+    conn = app_main.get_db_connection()
+    idx_names = {
+        r["name"]
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'").fetchall()
+    }
+    conn.close()
+    for expected in (
+        "idx_sessions_username",
+        "idx_contacts_peer",
+        "idx_blocked_users_blocked",
+        "idx_messages_recipient_seen",
+    ):
+        assert expected in idx_names
+
+    import fallback_sync
+
+    calls = []
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "pk_test")
+    monkeypatch.setattr(fallback_sync, "_load_private_key", lambda: object())
+    monkeypatch.setattr(fallback_sync, "_last_directory_digest", None)
+    monkeypatch.setattr(
+        fallback_sync,
+        "_call_relay_as_server",
+        lambda payload: calls.append(payload) or {"status": "ok"},
+    )
+
+    assert fallback_sync.sync_directory_to_supabase_sync(app_main.get_db_connection) is True
+    assert len(calls) == 1
+    # Identical state skips redundant Supabase HTTP POST
+    assert fallback_sync.sync_directory_to_supabase_sync(app_main.get_db_connection) is True
+    assert len(calls) == 1

@@ -13,9 +13,11 @@ import {
   loadCachedMediaForPair,
   loadChatCache,
   loadStoredKeyPair,
+  loadUsersCache,
   saveCachedMedia,
   saveChatCache,
   saveStoredKeyPair,
+  saveUsersCache,
 } from "./storage.js";
 import {
   buildWsUrl,
@@ -31,6 +33,19 @@ import {
 } from "./utils.js";
 
 const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
+const sharedKeyCache = new Map();
+
+async function getOrDerivePeerCrypto(publicKeyB64) {
+  const hit = sharedKeyCache.get(publicKeyB64);
+  if (hit) return hit;
+  const [fingerprint, sharedSecretKey] = await Promise.all([
+    computeFingerprint(publicKeyB64),
+    deriveSharedAesKey(state.keyPair.privateKey, publicKeyB64),
+  ]);
+  const entry = { fingerprint, sharedSecretKey };
+  sharedKeyCache.set(publicKeyB64, entry);
+  return entry;
+}
 
   const state = {
     username: "",
@@ -1241,6 +1256,7 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
     }
     cancelEditing();
     cancelReply();
+    sharedKeyCache.clear();
     passwordInput.value = "";
     activePeerLabel.textContent = "Select a conversation";
     peerSubStatus.textContent = "Choose someone from the sidebar";
@@ -1515,7 +1531,9 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
     if (state.transportMode === "supabase") {
       try {
         const data = await callSupabaseRelay("search_users", { query: q });
-        renderUserResults(data.users || []);
+        const users = data.users || [];
+        if (!q) saveUsersCache(state.username, users).catch(() => {});
+        renderUserResults(users);
       } catch (err) {
         showBanner(err.message, "error");
       }
@@ -1530,7 +1548,9 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
         throw new Error(`Search failed (${res.status})`);
       }
       const data = await res.json();
-      renderUserResults(data.users || []);
+      const users = data.users || [];
+      if (!q) saveUsersCache(state.username, users).catch(() => {});
+      renderUserResults(users);
     } catch (err) {
       if (!(await isInstaboxHealthy()) && startSupabaseFallback()) return searchUsers();
       showBanner(err.message, "error");
@@ -1747,10 +1767,11 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
 
       // 1. Render instantly from local IndexedDB cache if available
       if (cached && cached.peerPublicKey) {
+        const peerCrypto = await getOrDerivePeerCrypto(cached.peerPublicKey);
         state.recipient = recipient;
         state.recipientAvatar = cached.peerAvatar || "";
-        state.recipientFingerprint = await computeFingerprint(cached.peerPublicKey);
-        state.sharedSecretKey = await deriveSharedAesKey(state.keyPair.privateKey, cached.peerPublicKey);
+        state.recipientFingerprint = peerCrypto.fingerprint;
+        state.sharedSecretKey = peerCrypto.sharedSecretKey;
         state.messages = Array.isArray(cached.messages) ? cached.messages : [];
         activePeerLabel.textContent = state.recipient;
         peerSubStatus.textContent = "End-to-end encrypted";
@@ -1803,10 +1824,11 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
         }
       }
 
+      const peerCrypto = await getOrDerivePeerCrypto(keyData.public_key);
       state.recipient = keyData.username;
       state.recipientAvatar = keyData.avatar || "";
-      state.recipientFingerprint = await computeFingerprint(keyData.public_key);
-      state.sharedSecretKey = await deriveSharedAesKey(state.keyPair.privateKey, keyData.public_key);
+      state.recipientFingerprint = peerCrypto.fingerprint;
+      state.sharedSecretKey = peerCrypto.sharedSecretKey;
 
       activePeerLabel.textContent = state.recipient;
       peerSubStatus.textContent = "End-to-end encrypted";
@@ -2656,14 +2678,26 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
     }
 
     state.fallbackConfig = loadStoredFallbackConfig();
+    state.username = saved.username;
+    state.handle = saved.handle || saved.username;
+    state.displayName = saved.display_name || "";
+    state.token = saved.token;
+    state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
+    state.publicKeyBase64 = storedKeys.publicKeyBase64;
+    state.publicKeyFingerprint = await computeFingerprint(storedKeys.publicKeyBase64);
+    setAuthenticatedUI(true);
+    updateDebugCryptoPanel();
+    const cachedUsers = await loadUsersCache(saved.username).catch(() => null);
+    if (Array.isArray(cachedUsers) && cachedUsers.length) {
+      renderUserResults(cachedUsers);
+    }
 
     try {
       const res = await fetch(`${state.backendUrl}/api/auth/me`, {
         headers: { Authorization: `Bearer ${saved.token}` },
       });
       if (res.status === 401 || res.status === 403) {
-        localStorage.removeItem("safemess_session");
-        localStorage.removeItem("safemess_fallback");
+        await logout();
         return;
       }
       if (!res.ok) throw new Error(`Server unavailable (${res.status})`);
@@ -2686,15 +2720,6 @@ const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
       await searchUsers();
     } catch {
       if (state.fallbackConfig?.enabled) {
-        state.username = saved.username;
-        state.handle = saved.handle || saved.username;
-        state.displayName = saved.display_name || "";
-        state.token = saved.token;
-        state.keyPair = { privateKey: storedKeys.privateKey, publicKey: storedKeys.publicKey };
-        state.publicKeyBase64 = storedKeys.publicKeyBase64;
-        state.publicKeyFingerprint = await computeFingerprint(storedKeys.publicKeyBase64);
-        setAuthenticatedUI(true);
-        updateDebugCryptoPanel();
         startSupabaseFallback();
         await searchUsers();
       }

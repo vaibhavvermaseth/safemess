@@ -1,7 +1,5 @@
 package com.safemess.app.ui.components
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -65,13 +62,7 @@ internal fun BubbleContent(
     if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
         val imgBmpState = produceState<ImageBitmap?>(initialValue = null, key1 = msg.mediaBase64) {
             value = withContext(Dispatchers.Default) {
-                runCatching {
-                    val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
-                    val opts = BitmapFactory.Options().apply {
-                        if (bytes.size > 1_500_000) inSampleSize = 2
-                    }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-                }.getOrNull()
+                ImageBitmapCache.decodeMessageImage(msg.mediaBase64)
             }
         }
         val imgBmp = imgBmpState.value

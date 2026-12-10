@@ -159,7 +159,7 @@ class SafeMessApi {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val healthClient = OkHttpClient.Builder()
+    private val healthClient = client.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)
         .callTimeout(5, TimeUnit.SECONDS)

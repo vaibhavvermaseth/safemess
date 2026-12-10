@@ -1,9 +1,6 @@
 package com.safemess.app.ui.components
 
 import android.content.ClipData
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,17 +103,7 @@ fun AvatarCircle(
     onlineDotCutoutColor: Color = MaterialTheme.colorScheme.surface
 ) {
     val bitmap: ImageBitmap? = remember(avatarDataUrl) {
-        if (avatarDataUrl.startsWith("data:image")) {
-            runCatching {
-                val b64 = avatarDataUrl.substringAfter("base64,")
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                if (bytes.size > 1_500_000) return@runCatching null
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-            }.getOrNull()
-        } else null
+        ImageBitmapCache.decodeAvatar(avatarDataUrl)
     }
     val fallbackBg = remember(username) { deterministicAvatarColor(username) }
     val messengerColors = LocalMessengerColors.current

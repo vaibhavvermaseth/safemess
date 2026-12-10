@@ -2,6 +2,7 @@ package com.safemess.app.ui
 
 import android.content.Context
 import android.util.Base64
+import com.safemess.app.network.UserSummary
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,6 +29,99 @@ internal class LocalCacheStore(context: Context) {
     private fun chatCacheFileFor(user1: String, user2: String): File {
         val dir = File(appContext.filesDir, "chat_cache").apply { mkdirs() }
         return File(dir, "${encodedPair(user1, user2)}.json")
+    }
+
+    private fun directoryCacheFileFor(owner: String): File {
+        val safeOwner = Base64.encodeToString(
+            owner.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        val dir = File(appContext.filesDir, "directory_cache").apply { mkdirs() }
+        return File(dir, "$safeOwner.json")
+    }
+
+    fun saveUsersAndPreviews(
+        owner: String,
+        users: List<UserSummary>,
+        previews: Map<String, ChatPreview>
+    ) {
+        if (owner.isBlank()) return
+        runCatching {
+            val usersArr = JSONArray()
+            users.forEach { u ->
+                usersArr.put(JSONObject().apply {
+                    put("username", u.username)
+                    put("handle", u.handle)
+                    put("displayName", u.displayName)
+                    put("avatar", u.avatar)
+                    put("online", u.online)
+                })
+            }
+            val prevObj = JSONObject()
+            previews.forEach { (peer, p) ->
+                prevObj.put(peer, JSONObject().apply {
+                    put("lastText", p.lastText)
+                    put("lastTime", p.lastTime)
+                    put("lastSender", p.lastSender)
+                    put("deliveredAt", p.deliveredAt ?: "")
+                    put("seenAt", p.seenAt ?: "")
+                })
+            }
+            val root = JSONObject().apply {
+                put("users", usersArr)
+                put("previews", prevObj)
+            }
+            directoryCacheFileFor(owner).writeText(root.toString())
+        }
+    }
+
+    fun loadUsersAndPreviews(owner: String): Pair<List<UserSummary>, Map<String, ChatPreview>>? {
+        if (owner.isBlank()) return null
+        val file = directoryCacheFileFor(owner)
+        if (!file.exists()) return null
+        return runCatching {
+            val root = JSONObject(file.readText())
+            val arr = root.optJSONArray("users") ?: JSONArray()
+            val users = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val uname = obj.optString("username", "")
+                    if (uname.isNotBlank()) {
+                        add(
+                            UserSummary(
+                                username = uname,
+                                online = false, // Never show stale cached online indicators offline
+                                avatar = obj.optString("avatar", ""),
+                                handle = obj.optString("handle", uname),
+                                displayName = obj.optString("displayName", "")
+                            )
+                        )
+                    }
+                }
+            }
+            val prevObj = root.optJSONObject("previews")
+            val previews = linkedMapOf<String, ChatPreview>()
+            if (prevObj != null) {
+                val keys = prevObj.keys()
+                while (keys.hasNext()) {
+                    val peer = keys.next()
+                    val item = prevObj.optJSONObject(peer) ?: continue
+                    previews[peer] = ChatPreview(
+                        lastText = item.optString("lastText", ""),
+                        lastTime = item.optString("lastTime", ""),
+                        lastSender = item.optString("lastSender", ""),
+                        deliveredAt = item.optString("deliveredAt", "").ifBlank { null },
+                        seenAt = item.optString("seenAt", "").ifBlank { null }
+                    )
+                }
+            }
+            users to previews
+        }.getOrNull()
+    }
+
+    fun clearDirectoryCache(owner: String) {
+        if (owner.isBlank()) return
+        runCatching { directoryCacheFileFor(owner).delete() }
     }
 
     fun saveBubbleToMediaCache(user1: String, user2: String, bubble: ChatBubble) {

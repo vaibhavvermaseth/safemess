@@ -1,8 +1,9 @@
 const DB_NAME = "safeMessKeysDB";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_NAME = "keypairs";
 const MEDIA_STORE = "media_cache";
 const CHAT_STORE = "chat_cache";
+const USERS_STORE = "users_cache";
 
 export function openKeyDb() {
   return new Promise((resolve, reject) => {
@@ -19,9 +20,34 @@ export function openKeyDb() {
       if (!db.objectStoreNames.contains(CHAT_STORE)) {
         db.createObjectStore(CHAT_STORE, { keyPath: "pair" });
       }
+      if (!db.objectStoreNames.contains(USERS_STORE)) {
+        db.createObjectStore(USERS_STORE, { keyPath: "owner" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+  });
+}
+
+export async function saveUsersCache(owner, users) {
+  if (!owner || !Array.isArray(users)) return;
+  const db = await openKeyDb();
+  return new Promise((resolve) => {
+    const tx = db.transaction(USERS_STORE, "readwrite");
+    tx.objectStore(USERS_STORE).put({ owner, users, updatedAt: Date.now() });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
+export async function loadUsersCache(owner) {
+  if (!owner) return null;
+  const db = await openKeyDb();
+  return new Promise((resolve) => {
+    const tx = db.transaction(USERS_STORE, "readonly");
+    const req = tx.objectStore(USERS_STORE).get(owner);
+    req.onsuccess = () => resolve(req.result?.users || null);
+    req.onerror = () => resolve(null);
   });
 }
 

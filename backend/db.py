@@ -271,6 +271,15 @@ def init_db() -> None:
                 """
             )
             conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_recipient_seen ON messages (recipient, sender, seen_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_username ON sessions (username)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_contacts_peer ON contacts (peer)"
+            )
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS blocked_users (
                     blocker TEXT NOT NULL,
@@ -279,6 +288,9 @@ def init_db() -> None:
                     PRIMARY KEY (blocker, blocked)
                 )
                 """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_blocked_users_blocked ON blocked_users (blocked)"
             )
             conn.execute(
                 """

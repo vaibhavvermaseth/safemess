@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -24,6 +25,7 @@ KEY_ID = "instabox-v1"
 DEFAULT_KEY_PATH = "/etc/safemess-fallback.pem"
 USER_TOKEN_TTL_SECONDS = 7 * 24 * 3600
 SERVER_TOKEN_TTL_SECONDS = 300
+_last_directory_digest: Optional[str] = None
 
 
 def _b64u(data: bytes) -> str:
@@ -152,13 +154,14 @@ def _call_relay_as_server(payload: dict[str, Any], timeout: int = 12) -> Optiona
         return None
 
 
-def sync_directory_to_supabase_sync(connect: Callable) -> bool:
+def sync_directory_to_supabase_sync(connect: Callable, force: bool = False) -> bool:
+    global _last_directory_digest
     if not fallback_enabled():
         return False
     with closing(connect()) as conn:
         users = []
         for r in conn.execute(
-            "SELECT username, handle, display_name, public_key, avatar, inbox_key, token_version FROM users"
+            "SELECT username, handle, display_name, public_key, avatar, inbox_key, token_version FROM users ORDER BY username ASC"
         ).fetchall():
             inbox_key = r["inbox_key"] or ensure_inbox_key(conn, r["username"])
             handle = (r["handle"] or r["username"]).lower()
@@ -179,10 +182,22 @@ def sync_directory_to_supabase_sync(connect: Callable) -> bool:
         for r in conn.execute("SELECT DISTINCT sender, recipient FROM messages").fetchall():
             contact_pairs.add((r["sender"], r["recipient"]))
             contact_pairs.add((r["recipient"], r["sender"]))
-        contacts = [{"owner": a, "peer": b} for (a, b) in contact_pairs if a and b and a != b]
+        contacts = [
+            {"owner": a, "peer": b}
+            for (a, b) in sorted(contact_pairs)
+            if a and b and a != b
+        ]
 
-    res = _call_relay_as_server({"action": "sync_directory", "users": users, "contacts": contacts})
-    return bool(res and res.get("status") == "ok")
+    payload = {"action": "sync_directory", "users": users, "contacts": contacts}
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    if not force and digest == _last_directory_digest:
+        return True
+
+    res = _call_relay_as_server(payload)
+    if bool(res and res.get("status") == "ok"):
+        _last_directory_digest = digest
+        return True
+    return False
 
 
 async def sync_directory_async(connect: Callable) -> bool:

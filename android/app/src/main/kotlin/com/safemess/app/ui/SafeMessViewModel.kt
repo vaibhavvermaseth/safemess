@@ -44,6 +44,7 @@ import com.safemess.app.network.UserSummary
 import com.safemess.app.network.WireMessage
 import com.safemess.app.network.WsEvent
 import com.safemess.app.service.SafeMessNotificationService
+import com.safemess.app.ui.components.ImageBitmapCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +180,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var authToken: String = ""
     private var identity: StoredIdentity? = null
     private var sharedSecret: SecretKeySpec? = null
+    private val peerCryptoCache = mutableMapOf<String, Pair<SecretKeySpec, String>>()
     private var fallbackConfig: FallbackConfig? = null
     private var webSocket: WebSocket? = null
     private var isWsConnecting: Boolean = false
@@ -488,6 +490,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     displayName = savedDisplayName,
                     myFingerprint = localId.fingerprint
                 )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                val cachedDir = cacheStore.loadUsersAndPreviews(savedUser)
+                if (cachedDir != null && _uiState.value.users.isEmpty()) {
+                    _uiState.update { cur ->
+                        if (cur.users.isEmpty()) cur.copy(users = cachedDir.first, chatPreviews = cachedDir.second) else cur
+                    }
+                }
             }
             connectWs(serverUrl, savedUser, savedToken)
             refreshUsers(silent = true)
@@ -1676,8 +1686,14 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-                val previews = withContext(Dispatchers.Default) {
-                    buildChatPreviews(state.username, list)
+                val previews = if (state.searchQuery.isNotBlank() && _uiState.value.chatPreviews.isNotEmpty()) {
+                    _uiState.value.chatPreviews
+                } else {
+                    withContext(Dispatchers.Default) {
+                        buildChatPreviews(state.username, list).also { built ->
+                            cacheStore.saveUsersAndPreviews(state.username, list, built)
+                        }
+                    }
                 }
                 _uiState.update { it.copy(users = list, chatPreviews = previews) }
             } catch (e: Exception) {
@@ -1756,10 +1772,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     cacheStore.loadChatCache(state.username, peerUsername)
                 }
                 if (cached != null && cached.peerPublicKey.isNotBlank()) {
-                    val cachedSecret = withContext(Dispatchers.Default) {
-                        crypto.deriveSharedAesKey(id.keyPair.private, cached.peerPublicKey)
+                    val (cachedSecret, cachedFp) = withContext(Dispatchers.Default) {
+                        derivePeerCryptoCached(id.keyPair.private, cached.peerPublicKey)
                     }
-                    val cachedFp = crypto.computeFingerprint(cached.peerPublicKey)
                     sharedSecret = cachedSecret
                     val cachedMerged = withContext(Dispatchers.Default) {
                         cacheStore.mergeServerAndCachedMessages(
@@ -1795,8 +1810,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     api.getPeerProfile(state.serverUrl, authToken, peerUsername)
                 }
-                val derived = crypto.deriveSharedAesKey(id.keyPair.private, peer.publicKey)
-                val peerFp = crypto.computeFingerprint(peer.publicKey)
+                val (derived, peerFp) = withContext(Dispatchers.Default) {
+                    derivePeerCryptoCached(id.keyPair.private, peer.publicKey)
+                }
                 sharedSecret = derived
 
                 val maxCachedId = cached?.messages?.maxOfOrNull { it.id } ?: 0L
@@ -2478,12 +2494,32 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun derivePeerCryptoCached(
+        myPrivateKey: java.security.PrivateKey,
+        peerPublicKeyB64: String
+    ): Pair<SecretKeySpec, String> {
+        synchronized(peerCryptoCache) {
+            peerCryptoCache[peerPublicKeyB64]?.let { return it }
+        }
+        val secret = crypto.deriveSharedAesKey(myPrivateKey, peerPublicKeyB64)
+        val fp = crypto.computeFingerprint(peerPublicKeyB64)
+        val entry = secret to fp
+        synchronized(peerCryptoCache) {
+            peerCryptoCache[peerPublicKeyB64] = entry
+        }
+        return entry
+    }
+
     fun logout() {
         val app = getApplication<Application>()
         app.stopService(Intent(app, SafeMessNotificationService::class.java))
+        val oldUser = _uiState.value.username
         val oldToken = authToken
         val serverUrl = _uiState.value.serverUrl.trim().trimEnd('/')
         prefs.edit().remove("auth_token").remove("auth_username").remove("auth_handle").remove("auth_display_name").remove("auth_uid").remove("fallback_config").apply()
+        cacheStore.clearDirectoryCache(oldUser)
+        ImageBitmapCache.clear()
+        synchronized(peerCryptoCache) { peerCryptoCache.clear() }
         fallbackConfig = null
         if (oldToken.isNotBlank()) {
             viewModelScope.launch { api.logoutSession(serverUrl, oldToken) }
