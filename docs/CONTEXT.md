@@ -2,7 +2,7 @@
 
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file at the end of every meaningful change (architecture, schema, endpoints, mobile/web UX, deployment, security controls, or release versions).
 > **Location:** `docs/CONTEXT.md`
-> **Last Verified Baseline:** `v2.4.0` (`versionCode = 26`, commit `3c9519e`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Last Verified Baseline:** `v2.4.1` (`versionCode = 27`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -57,7 +57,7 @@
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
   - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.77 MB` R8-minified APK)
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 26, "version_name": "2.4.0"}`)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 27, "version_name": "2.4.1"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
 - **URL:** `https://qpmoqnamwfxqlnyjympv.supabase.co`
@@ -116,4 +116,5 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.3.1` | `81b4d25` | Multi-socket WS + `/api/messages/send` HTTP fallback, swipe/`✕` dismissible errors, temporary transport status UI, OTA release APK |
 | `v2.3.2` | `79a1dc7` | `safemess://oauth/google` deep link + Chrome Custom Tab + Android 16 OAuth resume + full DB wipe |
 | `v2.3.3` | `8aa7734` | Fixed `StandaloneCoroutine was cancelled` (`CompletableDeferred` wakeup + non-self-cancelling poll cleanup) |
-| `v2.4.0` | `756e4c9`+ | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, Block/Report UGC controls, live `@username` checks, SQLite WAL + WS/Bitmap/timer leak fixes |
+| `v2.4.0` | `ce34ce4` | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, Block/Report UGC controls, live `@username` checks, SQLite WAL + WS/Bitmap/timer leak fixes |
+| `v2.4.1` | `pending` | Pre-Play OTA bump (`versionCode = 27`) with Block/Report UGC controls, live `@username` check, hidden Advanced server URL toggle, SQLite WAL, and Android/Web leak fixes rolled out to `sideload` updater |
