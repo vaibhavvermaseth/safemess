@@ -38,6 +38,12 @@
 ### 1.6 Cross-Platform UI & Design Parity
 - [ ] **Unified Android & Web UI Theme (WhatsApp Web-style Parity)** — Restyle the Web client (`frontend/`) to match the Android Material You / Sapphire (`#0B57D0`) & Obsidian Slate (`#0E1621`) theme, conversation layout, speech bubbles, delivery ticks, composer, and navigation sheets documented in [DESIGN.md](../DESIGN.md) for a seamless Android-to-Web experience.
 
+### 1.7 Chat Selection, Media Viewer & Avatar Editor UX
+- [ ] **Multi-Select Messages (1-Item Edit/Info -> 2+ Bulk Delete & Select All)** — Long-press/select multiple text messages and photos with **Select All**; when exactly **1** message is selected show **Edit** & **Info**, and as soon as **2+** are selected restrict actions to **Delete** (both deleting own sent messages and removing received messages locally) + **Select All**.
+- [ ] **Smooth Selection & Send Animations** — Add fluid micro-animations when entering selection mode / toggling message selection and when sending new messages.
+- [ ] **Built-In Photo & Video Viewer** — Full in-app media viewer for sent and received **photos and videos** (including video playback alongside zoomable image viewing).
+- [ ] **Tap Avatar to Change + Crop, Rotate & Adjust Editor** — Tapping the profile picture lets users pick a new image and **crop, rotate, and adjust** it while initially setting or updating their avatar.
+
 ---
 
 ## 2. Added (Completed & Verified Capabilities)
