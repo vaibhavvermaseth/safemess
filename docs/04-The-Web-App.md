@@ -1,6 +1,6 @@
 # Chapter 4: The Web App (Pure HTML, CSS & JS)
 
-The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.css](../frontend/style.css), [frontend/app.js](../frontend/app.js), [frontend/privacy.html](../frontend/privacy.html), [frontend/delete-account.html](../frontend/delete-account.html), and [frontend/delete-account.js](../frontend/delete-account.js)) deliberately uses **zero build steps and zero frameworks** (no React/Webpack/node_modules). FastAPI serves these files directly from disk under a strict `script-src 'self'` Content Security Policy.
+The Web Client ([frontend/index.html](../frontend/index.html), [frontend/style.css](../frontend/style.css), modular ES modules [app.js](../frontend/app.js), [crypto.js](../frontend/crypto.js), [storage.js](../frontend/storage.js), [utils.js](../frontend/utils.js), plus [privacy.html](../frontend/privacy.html), [delete-account.html](../frontend/delete-account.html), and [delete-account.js](../frontend/delete-account.js)) deliberately uses **zero build steps and zero frameworks** (no React/Webpack/node_modules). FastAPI serves these files directly from disk with GZip compression under a strict `script-src 'self'` Content Security Policy.
 
 ---
 
@@ -13,29 +13,30 @@ Instead of flat boxes, the Web UI uses soft **Claymorphism**:
 
 ---
 
-## 4.2 Browser Cryptography with `window.crypto.subtle` (`app.js`)
+## 4.2 Browser Cryptography with `window.crypto.subtle` ([crypto.js](../frontend/crypto.js) + [app.js](../frontend/app.js))
 
 The Web Cryptography API runs natively inside C++ in your browser (fast and hardware-accelerated):
 - `generateAndStoreKeyPair(username)`:
   Calls `window.crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"])` and exports the public key in `spki` format.
 - `deriveWrappingKey` / `wrapPrivateKey` / `unwrapKeyPairFromBackup`:
   Exports PKCS#8 private bytes, derives a 256-bit `AES-GCM` wrapping key using `PBKDF2` (100,000 SHA-256 iterations), and encrypts/decrypts the key backup.
-- `deriveSharedAesKey(myPrivateKey, recipientSpkiBase64)`:
-  Imports the peer's SPKI Base64 public key and runs ECDH to derive a 256-bit `AES-GCM` conversation key.
+- `deriveSharedAesKey` + `getOrDerivePeerCrypto(publicKeyB64)`:
+  Imports the peer's SPKI Base64 public key, runs ECDH to derive a 256-bit `AES-GCM` conversation key, and caches `{ fingerprint, sharedSecretKey }` inside session-scoped `sharedKeyCache` (cleared on `logout()`) so thread switches do not repeat ECDH/SHA-256 derivation.
 - `encryptPlaintext` / `decryptCiphertext`:
   Encrypts/decrypts UTF-8 strings with a fresh 12-byte random IV per message.
 
 ---
 
-## 4.3 Dual-Store `IndexedDB` (`safeMessKeysDB`, `DB_VERSION = 2`)
+## 4.3 Multi-Store `IndexedDB` (`safeMessKeysDB`, `DB_VERSION = 4`) in [storage.js](../frontend/storage.js)
 
 Why `IndexedDB` instead of `localStorage`?
 1. `CryptoKey` objects can be stored cleanly alongside binary-heavy media data.
 2. `localStorage` is capped around 5 MB and blocks the UI thread synchronously; `IndexedDB` is asynchronous and holds hundreds of megabytes of cached photos/files smoothly.
 
-Two object stores live inside `safeMessKeysDB`:
+Three object stores live inside `safeMessKeysDB`:
 - **`keypairs`** (keyPath: `username`): persists your ECDH `privateKey`, `publicKey`, and `publicKeyBase64`.
 - **`media_cache`** (keyPath: `cacheKey`, indexed by `pair`): stores decrypted images and documents keyed by conversation pair (`[userA, userB].sort().join("::")`) and `iv` / message `id`.
+- **`users_cache`** (keyPath: `owner`): caches the authenticated user's directory/contact list (`saveUsersCache` / `loadUsersCache`) so `restoreSavedSession()` hydrates contacts and user identity instantaneously on startup before `/api/auth/me` or `/api/users/search` responds (updated when `searchUsers()` runs with `q === ""`).
 
 Because the server deletes `is_media = 1` rows as soon as your peer downloads them (`ackMediaDelivered`), loading a chat merges server history (`GET /api/messages/{me}/{peer}`) with `loadCachedMediaForPair(me, peer)`, deduplicating by `id` / `iv` so your shared photos and files stay visible in your browser forever!
 

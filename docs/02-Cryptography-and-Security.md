@@ -1,6 +1,6 @@
 # Chapter 2: How Messages Are Secured (Zero-Knowledge E2EE)
 
-Even though cryptography sounds intimidating, **safeMess** relies on **four simple, battle-tested building blocks**. Both the Web Browser (`window.crypto.subtle` in [app.js](../frontend/app.js)) and the Android App (`javax.crypto` / `java.security` in [E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt)) implement the **exact same algorithms and byte formats**, so an Android user and a Web user can chat seamlessly.
+Even though cryptography sounds intimidating, **safeMess** relies on **four simple, battle-tested building blocks**. Both the Web Browser (`window.crypto.subtle` in [crypto.js](../frontend/crypto.js) + [app.js](../frontend/app.js)) and the Android App (`javax.crypto` / `java.security` in [E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt)) implement the **exact same algorithms and byte formats**, so an Android user and a Web user can chat seamlessly (and both clients cache derived peer AES keys in memory per session via `sharedKeyCache` / `peerCryptoCache`, clearing them on logout).
 
 ---
 
@@ -32,9 +32,9 @@ How do **Vaibhav** and **Ayush** agree on a secret password while an eavesdroppe
    - By elliptic-curve math, $d_A \cdot (d_B \cdot G) = d_B \cdot (d_A \cdot G)$, so **both arrive at the exact same 256-bit (32-byte) secret key**, without the secret ever touching the internet!
 
 ### Cross-Platform Byte Compatibility Fix (Critical Detail)
-- On Android ([E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt#L99-L109)):
-  `KeyAgreement.getInstance("ECDH").generateSecret()` returns the raw 32-byte X-coordinate on `secp256r1`, wrapped directly in `SecretKeySpec(sharedSecret, "AES")`.
-- On Web ([app.js](../frontend/app.js#L373-L388)):
+- On Android ([E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt)):
+  `KeyAgreement.getInstance("ECDH").generateSecret()` returns the raw 32-byte X-coordinate on `secp256r1`, wrapped directly in `SecretKeySpec(sharedSecret, "AES")` (and cached per peer public key during the active session by `SafeMessViewModel.derivePeerCryptoCached`).
+- On Web ([crypto.js](../frontend/crypto.js) + `getOrDerivePeerCrypto` in [app.js](../frontend/app.js)):
   `window.crypto.subtle.deriveKey({ name: "ECDH", public }, myPrivateKey, { name: "AES-GCM", length: 256 }, ...)` extracts the exact same 256 bits from the raw ECDH shared secret!
 
 ---
@@ -88,7 +88,7 @@ Normally, pure E2EE keys live on one phone — if you buy a new phone or open Ch
 2. Your device encrypts (**wraps**) your PKCS#8 ECDH Private Key using **AES-256-GCM** (with a fresh 12-byte `key_iv`).
 3. It uploads `{encrypted_private_key, key_salt, key_iv}` to the server.
 4. Notice: the server receives the wrapped blob, **not** your wrapping key or plaintext private key. When you log in from a new device and type your password, your new device re-derives the wrapping key locally and unwraps your exact identity!
-5. When you change your password (`POST /api/auth/change-password`), your client re-wraps your private key under the new password and uploads the updated backup in the same request.
+5. When you change your password (`POST /api/profile/change-password`), your client re-wraps your private key under the new password and uploads the updated backup in the same request.
 
 ---
 

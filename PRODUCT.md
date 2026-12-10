@@ -27,7 +27,7 @@ A self-hosted messenger where the server stores only ciphertext, public keys, an
 ## Capabilities and Constraints
 
 - **Platform stack:** Native Kotlin + Jetpack Compose + Material 3 (`compileSdk 36`, `targetSdk 36`, `minSdk = 26`, edge-to-edge enabled, `play` and `sideload` product flavors with R8 minification).
-- **Real-time & offline capabilities:** On-device encrypted storage (`SecurePrefs` via AndroidKeyStore AES-256-GCM) and local chat/media caches, OkHttp REST + WebSocket client + zero-knowledge Supabase Realtime fallback, foreground notification service, media/file upload & download to Downloads, full-screen media inspection or saving, thread search, reactions, reply preview, edit, delete, pin, block/report moderation, and message info (`Delivered`, `Seen`, `AES-256-GCM`).
+- **Real-time & offline capabilities:** On-device encrypted storage (`SecurePrefs` via AndroidKeyStore AES-256-GCM), persistent local chat/media/directory caches (`LocalCacheStore`), bounded 12 MiB `ImageBitmapCache`, cached ECDH session derivation (`peerCryptoCache`), shared `OkHttpClient` connection pool + WebSocket client + zero-knowledge Supabase Realtime fallback, foreground notification service, media/file upload & download to Downloads, full-screen media inspection or saving, thread search, reactions, reply preview, edit, delete, pin, block/report moderation, and message info (`Delivered`, `Seen`, `AES-256-GCM`).
 - **In-app updates:** Isolated to the `sideload` flavor (`ENABLE_IN_APP_OTA = true`), checking `/api/app/version` and downloading/installing signed APK releases cleanly while omitting `REQUEST_INSTALL_PACKAGES` from `play` builds.
 - **Navigation & hardware constraints:** Must support Android phones in both portrait and landscape, System Light & Dark modes (plus manual theme toggle), system font scaling (`sp`), edge-to-edge system bar & IME keyboard insets, and the system Back button / predictive Back gesture.
 - **Technical boundary:** UI redesign must preserve all existing `SafeMessViewModel`, cryptographic (`E2eeCryptoManager`), and networking (`SafeMessApi`) behavior and wire contracts.
@@ -40,7 +40,7 @@ A self-hosted messenger where the server stores only ciphertext, public keys, an
 ## Evidence on Hand
 
 - Existing Android app codebase under `android/app/src/main/kotlin/com/safemess/app/`.
-- FastAPI backend (`backend/main.py`) and web client (`frontend/`) implementing identical UID, E2EE, reaction, reply, and receipt protocols.
+- FastAPI backend (`backend/main.py` + `backend/routers/`) and web client (`frontend/`) implementing identical `@username`, E2EE, reaction, reply, and receipt protocols.
 
 ## Product Principles
 

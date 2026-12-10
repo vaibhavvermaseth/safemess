@@ -31,20 +31,20 @@ A self-hosted, zero-knowledge **end-to-end encrypted (E2EE)** 1-on-1 messaging a
 safeMess/
 ├── SECURITY_AUDIT.md        # OWASP MASVS / API Top 10 audit, scans & Play permission matrix
 ├── backend/
-│   ├── main.py & routers/   # Modular FastAPI server, SQLite WAL (db.py), schemas & WebSocket manager
+│   ├── main.py & routers/   # Modular FastAPI server (GZipMiddleware), SQLite WAL + covering indexes (db.py), schemas & WebSocket manager
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts & security audit logs
 │   ├── google_auth.py       # Supabase Google OAuth PKCE & Android deep-link handler
-│   ├── fallback_sync.py     # ES256 fallback relay tokens, sync & drain loop
-│   ├── tests/               # Pytest OWASP API security test suite (11 tests)
+│   ├── fallback_sync.py     # ES256 fallback relay tokens, SHA-256 digest-skipped sync & drain loop
+│   ├── tests/               # Pytest OWASP API, IDOR, block/report, index & sync test suite (12 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Standalone web chat UI + slide-out drawer
 │   ├── style.css            # Claymorphism light/dark theme
-│   ├── app.js, crypto.js, storage.js, utils.js # ES-module Web Crypto, IndexedDB & WS client
+│   ├── app.js, crypto.js, storage.js, utils.js # ES-module Web Crypto, IndexedDB v4 (keypairs/media_cache/users_cache), sharedKeyCache & WS client
 │   ├── privacy.html         # Always-on Privacy Policy (/privacy)
 │   └── delete-account.*     # Self-service Web Account Deletion portal (/delete-account)
 ├── android/
-│   └── app/                 # Native Kotlin + Compose app (R8, SecurePrefs, play & sideload flavors)
+│   └── app/                 # Native Kotlin + Compose app (R8, SecurePrefs, ImageBitmapCache, LocalCacheStore, play & sideload flavors)
 ├── dev-admin/
 │   ├── main.py              # Local-only admin API (user deletion & security audit logs)
 │   └── index.html           # Local admin dashboard

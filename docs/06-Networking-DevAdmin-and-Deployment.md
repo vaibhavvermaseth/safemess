@@ -68,7 +68,7 @@ WantedBy=default.target
 
 Two Linux features make this rock-solid:
 1. **`systemctl enable` / `systemctl --user enable` + `Restart=always`**: Launches `uvicorn` cleanly and restarts it automatically if it ever exits, while `cloudflared` keeps the Cloudflare Named Tunnel pointing to `127.0.0.1:8000`.
-2. **`loginctl enable-linger "$USER"` (`Linger=yes`)** on desktop hosts ensures user services start at boot. On `instabox.sh`, whenever an idle sandbox suspends after 30 minutes (producing Cloudflare HTTP 530), clients transparently switch to Supabase Realtime fallback until `instabox.sh` wakes and drains messages back to SQLite.
+2. **`loginctl enable-linger "$USER"` (`Linger=yes`)** on desktop hosts ensures user services start at boot. On `instabox.sh`, whenever an idle sandbox suspends after 30 minutes (producing Cloudflare HTTP 530), clients transparently switch to Supabase Realtime fallback until `instabox.sh` wakes and drains messages back to SQLite (and periodic directory syncs skip redundant HTTPS uploads via SHA-256 digest matching whenever `(users, contacts)` hasn't changed).
 
 ---
 

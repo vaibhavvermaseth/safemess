@@ -1,6 +1,6 @@
 # Chapter 3: The FastAPI & SQLite Backend
 
-The production server lives inside [backend/main.py](../backend/main.py), [backend/security.py](../backend/security.py), [backend/google_auth.py](../backend/google_auth.py), and [backend/fallback_sync.py](../backend/fallback_sync.py), powered by **FastAPI**, **Uvicorn** (ASGI server), **WebSockets**, **Argon2-CFFI**, and **SQLite**.
+The production server lives inside modular FastAPI packages — [backend/main.py](../backend/main.py), [config.py](../backend/config.py), [db.py](../backend/db.py), [schemas.py](../backend/schemas.py), [ws_manager.py](../backend/ws_manager.py), [routers/](../backend/routers/), [security.py](../backend/security.py), [google_auth.py](../backend/google_auth.py), and [fallback_sync.py](../backend/fallback_sync.py) — powered by **FastAPI**, **Uvicorn** (ASGI server), **WebSockets**, **Argon2-CFFI**, and **SQLite**.
 
 ---
 
@@ -26,14 +26,14 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
    - `encrypted_private_key`, `key_salt`, `key_iv` (for zero-knowledge multi-device restore)
    - `avatar` (verified JPEG/PNG/WebP Base64 Data URL <= 200 KB), `inbox_key`, `token_version`
 2. **`contacts`**:
-   - `(owner, peer)` mutual relationship pairs enabling IDOR-protected key exchange and chat access.
+   - `(owner, peer)` mutual relationship pairs enabling IDOR-protected key exchange and chat access, indexed by `idx_contacts_peer`.
 3. **`sessions`**:
-   - `token` (`sha256:<hex>`), `username`, `expires_at` (14-day sliding TTL), `token_version`, `created_at`
+   - `token` (`sha256:<hex>`), `username`, `expires_at` (14-day sliding TTL), `token_version`, `created_at` (indexed by `idx_sessions_username`).
 4. **`messages`**:
    - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `timestamp`
-   - Indexed by `idx_messages_pair_time` and `idx_messages_client_id`.
+   - Indexed by `idx_messages_pair_time`, `idx_messages_client_id`, and covering `idx_messages_recipient_seen`.
 5. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
-   - `blocked_users` (`(blocker, blocked)` PRIMARY KEY): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
+   - `blocked_users` (`(blocker, blocked)` PRIMARY KEY, plus `idx_blocked_users_blocked`): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
    - `user_reports` (`id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`): accepts validated abuse reports (`spam`, `harassment`, `impersonation`, `other`) via `POST /api/contacts/report` with optional `also_block=true`.
 6. **`auth_failures` & `security_audit_logs`**:
    - `auth_failures` tracks progressive login failure lockouts (`fail_count`, `locked_until`, `last_failed_at`).
@@ -54,8 +54,9 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
 4. **Account Deletion & Global Logout**:
    - `POST /api/auth/logout-all`, password change, and `POST /api/profile/delete-account` bump `token_version`, clear primary/fallback sessions, and invoke `ConnectionManager.disconnect_all_for_user()` to close active WebSockets immediately (`4001`).
    - `POST /api/profile/delete-account` verifies the user's password, erases user rows, contacts, `blocked_users`, sessions, messages, failure counters, and Google links, then triggers Supabase directory sync.
-5. **Security Middleware & Headers**:
-   - Attaches `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`, restricts CORS via `SAFEMESS_ALLOWED_ORIGINS`, enforces a `10 MB` HTTP body limit (`MAX_HTTP_BODY_BYTES`), and disables `/docs` & OpenAPI when `SAFEMESS_DISABLE_DOCS=1`.
+5. **Security Middleware, Compression & Sync Efficiency**:
+   - Attaches `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`, restricts CORS via `SAFEMESS_ALLOWED_ORIGINS`, enforces a `10 MB` HTTP body limit (`MAX_HTTP_BODY_BYTES`), enables `GZipMiddleware(minimum_size=512)` for smaller JSON/JS/CSS responses, and disables `/docs` & OpenAPI when `SAFEMESS_DISABLE_DOCS=1`.
+   - `fallback_sync.py` tracks a deterministic SHA-256 digest (`_last_directory_digest`) across `(users, contacts)` snapshots so periodic background syncs skip redundant HTTPS uploads to Supabase when nothing changed (overridable via `force=True`).
 
 ---
 
