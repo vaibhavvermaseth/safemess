@@ -70,4 +70,16 @@ Two Linux features make this rock-solid:
 1. **`systemctl enable` / `systemctl --user enable` + `Restart=always`**: Launches `uvicorn` cleanly and restarts it automatically if it ever exits, while `cloudflared` keeps the Cloudflare Named Tunnel pointing to `127.0.0.1:8000`.
 2. **`loginctl enable-linger "$USER"` (`Linger=yes`)** on desktop hosts ensures user services start at boot. On `instabox.sh`, whenever an idle sandbox suspends after 30 minutes (producing Cloudflare HTTP 530), clients transparently switch to Supabase Realtime fallback until `instabox.sh` wakes and drains messages back to SQLite.
 
+---
+
+## 6.4 Automated Daily WAL-Safe PC Database Backups
+
+Because the developer's Windows PC sits behind residential NAT without an inbound SSH server (and `instabox.sh` suspends after 30 min idle), backups run from the PC on a Windows Task Scheduler loop:
+
+1. **[install-backup-task.ps1](../scripts/install-backup-task.ps1)** registers task **`SafeMess-Daily-DB-Backup`** under the current Windows user with two triggers: **At Logon** (1-minute delay) and **Hourly repetition** (`StartWhenAvailable`, `AllowStartIfOnBatteries`, `MultipleInstances=IgnoreNew`).
+2. **[backup-instabox-db.ps1](../scripts/backup-instabox-db.ps1)** reads connection details from gitignored `backups/.backup-config.json` (no SSH credentials are stored in git):
+   - If `backups/safemess-db-YYYY-MM-DD.zip` already exists and is non-empty, it logs `SKIP` locally and exits `0` immediately without waking `instabox.sh`.
+   - Once per day when the PC is on, it runs a remote Python script over SSH (`BatchMode=yes`, port `2222`) using SQLite's online backup API (`sqlite3.Connection.backup()`), verifies `PRAGMA integrity_check == 'ok'`, writes `chat.db` inside a compressed `.zip`, downloads it atomically via `scp`, validates the local zip entry, prunes backups older than `30` days, and deletes temporary files in remote `/tmp`.
+   - `backups/` is listed in [.gitignore](../.gitignore) so encrypted messages, user records, and SSH backup config can never be pushed to GitHub.
+
 Next up: **[Appendix: Glossary, API & Methods Reference](./07-Appendix-Glossary-and-Methods-Reference.md)**.

@@ -51,6 +51,9 @@ safeMess/
 ├── docs/
 │   ├── CONTEXT.md           # Living engineering context & project ledger
 │   └── *.md                 # Complete chapter-wise engineering guide
+├── scripts/
+│   ├── backup-instabox-db.ps1   # Daily WAL-safe SQLite hot backup -> zip downloader
+│   └── install-backup-task.ps1  # Windows Task Scheduler installer (AtLogOn + hourly)
 ├── start.sh                 # One-command launcher (with optional --tunnel)
 └── dev-safemess.sh          # One-command local admin launcher
 ```

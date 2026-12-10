@@ -16,7 +16,7 @@ The production server lives inside [backend/main.py](../backend/main.py), [backe
 
 ## 3.2 Database Schema & Automatic Migrations (`init_db`)
 
-When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists, creates tables, adds missing columns safely with `ALTER TABLE` if upgrading an older database, enables incremental vacuuming (`PRAGMA auto_vacuum = INCREMENTAL`), and creates indexes:
+When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists, enables **SQLite WAL mode** (`PRAGMA journal_mode = WAL`) alongside `timeout=15.0` and `PRAGMA busy_timeout = 10000` for concurrent writes, creates tables, adds missing columns safely with `ALTER TABLE` if upgrading an older database, enables incremental vacuuming (`PRAGMA auto_vacuum = INCREMENTAL`), and creates indexes:
 
 1. **`users`**:
    - `id`, `username` (canonical lowercase `@username` identity, 3–30 chars matching `[a-z0-9._]`, no `..`, reserved-word checked)
@@ -32,7 +32,10 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
 4. **`messages`**:
    - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `edited`, `is_media`, `delivered_at`, `seen_at`, `reactions_json`, `pinned`, `reply_to_id`, `client_msg_id`, `timestamp`
    - Indexed by `idx_messages_pair_time` and `idx_messages_client_id`.
-5. **`auth_failures` & `security_audit_logs`**:
+5. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
+   - `blocked_users` (`(blocker, blocked)` PRIMARY KEY): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
+   - `user_reports` (`id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`): accepts validated abuse reports (`spam`, `harassment`, `impersonation`, `other`) via `POST /api/contacts/report` with optional `also_block=true`.
+6. **`auth_failures` & `security_audit_logs`**:
    - `auth_failures` tracks progressive login failure lockouts (`fail_count`, `locked_until`, `last_failed_at`).
    - `security_audit_logs` records server-side security audit events (retained 90 days) for local inspection in `dev safeMess`. The old `client_logs` / `POST /api/logs` debug surface was removed.
 
@@ -49,8 +52,8 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
    - `GET /api/users/{username}/public-key` requires authentication AND a mutual contact/message-pair relationship (`_is_pair_authorized`, returning `403` otherwise).
    - Conversation history (`GET /api/messages/{user1}/{user2}`) returns `403` unless `current_user in (u1, u2)` and `_is_pair_authorized` holds; editing and deleting enforce `row["sender"] == current_user`; `/info`, `/react`, and `/pin` return `404` for non-participants to prevent ID enumeration.
 4. **Account Deletion & Global Logout**:
-   - `POST /api/auth/logout-all` bumps `token_version` and clears all sessions (primary + Supabase fallback).
-   - `POST /api/profile/delete-account` verifies the user's password, erases user rows, contacts, sessions, messages, failure counters, and Google links, then triggers Supabase directory sync.
+   - `POST /api/auth/logout-all`, password change, and `POST /api/profile/delete-account` bump `token_version`, clear primary/fallback sessions, and invoke `ConnectionManager.disconnect_all_for_user()` to close active WebSockets immediately (`4001`).
+   - `POST /api/profile/delete-account` verifies the user's password, erases user rows, contacts, `blocked_users`, sessions, messages, failure counters, and Google links, then triggers Supabase directory sync.
 5. **Security Middleware & Headers**:
    - Attaches `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`, restricts CORS via `SAFEMESS_ALLOWED_ORIGINS`, enforces a `10 MB` HTTP body limit (`MAX_HTTP_BODY_BYTES`), and disables `/docs` & OpenAPI when `SAFEMESS_DISABLE_DOCS=1`.
 

@@ -1,7 +1,7 @@
-# safeMess Security Audit, Penetration Test & Play Compliance Report (`v2.4.0`)
+# safeMess Security Audit, Penetration Test & Play Compliance Report (`v2.4.1`)
 
 **Audit Date:** December 10, 2026
-**Target Release:** `v2.4.0` (`versionCode = 26`, branch `divyansh`)
+**Target Release:** `v2.4.1` (`versionCode = 27`, branch `divyansh`; builds on hardened `v2.4.0` baseline)
 **Support & Privacy Contact:** `divyanshlabs.support@gmail.com`
 **Public Privacy Policy URL:** `https://safemess.d1vy.in/privacy` (always-on Cloudflare Worker `safemess-privacy` + backend origin route `/privacy`)
 
@@ -71,6 +71,7 @@ In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_us
 - **Git History Finding & Recommendation:**
   - `git log --all -S "safemess123"` identified the historical dev keystore password in initial commit `2234dea` (`android/app/build.gradle.kts`). No Supabase `eyJhbGci` service keys or PEM private keys exist in git history (`0` matches).
   - **Remediated in `v2.4.0`:** Signing config moved to gitignored `android/keystore.properties` / `SAFEMESS_KEYSTORE_*` env vars, AND a brand-new 4096-bit RSA Play Upload Keystore (`android/app/play-upload-keystore.jks`, SHA-256 `48a5b9061f572e461a27718f31ded4aba0fbcac98b4f3f8115803d1107431d60`) was generated exclusively for `play` builds (with `safemess-release.jks` kept only for `sideload` OTA backwards compatibility).
+- **Scheduled PC Database Backups (Gitignored Secret Separation):** `scripts/backup-instabox-db.ps1` reads the `instabox.sh` SSH token solely from gitignored `backups/.backup-config.json` (while `backups/` is excluded in `.gitignore`), uses SQLite's online WAL-safe `backup()` API + `PRAGMA integrity_check`, verifies the zip archive locally, and cleans temporary snapshots in `/tmp`.
 - **Play Account Deletion Compliance:**
   - In-app password-confirmed account deletion (`POST /api/profile/delete-account` via Settings / `AccountSecuritySheet`) + public web self-service portal (`https://safemess.d1vy.in/delete-account`) immediately delete `users`, `sessions`, `contacts`, `messages`, `google_accounts`, `auth_failures`, local E2EE keys, and trigger `sync_directory_to_supabase_sync`.
 - **Supabase (`qpmoqnamwfxqlnyjympv`) Posture:**
@@ -95,4 +96,4 @@ In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_us
 ## 7. Play Console Reviewer & User Safety Controls Checklist
 
 - **UGC Block & Report Enforcement:** Users can block or report peers inside chat security details (`PeerSecuritySheet` on Android / right info drawer on Web) and manage/unblock blocked accounts from Settings (`AccountSecuritySheet` / Web Settings).
-- **Play Console App Access (Demo Credentials):** Before submitting `v1.0.0` / `v2.4.0` to Google Play review, register two non-expired demo accounts on `https://safemess.d1vy.in` (e.g., `@reviewer1` & `@reviewer2`) and supply the login credentials under **Play Console -> App content -> App access** so automated and human Play reviewers can sign in immediately and test messaging without hitting Google OAuth interactive verification.
+- **Play Console App Access (Demo Credentials):** Before submitting to Google Play review, register two non-expired demo accounts on `https://safemess.d1vy.in` (e.g., `@reviewer1` & `@reviewer2`) and supply the login credentials under **Play Console -> App content -> App access** so automated and human Play reviewers can sign in immediately and test messaging without hitting Google OAuth interactive verification.

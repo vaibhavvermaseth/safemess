@@ -6,7 +6,7 @@
 
 ## Who This Book Is For
 
-Whether you are revisiting **safeMess** months from now, teaching a friend how end-to-end encrypted chat works, or preparing to extend it into a bigger project, these notes explain **what** each piece does, **why** it was chosen, and **exactly how** the Python backend, Web frontend, Kotlin Android app, and Fedora Linux server work together.
+Whether you are revisiting **safeMess** months from now, teaching a friend how end-to-end encrypted chat works, or preparing to extend it into a bigger project, these notes explain **what** each piece does, **why** it was chosen, and **exactly how** the Python backend on `instabox.sh`, Web frontend, Kotlin Android app, and backup/admin tooling work together.
 
 ---
 
@@ -16,12 +16,12 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | :--- | :--- | :--- |
 | **[Chapter 1](./01-The-Big-Picture.md)** | **The Big Picture & Architecture** | How the four parts of safeMess (Web, Android, FastAPI Backend, Dev Admin) fit together, what "Zero-Knowledge" means, and what happens the moment you tap Send. |
 | **[Chapter 2](./02-Cryptography-and-Security.md)** | **How Messages Are Secured (E2EE Deep Dive)** | ECDH `P-256` key exchange, `AES-256-GCM` encryption, fresh 12-byte IVs, key fingerprints, Argon2id password hashing, brute-force lockouts, expiring/revocable sessions, encrypted private-key cloud backup, and Android Keystore `SecurePrefs`. |
-| **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `auth_failures`, `security_audit_logs`), `@username` handles, IDOR/rate-limit enforcement, CSP/HSTS/CORS headers, self-service account deletion, store-and-forward media deletion (`is_media`), 5 GB / 10 GB caps, and OTA update APIs. |
-| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism UI, browser `Web Crypto API`, `IndexedDB` v2 (`keypairs` + `media_cache`), client-side photo compression, `@username` handles, XSS/MIME hardening, and web account deletion. |
-| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, R8 obfuscation, and `play` vs `sideload` product flavors. |
-| **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin & Supabase Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), and `systemd` hardening. |
+| **[Chapter 3](./03-The-Backend-Engine.md)** | **The FastAPI & SQLite Backend** | Database schema (`users`, `sessions`, `messages`, `blocked_users`, `user_reports`, `auth_failures`, `security_audit_logs`), SQLite WAL mode, `@username` handles, IDOR/block/rate-limit enforcement, CSP/HSTS/CORS headers, self-service account deletion, store-and-forward media deletion (`is_media`), 5 GB / 10 GB caps, and OTA update APIs. |
+| **[Chapter 4](./04-The-Web-App.md)** | **The Web App (Pure HTML, CSS & JS)** | Framework-free Claymorphism UI, browser `Web Crypto API`, `IndexedDB` v2 (`keypairs` + `media_cache`), client-side photo compression, `@username` live checks, Block/Report controls, XSS/MIME hardening, and web account deletion. |
+| **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `OkHttp` WebSockets, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
+| **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
-| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.0`). |
+| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.1`). |
 | **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
 ---
@@ -36,7 +36,7 @@ safeMess/
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts, audit logs
 │   ├── google_auth.py       # Google OAuth PKCE flow & Android safemess:// deep-link support
 │   ├── fallback_sync.py     # ES256 relay tokens, directory sync, & fallback drain loop
-│   ├── test_security.py     # Pytest OWASP API, IDOR, Argon2id, & deletion test suite (8 tests)
+│   ├── test_security.py     # Pytest OWASP API, IDOR, Argon2id, block/report & WS test suite (10 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)
@@ -63,6 +63,9 @@ safeMess/
 │   ├── main.py              # Local-only admin server (127.0.0.1:8001)
 │   └── index.html           # Storage bars, per-user consumption, DB vacuum, security audit logs
 ├── docs/                    # Engineering book & CONTEXT.md ledger
+├── scripts/
+│   ├── backup-instabox-db.ps1   # Daily WAL-safe SQLite hot backup -> zip -> PC downloader
+│   └── install-backup-task.ps1  # Windows Scheduled Task installer (AtLogOn + hourly)
 ├── start.sh                 # `safemess` / `safemess --tunnel` launcher
 └── dev-safemess.sh          # Local admin dashboard launcher
 ```
