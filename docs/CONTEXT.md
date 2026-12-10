@@ -34,9 +34,10 @@
 | `dev-admin/main.py`, `dev-admin/index.html` | Local-only admin dashboard bound strictly to `127.0.0.1:8001` via `dev-safemess.sh` (displays `security_audit_logs`) |
 | `frontend/privacy.html`, `frontend/delete-account.html`, `frontend/delete-account.js` | Public Privacy Policy (`divyanshlabs.support@gmail.com`) and self-service Account Deletion Portal served at `/privacy` and `/delete-account` (CSP `script-src 'self'` compliant) |
 | `frontend/index.html`, `frontend/style.css`, `frontend/app.js` | Framework-free Web client (`v2.4.0`, `@username` handles + profile editor, "Sign out of all devices", XSS-hardened DOM rendering & MIME allowlist, no temporary transport/debug UI) |
-| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.4.0` `versionCode = 26`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
+| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.4.1` `versionCode = 27`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
 | `android/app/src/main/AndroidManifest.xml`, `src/sideload/AndroidManifest.xml` | Manifest permissions (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config`), with `REQUEST_INSTALL_PACKAGES` strictly isolated to `sideload` flavor |
 | `android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt` | AndroidKeyStore AES-256-GCM encrypted SharedPreferences wrapper with transparent legacy migration |
+| `scripts/backup-instabox-db.ps1`, `scripts/install-backup-task.ps1` | Automated Windows Task Scheduler (`SafeMess-Daily-DB-Backup`, logon + hourly) performing WAL-safe SQLite hot backup -> zip -> `backups/safemess-db-YYYY-MM-DD.zip` once per day when PC is on (`30`-day retention, gitignored) |
 | `SECURITY_AUDIT.md` | Full OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/tests, secrets/infra inventory, and Play Store permission declarations |
 
 ---
@@ -117,4 +118,4 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.3.2` | `79a1dc7` | `safemess://oauth/google` deep link + Chrome Custom Tab + Android 16 OAuth resume + full DB wipe |
 | `v2.3.3` | `8aa7734` | Fixed `StandaloneCoroutine was cancelled` (`CompletableDeferred` wakeup + non-self-cancelling poll cleanup) |
 | `v2.4.0` | `ce34ce4` | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, Block/Report UGC controls, live `@username` checks, SQLite WAL + WS/Bitmap/timer leak fixes |
-| `v2.4.1` | `pending` | Pre-Play OTA bump (`versionCode = 27`) with Block/Report UGC controls, live `@username` check, hidden Advanced server URL toggle, SQLite WAL, and Android/Web leak fixes rolled out to `sideload` updater |
+| `v2.4.1` | `67499ec`+ | Pre-Play OTA bump (`versionCode = 27`) rolled out to `sideload` updater, plus automated daily WAL-safe `chat.db` zip backup to PC (`SafeMess-Daily-DB-Backup`) |
