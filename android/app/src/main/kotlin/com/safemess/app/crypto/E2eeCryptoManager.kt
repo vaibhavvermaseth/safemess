@@ -134,6 +134,42 @@ class E2eeCryptoManager(context: Context) {
         return SecretKeySpec(sharedSecret, "AES")
     }
 
+    fun generateGroupKeyBytes(): ByteArray {
+        val raw = ByteArray(32)
+        secureRandom.nextBytes(raw)
+        return raw
+    }
+
+    fun wrapGroupKeyForPeer(
+        myPrivateKey: PrivateKey,
+        peerSpkiBase64: String,
+        rawGroupBytes: ByteArray
+    ): EncryptedPayload {
+        val pairKey = deriveSharedAesKey(myPrivateKey, peerSpkiBase64)
+        val iv = ByteArray(12)
+        secureRandom.nextBytes(iv)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, pairKey, GCMParameterSpec(128, iv))
+        val wrapped = cipher.doFinal(rawGroupBytes)
+        return EncryptedPayload(
+            ciphertext = Base64.encodeToString(wrapped, Base64.NO_WRAP),
+            iv = Base64.encodeToString(iv, Base64.NO_WRAP)
+        )
+    }
+
+    fun unwrapGroupKeyFromPeer(
+        myPrivateKey: PrivateKey,
+        senderSpkiBase64: String,
+        wrappedB64: String,
+        wrapIvB64: String
+    ): Pair<SecretKeySpec, ByteArray> {
+        val pairKey = deriveSharedAesKey(myPrivateKey, senderSpkiBase64)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, pairKey, GCMParameterSpec(128, Base64.decode(wrapIvB64, Base64.NO_WRAP)))
+        val raw = cipher.doFinal(Base64.decode(wrappedB64, Base64.NO_WRAP))
+        return SecretKeySpec(raw, "AES") to raw
+    }
+
     fun encrypt(sharedKey: SecretKeySpec, plaintext: String): EncryptedPayload {
         val iv = ByteArray(12)
         secureRandom.nextBytes(iv)

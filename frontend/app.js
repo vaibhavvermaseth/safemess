@@ -5,7 +5,10 @@ import {
   encryptPlaintext,
   ensureUserKeyPair,
   generateAndStoreKeyPair,
+  generateGroupAesKey,
+  unwrapGroupKeyFromPeer,
   unwrapKeyPairFromBackup,
+  wrapGroupKeyForPeer,
   wrapPrivateKey,
 } from "./crypto.js";
 import {
@@ -76,6 +79,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     replyingTo: null,
     messages: [],
     allUsers: [],
+    groups: [],
+    activeGroup: null,
+    activeGroupKey: null,
+    activeGroupRawBytes: null,
+    activeGroupMembers: [],
+    expandedGroupIds: new Set(),
     sidebarFilter: "all",
     threadSearchQuery: "",
     showOnlineStatus: true,
@@ -151,6 +160,45 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const selInfoBtn = document.getElementById("selInfoBtn");
   const selEditBtn = document.getElementById("selEditBtn");
   const selDeleteBtn = document.getElementById("selDeleteBtn");
+  const groupBannerBar = document.getElementById("groupBannerBar");
+  const groupBannerTitle = document.getElementById("groupBannerTitle");
+  const groupRoleBadge = document.getElementById("groupRoleBadge");
+  const groupPermBadge = document.getElementById("groupPermBadge");
+  const groupBannerDesc = document.getElementById("groupBannerDesc");
+  const groupManageBtn = document.getElementById("groupManageBtn");
+  const newGroupBtn = document.getElementById("newGroupBtn");
+  const groupCreateBackdrop = document.getElementById("groupCreateBackdrop");
+  const closeGroupCreateBtn = document.getElementById("closeGroupCreateBtn");
+  const groupCreateForm = document.getElementById("groupCreateForm");
+  const groupCreateModalTitle = document.getElementById("groupCreateModalTitle");
+  const groupParentIdInput = document.getElementById("groupParentIdInput");
+  const groupNameInput = document.getElementById("groupNameInput");
+  const groupDescInput = document.getElementById("groupDescInput");
+  const groupCategorySelect = document.getElementById("groupCategorySelect");
+  const groupPostPermSelect = document.getElementById("groupPostPermSelect");
+  const groupSlowmodeSelect = document.getElementById("groupSlowmodeSelect");
+  const groupBannerInput = document.getElementById("groupBannerInput");
+  const groupManageBackdrop = document.getElementById("groupManageBackdrop");
+  const closeGroupManageBtn = document.getElementById("closeGroupManageBtn");
+  const groupManageTitle = document.getElementById("groupManageTitle");
+  const groupAdminSettingsWrap = document.getElementById("groupAdminSettingsWrap");
+  const editGroupNameInput = document.getElementById("editGroupNameInput");
+  const editGroupDescInput = document.getElementById("editGroupDescInput");
+  const editGroupPermSelect = document.getElementById("editGroupPermSelect");
+  const editGroupSlowmodeSelect = document.getElementById("editGroupSlowmodeSelect");
+  const editGroupBannerInput = document.getElementById("editGroupBannerInput");
+  const saveGroupSettingsBtn = document.getElementById("saveGroupSettingsBtn");
+  const addGroupMemberInput = document.getElementById("addGroupMemberInput");
+  const addGroupMemberRoleSelect = document.getElementById("addGroupMemberRoleSelect");
+  const addGroupMemberBtn = document.getElementById("addGroupMemberBtn");
+  const createSubgroupFromManageBtn = document.getElementById("createSubgroupFromManageBtn");
+  const groupMemberCountEl = document.getElementById("groupMemberCountEl");
+  const groupMembersList = document.getElementById("groupMembersList");
+  const groupAuditWrap = document.getElementById("groupAuditWrap");
+  const groupAuditList = document.getElementById("groupAuditList");
+  const leaveGroupBtn = document.getElementById("leaveGroupBtn");
+  const deleteGroupBtn = document.getElementById("deleteGroupBtn");
+
   const statusBanner = document.getElementById("statusBanner");
   const threadSearchBar = document.getElementById("threadSearchBar");
   const threadSearchInput = document.getElementById("threadSearchInput");
@@ -988,7 +1036,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         addBtn("ⓘ", "Message Info", () => openMsgInfoModal(msg));
         if (isSent && !media) addBtn("✎", "Edit", () => startEditingMessage(numericId, msg.text));
       }
-      addBtn("🗑", isSent ? "Delete" : "Remove for me", () => deleteSelectedMessages([msg]));
+      const canModDelete = Boolean(
+        state.activeGroup &&
+        (state.activeGroup.my_role === "owner" ||
+          (state.activeGroup.my_role === "admin" && msg.sender !== state.activeGroup.owner))
+      );
+      addBtn("🗑", (isSent || canModDelete) ? "Delete" : "Remove for me", () => deleteSelectedMessages([msg]));
       bubble.appendChild(bar);
     }
 
@@ -1188,6 +1241,19 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   async function toggleReaction(msgId, emoji) {
     if (!msgId) return;
+    if (state.activeGroup) {
+      const res = await fetch(`${state.backendUrl}/api/groups/${state.activeGroup.id}/messages/${msgId}/react`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({ emoji }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        state.messages = state.messages.map((m) => (Number(m.id) === msgId ? { ...m, reactions: data.reactions } : m));
+        renderMessages();
+      }
+      return;
+    }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: "react", id: msgId, emoji }));
       return;
@@ -1206,6 +1272,19 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
   async function togglePin(msgId) {
     if (!msgId) return;
+    if (state.activeGroup) {
+      const res = await fetch(`${state.backendUrl}/api/groups/${state.activeGroup.id}/messages/${msgId}/pin`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        state.messages = state.messages.map((m) => (Number(m.id) === msgId ? { ...m, pinned: data.pinned } : m));
+        renderMessages();
+        showToast("Updated pinned messages");
+      }
+      return;
+    }
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: "pin", id: msgId }));
       showToast("Updated pinned messages");
@@ -1306,7 +1385,12 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       addAction(msg.pinned ? "📌 Unpin Message" : "📌 Pin Message", () => togglePin(numericId));
       if (isSent && !media) addAction("✎ Edit Message", () => startEditingMessage(numericId, msg.text));
     }
-    addAction(isSent ? "🗑 Delete Message" : "🗑 Remove for Me", () => deleteSelectedMessages([msg]), true);
+    const canModDelete = Boolean(
+      state.activeGroup &&
+      (state.activeGroup.my_role === "owner" ||
+        (state.activeGroup.my_role === "admin" && msg.sender !== state.activeGroup.owner))
+    );
+    addAction((isSent || canModDelete) ? "🗑 Delete Message" : "🗑 Remove for Me", () => deleteSelectedMessages([msg]), true);
 
     msgSheetBackdrop.classList.remove("hidden");
   }
@@ -1345,7 +1429,23 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       const mk = msgKeyOf(msg);
       const numId = Number(msg.id);
       const isMine = msg.sender === state.username;
-      if (isMine && numId > 0) {
+      const canModDelete = Boolean(
+        state.activeGroup &&
+        (state.activeGroup.my_role === "owner" ||
+          (state.activeGroup.my_role === "admin" && msg.sender !== state.activeGroup.owner))
+      );
+      if (state.activeGroup && numId > 0 && (isMine || canModDelete)) {
+        try {
+          const res = await fetch(`${state.backendUrl}/api/groups/${state.activeGroup.id}/messages/${numId}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${state.token}` },
+          });
+          if (!res.ok && res.status !== 404) throw new Error("Failed");
+        } catch {
+          failedServer += 1;
+          continue;
+        }
+      } else if (!state.activeGroup && isMine && numId > 0) {
         try {
           const res = await fetch(`${state.backendUrl}/api/messages/${numId}`, {
             method: "DELETE",
@@ -1382,10 +1482,86 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
+  function renderGroupTreeNodes(parentId, depth, childrenMap) {
+    const nodes = childrenMap.get(parentId || 0) || [];
+    for (const grp of nodes) {
+      const hasKids = (childrenMap.get(grp.id) || []).length > 0;
+      const isExpanded = state.expandedGroupIds.has(grp.id);
+      const row = document.createElement("div");
+      row.className = `tree-group-row${state.activeGroup?.id === grp.id ? " active" : ""}`;
+      row.style.paddingLeft = `${10 + depth * 16}px`;
+
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "tree-toggle-btn";
+      toggle.textContent = hasKids ? (isExpanded ? "▾" : "▸") : "•";
+      toggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!hasKids) return;
+        if (isExpanded) state.expandedGroupIds.delete(grp.id);
+        else state.expandedGroupIds.add(grp.id);
+        renderUserResults(state.allUsers);
+      });
+
+      const title = document.createElement("span");
+      title.className = "user-name-txt";
+      title.textContent = `${grp.name}${grp.post_permission === "admins_only" ? " 🔒" : ""}`;
+
+      row.append(toggle, title);
+      if (grp.my_role === "owner" || grp.my_role === "admin") {
+        const subBtn = document.createElement("button");
+        subBtn.type = "button";
+        subBtn.className = "tree-sub-btn";
+        subBtn.textContent = "+ Sub";
+        subBtn.title = `Create subgroup inside ${grp.name}`;
+        subBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openGroupCreateModal(grp.id, grp.name);
+        });
+        row.appendChild(subBtn);
+      }
+
+      row.addEventListener("click", () => openGroupChat(grp.id));
+      userResultsList.appendChild(row);
+
+      if (hasKids && isExpanded) {
+        renderGroupTreeNodes(grp.id, depth + 1, childrenMap);
+      }
+    }
+  }
+
   function renderUserResults(users) {
     state.allUsers = users;
-    const filtered = state.sidebarFilter === "online" ? users.filter((u) => u.online) : users;
     userResultsList.innerHTML = "";
+
+    if (state.groups.length && (state.sidebarFilter === "groups" || state.sidebarFilter === "all")) {
+      const grpHead = document.createElement("div");
+      grpHead.className = "drawer-section-label";
+      grpHead.style.padding = "6px 10px 2px";
+      grpHead.textContent = "Groups & Subgroups";
+      userResultsList.appendChild(grpHead);
+
+      const childrenMap = new Map();
+      const idSet = new Set(state.groups.map((g) => g.id));
+      for (const g of state.groups) {
+        const pid = g.parent_group_id && idSet.has(g.parent_group_id) ? g.parent_group_id : 0;
+        if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+        childrenMap.get(pid).push(g);
+      }
+      renderGroupTreeNodes(0, 0, childrenMap);
+    }
+
+    if (state.sidebarFilter === "groups") {
+      if (!state.groups.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-list";
+        empty.textContent = "No groups yet. Click + Group to create one.";
+        userResultsList.appendChild(empty);
+      }
+      return;
+    }
+
+    const filtered = state.sidebarFilter === "online" ? users.filter((u) => u.online) : users;
     if (!filtered.length) {
       const empty = document.createElement("div");
       empty.className = "empty-list";
@@ -2281,6 +2457,66 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         return;
       }
 
+      if (msg.type === "group_updated") {
+        loadGroups();
+        if (state.activeGroup && Number(msg.group_id) === Number(state.activeGroup.id)) {
+          openGroupChat(state.activeGroup.id);
+        }
+        return;
+      }
+
+      if (msg.type === "group_message") {
+        const gm = msg.message;
+        if (gm && state.activeGroup && Number(gm.group_id) === Number(state.activeGroup.id) && state.activeGroupKey) {
+          if (gm.sender === state.username) {
+            const exists = state.messages.some((m) => Number(m.id) === Number(gm.id) || (gm.iv && m.iv === gm.iv));
+            if (exists) return;
+          }
+          try {
+            const plaintext = await decryptCiphertext(state.activeGroupKey, gm.ciphertext, gm.iv);
+            appendMessageBubble({
+              id: gm.id,
+              sender: gm.sender,
+              text: plaintext,
+              timestamp: gm.timestamp,
+              edited: gm.edited,
+              reactions: gm.reactions || {},
+              pinned: Boolean(gm.pinned),
+              reply_to_id: gm.reply_to_id || null,
+              expires_at: gm.expires_at || null,
+              iv: gm.iv,
+            });
+          } catch {}
+        } else if (gm && gm.sender !== state.username) {
+          showToast(`New group message from @${gm.sender}`);
+        }
+        return;
+      }
+
+      if (msg.type === "group_message_deleted") {
+        if (state.activeGroup && Number(msg.group_id) === Number(state.activeGroup.id)) {
+          state.messages = state.messages.filter((m) => Number(m.id) !== Number(msg.id));
+          renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "group_message_pinned") {
+        if (state.activeGroup && Number(msg.group_id) === Number(state.activeGroup.id)) {
+          state.messages = state.messages.map((m) => (Number(m.id) === Number(msg.id) ? { ...m, pinned: Boolean(msg.pinned) } : m));
+          renderMessages();
+        }
+        return;
+      }
+
+      if (msg.type === "group_message_reaction") {
+        if (state.activeGroup && Number(msg.group_id) === Number(state.activeGroup.id)) {
+          state.messages = state.messages.map((m) => (Number(m.id) === Number(msg.id) ? { ...m, reactions: msg.reactions || {} } : m));
+          renderMessages();
+        }
+        return;
+      }
+
       if (msg.type === "scheduled_sent") {
         const sid = Number(msg.scheduled_id);
         state.scheduledMessages = state.scheduledMessages.filter((s) => Number(s.id) !== sid);
@@ -2367,6 +2603,10 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   }
 
   async function selectRecipientAndLoadChat(recipient) {
+    state.activeGroup = null;
+    state.activeGroupKey = null;
+    state.activeGroupRawBytes = null;
+    groupBannerBar?.classList.add("hidden");
     hideBanner();
     cancelEditing();
     cancelReply();
@@ -2637,7 +2877,47 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   async function handleSendMessage(event) {
     event.preventDefault();
     const plaintext = messageInput.value.trim();
-    if (!plaintext || !state.sharedSecretKey || !state.recipient) return;
+    if (!plaintext) return;
+
+    if (state.activeGroup && state.activeGroupKey) {
+      try {
+        const { ciphertext, iv } = await encryptPlaintext(state.activeGroupKey, plaintext);
+        const replyId = state.replyingTo && Number(state.replyingTo.id) > 0 ? Number(state.replyingTo.id) : null;
+        const res = await fetch(`${state.backendUrl}/api/groups/${state.activeGroup.id}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({
+            ciphertext,
+            iv,
+            is_media: false,
+            reply_to_id: replyId,
+            expires_in_seconds: state.disappearTimerSecs || null,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Failed to send group message");
+        const m = data.message;
+        const exists = state.messages.some((x) => Number(x.id) === Number(m.id));
+        if (!exists) {
+          appendMessageBubble({
+            id: m.id,
+            sender: m.sender,
+            text: plaintext,
+            timestamp: m.timestamp,
+            reply_to_id: replyId,
+            expires_at: m.expires_at || null,
+            iv,
+          });
+        }
+        cancelReply();
+        messageInput.value = "";
+      } catch (err) {
+        showBanner(err.message || "Group send failed", "error");
+      }
+      return;
+    }
+
+    if (!state.sharedSecretKey || !state.recipient) return;
 
     if (state.editingMessageId) {
       const editId = state.editingMessageId;
@@ -3621,6 +3901,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       refreshGoogleLinkStatus();
       loadBlockedUsers();
       connectWebSocket(state.backendUrl, state.username, state.token);
+      await loadGroups();
       await searchUsers();
     } catch {
       if (state.fallbackConfig?.enabled) {
@@ -3775,6 +4056,390 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       showToast(`Scheduled for ${formatLocalDateTime(dueDate.toISOString()).slice(0, 16)}`);
     } catch (err) {
       showBanner(err.message || "Schedule failed", "error");
+    }
+  });
+
+  async function compressGroupBannerFile(file) {
+    if (!file) return "";
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 1200;
+          canvas.height = 400;
+          const ctx = canvas.getContext("2d");
+          const scale = Math.max(1200 / img.width, 400 / img.height);
+          const sw = 1200 / scale;
+          const sh = 400 / scale;
+          const sx = (img.width - sw) / 2;
+          const sy = (img.height - sh) / 2;
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 1200, 400);
+          resolve(canvas.toDataURL("image/jpeg", 0.82));
+        };
+        img.onerror = () => resolve("");
+        img.src = reader.result;
+      };
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function loadGroups() {
+    if (!state.token) return;
+    try {
+      const res = await fetch(`${state.backendUrl}/api/groups`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.groups = Array.isArray(data.groups) ? data.groups : [];
+      state.groups.forEach((g) => {
+        if (!g.parent_group_id) state.expandedGroupIds.add(g.id);
+      });
+      renderUserResults(state.allUsers);
+    } catch {}
+  }
+
+  async function openGroupChat(groupId) {
+    hideBanner();
+    cancelEditing();
+    cancelReply();
+    clearSelection();
+    try {
+      const res = await fetch(`${state.backendUrl}/api/groups/${groupId}`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) throw new Error("Could not load group");
+      const detail = await res.json();
+      const grp = detail.group;
+      const { aesKey, rawBytes } = await unwrapGroupKeyFromPeer(
+        state.keyPair.privateKey,
+        grp.wrapped_by_public_key,
+        grp.wrapped_group_key,
+        grp.wrap_iv
+      );
+      state.recipient = "";
+      state.sharedSecretKey = null;
+      state.activeGroup = grp;
+      state.activeGroupKey = aesKey;
+      state.activeGroupRawBytes = rawBytes;
+      state.activeGroupMembers = detail.members || [];
+
+      activePeerLabel.textContent = grp.name;
+      peerSubStatus.textContent = `${state.activeGroupMembers.length} members · ${grp.post_permission === "admins_only" ? "Admins only" : "E2EE Group"}`;
+      peerStatusDot.className = "status-dot online";
+      if (groupBannerBar) {
+        groupBannerBar.style.backgroundImage = grp.banner_data ? `url("${grp.banner_data}")` : "";
+        groupBannerBar.classList.remove("hidden");
+      }
+      if (groupBannerTitle) groupBannerTitle.textContent = grp.name;
+      if (groupRoleBadge) groupRoleBadge.textContent = grp.my_role.toUpperCase();
+      if (groupPermBadge) groupPermBadge.classList.toggle("hidden", grp.post_permission !== "admins_only");
+      if (groupBannerDesc) groupBannerDesc.textContent = grp.description || `${grp.category} group`;
+
+      const canPost = grp.post_permission !== "admins_only" || grp.my_role === "owner" || grp.my_role === "admin";
+      messageInput.disabled = !canPost;
+      sendBtn.disabled = !canPost;
+      attachBtn.disabled = !canPost;
+      if (scheduleMsgBtn) scheduleMsgBtn.disabled = true;
+      messageInput.placeholder = canPost ? `Message ${grp.name}...` : "Only Owners & Admins can message here";
+
+      const msgRes = await fetch(`${state.backendUrl}/api/groups/${groupId}/messages`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      const msgData = await msgRes.json();
+      const decrypted = [];
+      for (const item of (msgData.messages || [])) {
+        try {
+          const text = await decryptCiphertext(aesKey, item.ciphertext, item.iv);
+          decrypted.push({ ...item, text });
+        } catch {
+          decrypted.push({ ...item, text: "[Unable to decrypt]", isError: true });
+        }
+      }
+      state.messages = decrypted;
+      renderMessages();
+      renderUserResults(state.allUsers);
+    } catch (err) {
+      showBanner(err.message || "Failed to open group", "error");
+    }
+  }
+
+  function openGroupCreateModal(parentId = null, parentName = "") {
+    if (groupParentIdInput) groupParentIdInput.value = parentId ? String(parentId) : "";
+    if (groupCreateModalTitle) {
+      groupCreateModalTitle.textContent = parentId ? `New Subgroup inside "${parentName}"` : "Create Group";
+    }
+    groupNameInput.value = "";
+    groupDescInput.value = "";
+    if (groupBannerInput) groupBannerInput.value = "";
+    groupCreateBackdrop?.classList.remove("hidden");
+  }
+
+  newGroupBtn?.addEventListener("click", () => openGroupCreateModal(null, ""));
+  closeGroupCreateBtn?.addEventListener("click", () => groupCreateBackdrop?.classList.add("hidden"));
+
+  groupCreateForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.keyPair || !state.publicKeyBase64) return;
+    try {
+      const { rawBytes } = await generateGroupAesKey();
+      const { wrapped_group_key, wrap_iv } = await wrapGroupKeyForPeer(
+        state.keyPair.privateKey,
+        state.publicKeyBase64,
+        rawBytes
+      );
+      const bannerFile = groupBannerInput?.files?.[0];
+      const bannerData = bannerFile ? await compressGroupBannerFile(bannerFile) : "";
+      const parentRaw = groupParentIdInput?.value?.trim();
+      const res = await fetch(`${state.backendUrl}/api/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({
+          name: groupNameInput.value.trim(),
+          description: groupDescInput.value.trim(),
+          category: groupCategorySelect?.value || "general",
+          parent_group_id: parentRaw ? Number(parentRaw) : null,
+          post_permission: groupPostPermSelect?.value || "everyone",
+          slowmode_seconds: Number(groupSlowmodeSelect?.value || 0),
+          banner_data: bannerData,
+          wrapped_group_key,
+          wrap_iv,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Failed to create group");
+      groupCreateBackdrop?.classList.add("hidden");
+      if (parentRaw) state.expandedGroupIds.add(Number(parentRaw));
+      await loadGroups();
+      await openGroupChat(data.group.id);
+      showToast("Group created!");
+    } catch (err) {
+      showBanner(err.message || "Group creation failed", "error");
+    }
+  });
+
+  async function openGroupManageModal() {
+    const grp = state.activeGroup;
+    if (!grp) return;
+    const isOwner = grp.my_role === "owner";
+    const isMod = isOwner || grp.my_role === "admin";
+    if (groupManageTitle) groupManageTitle.textContent = `${grp.name} · ${grp.my_role.toUpperCase()}`;
+    groupAdminSettingsWrap?.classList.toggle("hidden", !isMod);
+    groupAuditWrap?.classList.toggle("hidden", !isMod);
+    deleteGroupBtn?.classList.toggle("hidden", !isOwner);
+    leaveGroupBtn?.classList.toggle("hidden", isOwner);
+
+    if (isMod) {
+      editGroupNameInput.value = grp.name || "";
+      editGroupDescInput.value = grp.description || "";
+      editGroupPermSelect.value = grp.post_permission || "everyone";
+      editGroupPermSelect.disabled = !isOwner;
+      editGroupSlowmodeSelect.value = String(grp.slowmode_seconds || 0);
+      if (editGroupBannerInput) editGroupBannerInput.value = "";
+      if (addGroupMemberRoleSelect) {
+        addGroupMemberRoleSelect.querySelector('option[value="admin"]').disabled = !isOwner;
+      }
+    }
+
+    if (groupMemberCountEl) groupMemberCountEl.textContent = String(state.activeGroupMembers.length);
+    if (groupMembersList) {
+      groupMembersList.innerHTML = "";
+      for (const m of state.activeGroupMembers) {
+        const row = document.createElement("div");
+        row.className = "group-member-row";
+        const info = document.createElement("span");
+        info.textContent = `@${m.handle || m.username} (${m.role})${m.muted_until ? " [Muted]" : ""}`;
+        row.appendChild(info);
+        if (isMod && m.username !== grp.owner && m.username !== state.username) {
+          const btns = document.createElement("div");
+          btns.style.display = "flex";
+          btns.style.gap = "4px";
+          if (isOwner) {
+            const roleBtn = document.createElement("button");
+            roleBtn.type = "button";
+            roleBtn.className = "btn-secondary";
+            roleBtn.textContent = m.role === "admin" ? "Demote" : "Make Admin";
+            roleBtn.addEventListener("click", async () => {
+              const nextRole = m.role === "admin" ? "member" : "admin";
+              const r = await fetch(`${state.backendUrl}/api/groups/${grp.id}/members/${encodeURIComponent(m.username)}/role`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+                body: JSON.stringify({ role: nextRole }),
+              });
+              if (r.ok) { await openGroupChat(grp.id); await openGroupManageModal(); }
+            });
+            btns.appendChild(roleBtn);
+          }
+          const muteBtn = document.createElement("button");
+          muteBtn.type = "button";
+          muteBtn.className = "btn-secondary";
+          muteBtn.textContent = m.muted_until ? "Unmute" : "Mute 15m";
+          muteBtn.addEventListener("click", async () => {
+            const r = await fetch(`${state.backendUrl}/api/groups/${grp.id}/members/${encodeURIComponent(m.username)}/mute`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+              body: JSON.stringify({ minutes: m.muted_until ? 0 : 15 }),
+            });
+            if (r.ok) { await openGroupChat(grp.id); await openGroupManageModal(); }
+          });
+          const kickBtn = document.createElement("button");
+          kickBtn.type = "button";
+          kickBtn.className = "btn-danger";
+          kickBtn.textContent = "Remove";
+          kickBtn.addEventListener("click", async () => {
+            const r = await fetch(`${state.backendUrl}/api/groups/${grp.id}/members/${encodeURIComponent(m.username)}`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${state.token}` },
+            });
+            if (r.ok) { await openGroupChat(grp.id); await openGroupManageModal(); }
+          });
+          btns.append(muteBtn, kickBtn);
+          row.appendChild(btns);
+        }
+        groupMembersList.appendChild(row);
+      }
+    }
+
+    if (isMod && groupAuditList) {
+      groupAuditList.innerHTML = '<p class="muted-small">Loading monitoring logs...</p>';
+      try {
+        const res = await fetch(`${state.backendUrl}/api/groups/${grp.id}/audit-logs`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        const data = res.ok ? await res.json() : { logs: [] };
+        groupAuditList.innerHTML = "";
+        for (const l of (data.logs || [])) {
+          const row = document.createElement("div");
+          row.className = "group-audit-row";
+          const txt = document.createElement("span");
+          const targetPart = l.target_user ? ` -> @${l.target_user}` : "";
+          const msgPart = l.message_id ? ` [msg #${l.message_id}]` : "";
+          txt.textContent = `${l.action}: @${l.actor}${targetPart}${msgPart}${l.details ? " · " + l.details : ""}`;
+          const ts = document.createElement("span");
+          ts.className = "mono-muted";
+          ts.textContent = formatLocalTime(l.created_at);
+          row.append(txt, ts);
+          groupAuditList.appendChild(row);
+        }
+      } catch {}
+    }
+
+    groupManageBackdrop?.classList.remove("hidden");
+  }
+
+  groupManageBtn?.addEventListener("click", openGroupManageModal);
+  closeGroupManageBtn?.addEventListener("click", () => groupManageBackdrop?.classList.add("hidden"));
+  createSubgroupFromManageBtn?.addEventListener("click", () => {
+    const grp = state.activeGroup;
+    groupManageBackdrop?.classList.add("hidden");
+    if (grp) openGroupCreateModal(grp.id, grp.name);
+  });
+
+  saveGroupSettingsBtn?.addEventListener("click", async () => {
+    const grp = state.activeGroup;
+    if (!grp) return;
+    try {
+      const file = editGroupBannerInput?.files?.[0];
+      const bannerData = file ? await compressGroupBannerFile(file) : undefined;
+      const body = {
+        name: editGroupNameInput.value.trim(),
+        description: editGroupDescInput.value.trim(),
+        slowmode_seconds: Number(editGroupSlowmodeSelect.value || 0),
+        ...(grp.my_role === "owner" ? { post_permission: editGroupPermSelect.value } : {}),
+        ...(bannerData !== undefined ? { banner_data: bannerData } : {}),
+      };
+      const res = await fetch(`${state.backendUrl}/api/groups/${grp.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.detail || "Failed to update group");
+      }
+      await loadGroups();
+      await openGroupChat(grp.id);
+      await openGroupManageModal();
+      showToast("Group updated!");
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  });
+
+  addGroupMemberBtn?.addEventListener("click", async () => {
+    const grp = state.activeGroup;
+    const uname = normalizeHandle(addGroupMemberInput.value);
+    if (!grp || !uname || !state.activeGroupRawBytes) return;
+    try {
+      const pkRes = await fetch(`${state.backendUrl}/api/users/${encodeURIComponent(uname)}/public-key`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!pkRes.ok) throw new Error("Add user as a contact first or check @username");
+      const pkData = await pkRes.json();
+      const { wrapped_group_key, wrap_iv } = await wrapGroupKeyForPeer(
+        state.keyPair.privateKey,
+        pkData.public_key,
+        state.activeGroupRawBytes
+      );
+      const res = await fetch(`${state.backendUrl}/api/groups/${grp.id}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+        body: JSON.stringify({
+          username: uname,
+          wrapped_group_key,
+          wrap_iv,
+          role: addGroupMemberRoleSelect?.value || "member",
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.detail || "Could not add member");
+      }
+      addGroupMemberInput.value = "";
+      await openGroupChat(grp.id);
+      await openGroupManageModal();
+      showToast(`Added @${uname}`);
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  });
+
+  leaveGroupBtn?.addEventListener("click", async () => {
+    const grp = state.activeGroup;
+    if (!grp) return;
+    const res = await fetch(`${state.backendUrl}/api/groups/${grp.id}/members/${encodeURIComponent(state.username)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+    if (res.ok) {
+      groupManageBackdrop?.classList.add("hidden");
+      groupBannerBar?.classList.add("hidden");
+      state.activeGroup = null;
+      state.messages = [];
+      renderMessages();
+      await loadGroups();
+      showToast("Left group");
+    }
+  });
+
+  deleteGroupBtn?.addEventListener("click", async () => {
+    const grp = state.activeGroup;
+    if (!grp) return;
+    const res = await fetch(`${state.backendUrl}/api/groups/${grp.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+    if (res.ok) {
+      groupManageBackdrop?.classList.add("hidden");
+      groupBannerBar?.classList.add("hidden");
+      state.activeGroup = null;
+      state.messages = [];
+      renderMessages();
+      await loadGroups();
+      showToast("Group deleted");
     }
   });
 

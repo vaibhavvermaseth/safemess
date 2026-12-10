@@ -70,7 +70,9 @@ import com.safemess.app.ui.screens.AuthScreen
 import com.safemess.app.ui.screens.ChangePasswordDialog
 import com.safemess.app.ui.screens.ChatScreen
 import com.safemess.app.ui.screens.ChatsScreen
+import com.safemess.app.ui.screens.CreateGroupDialog
 import com.safemess.app.ui.screens.DrawerMenuContent
+import com.safemess.app.ui.screens.GroupManageSheet
 import com.safemess.app.ui.screens.MessageInfoBottomSheet
 import com.safemess.app.ui.screens.UpdateAvailableDialog
 import com.safemess.app.ui.theme.SafeMessTheme
@@ -94,6 +96,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
 
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showAccountSecuritySheet by remember { mutableStateOf(false) }
+    var createGroupTarget by remember { mutableStateOf<Pair<Long?, String>?>(null) }
+    var showGroupManageSheet by remember { mutableStateOf(false) }
     var snackbarIsError by remember { mutableStateOf(false) }
     var pendingAvatarUriToEdit by remember { mutableStateOf<Uri?>(null) }
     var avatarEditForSignup by remember { mutableStateOf(false) }
@@ -390,6 +394,9 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onAddByHandle = vm::addContactByHandle,
                                 onCopyOwnHandle = { copyOwnHandle() },
                                 onSelectUser = vm::openConversation,
+                                onSelectGroup = vm::openGroupConversation,
+                                onToggleGroupExpanded = vm::toggleGroupExpanded,
+                                onOpenCreateGroup = { pid, pname -> createGroupTarget = pid to pname },
                                 onPickAvatar = { openAvatarPicker(false) }
                             )
 
@@ -413,6 +420,12 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onDisappearTimerChange = vm::setDisappearTimer,
                                 onScheduleMessage = vm::scheduleMessage,
                                 onCancelScheduledMessage = vm::cancelScheduledMessage,
+                                onOpenGroupManage = {
+                                    state.activeGroup?.let { g ->
+                                        if (g.myRole in listOf("owner", "admin")) vm.loadGroupAuditLogs(g.id)
+                                    }
+                                    showGroupManageSheet = true
+                                },
                                 onWillOpenPicker = vm::suppressNextAppLock,
                                 onBlockUser = { vm.blockPeer(state.peerUsername) },
                                 onReportUser = { reason, details, alsoBlock ->
@@ -452,6 +465,44 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onCopyHandle = { copyOwnHandle() },
                 onDismiss = { showAccountSecuritySheet = false }
             )
+        }
+
+        createGroupTarget?.let { (pid, pname) ->
+            CreateGroupDialog(
+                parentGroupId = pid,
+                parentGroupName = pname,
+                onWillOpenPicker = vm::suppressNextAppLock,
+                onDismiss = { createGroupTarget = null },
+                onCreate = { name, desc, cat, parentId, perm, slow, bannerUri ->
+                    vm.createGroup(name, desc, cat, parentId, perm, slow, bannerUri)
+                    createGroupTarget = null
+                }
+            )
+        }
+
+        if (showGroupManageSheet) {
+            state.activeGroup?.let { grp ->
+                GroupManageSheet(
+                    group = grp,
+                    members = state.activeGroupMembers,
+                    auditLogs = state.groupAuditLogs,
+                    myUsername = state.username,
+                    onWillOpenPicker = vm::suppressNextAppLock,
+                    onSaveSettings = { n, d, perm, slow, bUri ->
+                        vm.updateActiveGroupSettings(n, d, perm, slow, bUri)
+                    },
+                    onAddMember = vm::addMemberToActiveGroup,
+                    onSetRole = vm::setGroupMemberRole,
+                    onMuteMember = vm::muteGroupMember,
+                    onRemoveMember = vm::removeGroupMember,
+                    onCreateSubgroup = { pid, pname -> createGroupTarget = pid to pname },
+                    onDeleteGroup = {
+                        vm.deleteActiveGroup()
+                        showGroupManageSheet = false
+                    },
+                    onDismiss = { showGroupManageSheet = false }
+                )
+            }
         }
 
         if (state.isAppLocked) {

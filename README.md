@@ -35,7 +35,7 @@ safeMess/
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts & security audit logs
 │   ├── google_auth.py       # Supabase Google OAuth PKCE & Android deep-link handler
 │   ├── fallback_sync.py     # ES256 fallback relay tokens, SHA-256 digest-skipped sync & drain loop
-│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index, sync, privacy & schedule test suite (15 tests)
+│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index, sync, privacy, schedule & nested group test suite (16 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Standalone web chat UI + slide-out drawer

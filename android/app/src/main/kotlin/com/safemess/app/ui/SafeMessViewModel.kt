@@ -41,6 +41,9 @@ import com.safemess.app.network.BlockedUser
 import com.safemess.app.network.FallbackConfig
 import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.network.GooglePollStep
+import com.safemess.app.network.GroupAuditLogItem
+import com.safemess.app.network.GroupMemberItem
+import com.safemess.app.network.GroupSummary
 import com.safemess.app.network.MessageInfo
 import com.safemess.app.network.SafeMessApi
 import com.safemess.app.network.UserSummary
@@ -151,6 +154,11 @@ data class SafeMessUiState(
     val hasSharedSecret: Boolean = false,
     val searchQuery: String = "",
     val users: List<UserSummary> = emptyList(),
+    val groups: List<GroupSummary> = emptyList(),
+    val expandedGroupIds: Set<Long> = emptySet(),
+    val activeGroup: GroupSummary? = null,
+    val activeGroupMembers: List<GroupMemberItem> = emptyList(),
+    val groupAuditLogs: List<GroupAuditLogItem> = emptyList(),
     val blockedUsers: List<BlockedUser> = emptyList(),
     val chatPreviews: Map<String, ChatPreview> = emptyMap(),
     val messages: List<ChatBubble> = emptyList(),
@@ -203,6 +211,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     private var identity: StoredIdentity? = null
     private var sharedSecret: SecretKeySpec? = null
     private val peerCryptoCache = mutableMapOf<String, Pair<SecretKeySpec, String>>()
+    private var activeGroupRawKey: ByteArray? = null
     private var fallbackConfig: FallbackConfig? = null
     private var webSocket: WebSocket? = null
     private var isWsConnecting: Boolean = false
@@ -628,6 +637,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     connectWs(serverUrl, me.username, savedToken)
                     refreshUsers(silent = true)
                 }
+                refreshGroups()
             } catch (_: Exception) {
                 if (loadStoredFallbackConfig() != null && !api.isServerHealthy(serverUrl)) {
                     startSupabaseFallback()
@@ -838,6 +848,43 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
         val scheduledIso = fmt.format(java.util.Date(scheduledForMillis))
+        val activeGrp = state.activeGroup
+        if (activeGrp != null) {
+            viewModelScope.launch {
+                try {
+                    val encrypted = crypto.encrypt(secret, trimmed)
+                    val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+                    val sentMsg = api.sendGroupMessage(
+                        baseUrl = state.serverUrl,
+                        token = authToken,
+                        groupId = activeGrp.id,
+                        ciphertext = encrypted.ciphertext,
+                        iv = encrypted.iv,
+                        isMedia = false,
+                        replyToId = replyId,
+                        expiresInSeconds = state.disappearTimerSecs.takeIf { it > 0 }
+                    )
+                    val localBubble = ChatBubble(
+                        id = sentMsg.id,
+                        localKey = "grp_${sentMsg.id}",
+                        sender = state.username,
+                        text = trimmed,
+                        timestamp = sentMsg.timestamp.ifBlank { "Just now" },
+                        iv = encrypted.iv,
+                        replyToId = replyId,
+                        expiresAt = sentMsg.expiresAt
+                    )
+                    _uiState.update { cur ->
+                        val dup = cur.messages.any { it.id == sentMsg.id || it.iv == encrypted.iv }
+                        cur.copy(replyingToBubble = null, messages = if (dup) cur.messages else cur.messages + localBubble)
+                    }
+                } catch (e: Exception) {
+                    setError(e.message ?: "Group send failed")
+                }
+            }
+            return
+        }
+
         val disappearSecs = state.disappearTimerSecs.takeIf { it > 0 }
         val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
 
@@ -938,6 +985,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         refreshGoogleLinkStatus()
         connectWs(serverUrl, result.username, result.token)
         refreshUsers(silent = true)
+        refreshGroups()
         refreshBlockedUsers(silent = true)
     }
 
@@ -2054,6 +2102,65 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 }
                 _uiState.update { state -> state.copy(peerTyping = false, messages = state.messages + bubble) }
             }
+            is WsEvent.GroupUpdated -> {
+                refreshGroups()
+                val curGroup = _uiState.value.activeGroup
+                if (curGroup != null && curGroup.id == event.groupId) {
+                    openGroupConversation(event.groupId)
+                }
+            }
+            is WsEvent.GroupMessage -> {
+                val curGroup = _uiState.value.activeGroup
+                val wireMsg = event.msg
+                if (curGroup != null && curGroup.id == event.groupId) {
+                    val secret = sharedSecret ?: return
+                    val isDup = _uiState.value.messages.any {
+                        (wireMsg.id > 0L && it.id == wireMsg.id) || (wireMsg.iv.isNotBlank() && it.iv == wireMsg.iv)
+                    }
+                    if (isDup) return
+                    val bubble = runCatching {
+                        val plain = crypto.decrypt(secret, wireMsg.ciphertext, wireMsg.iv)
+                        buildBubbleFromPlaintext(
+                            id = wireMsg.id,
+                            localKey = "grp_${wireMsg.id}",
+                            sender = wireMsg.sender,
+                            plaintext = plain,
+                            timestamp = wireMsg.timestamp,
+                            edited = wireMsg.edited,
+                            iv = wireMsg.iv,
+                            reactions = wireMsg.reactions,
+                            pinned = wireMsg.pinned,
+                            replyToId = wireMsg.replyToId,
+                            expiresAt = wireMsg.expiresAt
+                        )
+                    }.getOrNull() ?: return
+                    _uiState.update { it.copy(messages = it.messages + bubble) }
+                } else if (wireMsg.sender != _uiState.value.username && _uiState.value.notificationsEnabled) {
+                    showMessageNotification("@${wireMsg.sender}", "New group message")
+                }
+            }
+            is WsEvent.GroupMessageDeleted -> {
+                val curGroup = _uiState.value.activeGroup
+                if (curGroup != null && curGroup.id == event.groupId) {
+                    _uiState.update { s -> s.copy(messages = s.messages.filterNot { it.id == event.id }) }
+                }
+            }
+            is WsEvent.GroupMessagePinned -> {
+                val curGroup = _uiState.value.activeGroup
+                if (curGroup != null && curGroup.id == event.groupId) {
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == event.id) b.copy(pinned = event.pinned) else b })
+                    }
+                }
+            }
+            is WsEvent.GroupMessageReaction -> {
+                val curGroup = _uiState.value.activeGroup
+                if (curGroup != null && curGroup.id == event.groupId) {
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == event.id) b.copy(reactions = event.reactions) else b })
+                    }
+                }
+            }
         }
     }
 
@@ -2353,6 +2460,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleReaction(messageId: Long, emoji: String) {
         if (messageId <= 0L) return
+        val activeGrp = _uiState.value.activeGroup
+        if (activeGrp != null) {
+            val state = _uiState.value
+            viewModelScope.launch {
+                runCatching {
+                    val updated = api.reactGroupMessage(state.serverUrl, authToken, activeGrp.id, messageId, emoji)
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == messageId) b.copy(reactions = updated) else b })
+                    }
+                }
+            }
+            return
+        }
         val ws = webSocket
         val sent = ws?.send(JSONObject().apply {
             put("type", "react")
@@ -2374,6 +2494,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun togglePin(messageId: Long) {
         if (messageId <= 0L) return
+        val activeGrp = _uiState.value.activeGroup
+        if (activeGrp != null) {
+            val state = _uiState.value
+            viewModelScope.launch {
+                runCatching {
+                    val pinned = api.pinGroupMessage(state.serverUrl, authToken, activeGrp.id, messageId)
+                    _uiState.update { s ->
+                        s.copy(messages = s.messages.map { b -> if (b.id == messageId) b.copy(pinned = pinned) else b })
+                    }
+                }.onFailure { setError(it.message ?: "Pin failed") }
+            }
+            return
+        }
         val ws = webSocket
         val sent = ws?.send(JSONObject().apply {
             put("type", "pin")
@@ -2479,7 +2612,19 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
             for (msg in targets) {
                 val isOwnSent = msg.sender == me && msg.id > 0L
-                if (isOwnSent) {
+                val activeGrp = state.activeGroup
+                val canModDelete = activeGrp != null && msg.id > 0L && (
+                    activeGrp.myRole == "owner" || (activeGrp.myRole == "admin" && msg.sender != activeGrp.owner)
+                )
+                if (activeGrp != null && msg.id > 0L && (isOwnSent || canModDelete)) {
+                    val deletedRemotely = runCatching {
+                        api.deleteGroupMessage(state.serverUrl, authToken, activeGrp.id, msg.id)
+                    }.isSuccess
+                    if (!deletedRemotely) {
+                        failedOwn.add(msg)
+                        continue
+                    }
+                } else if (isOwnSent) {
                     val deletedRemotely = runCatching {
                         api.deleteMessage(state.serverUrl, authToken, msg.id)
                     }.isSuccess
@@ -2554,6 +2699,43 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     }
                 } catch (e: Exception) {
                     setError(e.message ?: "Failed to edit message")
+                }
+            }
+            return
+        }
+
+        val activeGrp = state.activeGroup
+        if (activeGrp != null) {
+            viewModelScope.launch {
+                try {
+                    val encrypted = crypto.encrypt(secret, trimmed)
+                    val replyId = state.replyingToBubble?.id?.takeIf { it > 0L }
+                    val sentMsg = api.sendGroupMessage(
+                        baseUrl = state.serverUrl,
+                        token = authToken,
+                        groupId = activeGrp.id,
+                        ciphertext = encrypted.ciphertext,
+                        iv = encrypted.iv,
+                        isMedia = false,
+                        replyToId = replyId,
+                        expiresInSeconds = state.disappearTimerSecs.takeIf { it > 0 }
+                    )
+                    val localBubble = ChatBubble(
+                        id = sentMsg.id,
+                        localKey = "grp_${sentMsg.id}",
+                        sender = state.username,
+                        text = trimmed,
+                        timestamp = sentMsg.timestamp.ifBlank { "Just now" },
+                        iv = encrypted.iv,
+                        replyToId = replyId,
+                        expiresAt = sentMsg.expiresAt
+                    )
+                    _uiState.update { cur ->
+                        val dup = cur.messages.any { it.id == sentMsg.id || it.iv == encrypted.iv }
+                        cur.copy(replyingToBubble = null, messages = if (dup) cur.messages else cur.messages + localBubble)
+                    }
+                } catch (e: Exception) {
+                    setError(e.message ?: "Group send failed")
                 }
             }
             return
@@ -2796,6 +2978,36 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     put("data", prepared.third)
                 }.toString()
 
+                val activeGrp = state.activeGroup
+                if (activeGrp != null) {
+                    val encrypted = crypto.encrypt(secret, envelope)
+                    val sentMsg = api.sendGroupMessage(
+                        baseUrl = state.serverUrl,
+                        token = authToken,
+                        groupId = activeGrp.id,
+                        ciphertext = encrypted.ciphertext,
+                        iv = encrypted.iv,
+                        isMedia = true,
+                        replyToId = null,
+                        expiresInSeconds = state.disappearTimerSecs.takeIf { it > 0 }
+                    )
+                    val localBubble = buildBubbleFromPlaintext(
+                        id = sentMsg.id,
+                        localKey = "grp_${sentMsg.id}",
+                        sender = state.username,
+                        plaintext = envelope,
+                        timestamp = sentMsg.timestamp.ifBlank { "Just now" },
+                        edited = false,
+                        iv = encrypted.iv,
+                        expiresAt = sentMsg.expiresAt
+                    )
+                    _uiState.update { cur ->
+                        val dup = cur.messages.any { it.id == sentMsg.id || it.iv == encrypted.iv }
+                        cur.copy(messages = if (dup) cur.messages else cur.messages + localBubble)
+                    }
+                    return@launch
+                }
+
                 val disappearSecs = state.disappearTimerSecs.takeIf { it > 0 }
                 var resolvedExpiresAt = disappearSecs?.let { computeExpiresAtUtc(it) }
                 val encrypted = crypto.encrypt(secret, envelope)
@@ -2928,6 +3140,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
 
     fun backToPeople() {
         sharedSecret = null
+        activeGroupRawKey = null
         _uiState.update { state ->
             val updatedPreviews = if (state.peerUsername.isNotBlank() && state.messages.isNotEmpty()) {
                 val last = state.messages.last()
@@ -2957,6 +3170,9 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 replyingToBubble = null,
                 threadSearchQuery = "",
                 scheduledMessages = emptyList(),
+                activeGroup = null,
+                activeGroupMembers = emptyList(),
+                groupAuditLogs = emptyList(),
                 messages = emptyList(),
                 chatPreviews = updatedPreviews
             )
@@ -2992,6 +3208,251 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
             peerCryptoCache[peerPublicKeyB64] = entry
         }
         return entry
+    }
+
+    fun refreshGroups() {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+        viewModelScope.launch {
+            val list = runCatching { api.listGroups(state.serverUrl, authToken) }.getOrDefault(emptyList())
+            _uiState.update { cur ->
+                val defaultExpanded = cur.expandedGroupIds + list.filter { it.parentGroupId == null }.map { it.id }
+                cur.copy(groups = list, expandedGroupIds = defaultExpanded)
+            }
+        }
+    }
+
+    fun toggleGroupExpanded(groupId: Long) {
+        _uiState.update { cur ->
+            val next = if (groupId in cur.expandedGroupIds) cur.expandedGroupIds - groupId else cur.expandedGroupIds + groupId
+            cur.copy(expandedGroupIds = next)
+        }
+    }
+
+    fun createGroup(
+        name: String,
+        description: String,
+        category: String,
+        parentGroupId: Long?,
+        postPermission: String,
+        slowmodeSeconds: Int,
+        bannerUri: Uri?
+    ) {
+        val state = _uiState.value
+        val id = identity ?: return
+        viewModelScope.launch {
+            try {
+                val rawKey = crypto.generateGroupKeyBytes()
+                val wrapped = crypto.wrapGroupKeyForPeer(id.keyPair.private, id.publicKeyBase64, rawKey)
+                val bannerData = if (bannerUri != null) {
+                    withContext(Dispatchers.IO) {
+                        MediaAttachmentHelper.renderGroupBannerDataUrl(getApplication<Application>().contentResolver, bannerUri)
+                    }
+                } else ""
+                val created = api.createGroup(
+                    baseUrl = state.serverUrl,
+                    token = authToken,
+                    name = name,
+                    description = description,
+                    category = category,
+                    parentGroupId = parentGroupId,
+                    postPermission = postPermission,
+                    slowmodeSeconds = slowmodeSeconds,
+                    bannerData = bannerData,
+                    wrappedGroupKey = wrapped.ciphertext,
+                    wrapIv = wrapped.iv
+                )
+                if (parentGroupId != null) {
+                    _uiState.update { it.copy(expandedGroupIds = it.expandedGroupIds + parentGroupId) }
+                }
+                refreshGroups()
+                openGroupConversation(created.id)
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to create group")
+            }
+        }
+    }
+
+    fun openGroupConversation(groupId: Long) {
+        val state = _uiState.value
+        val id = identity ?: return
+        viewModelScope.launch {
+            try {
+                val detail = api.getGroupDetail(state.serverUrl, authToken, groupId)
+                val grp = detail.group
+                val (aesKey, rawBytes) = crypto.unwrapGroupKeyFromPeer(
+                    id.keyPair.private,
+                    grp.wrappedByPublicKey,
+                    grp.wrappedGroupKey,
+                    grp.wrapIv
+                )
+                sharedSecret = aesKey
+                activeGroupRawKey = rawBytes
+                val rawMsgs = api.getGroupMessages(state.serverUrl, authToken, groupId)
+                val bubbles = rawMsgs.map { item ->
+                    runCatching {
+                        val plain = crypto.decrypt(aesKey, item.ciphertext, item.iv)
+                        buildBubbleFromPlaintext(
+                            id = item.id,
+                            localKey = "grp_${item.id}",
+                            sender = item.sender,
+                            plaintext = plain,
+                            timestamp = item.timestamp,
+                            edited = item.edited,
+                            iv = item.iv,
+                            reactions = item.reactions,
+                            pinned = item.pinned,
+                            replyToId = item.replyToId,
+                            expiresAt = item.expiresAt
+                        )
+                    }.getOrElse {
+                        ChatBubble(
+                            id = item.id,
+                            localKey = "err_${item.id}_${item.iv}",
+                            sender = item.sender,
+                            text = "[Unable to decrypt]",
+                            timestamp = item.timestamp,
+                            isDecryptionError = true
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        screen = AppScreen.CHAT,
+                        peerUsername = grp.name,
+                        peerAvatar = "",
+                        peerFingerprint = "",
+                        hasSharedSecret = true,
+                        activeGroup = grp,
+                        activeGroupMembers = detail.members,
+                        messages = bubbles,
+                        editingMessageId = null,
+                        replyingToBubble = null,
+                        threadSearchQuery = "",
+                        scheduledMessages = emptyList(),
+                        isBusy = false
+                    )
+                }
+                if (grp.myRole in listOf("owner", "admin")) {
+                    loadGroupAuditLogs(groupId)
+                }
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not open group")
+            }
+        }
+    }
+
+    fun loadGroupAuditLogs(groupId: Long) {
+        val state = _uiState.value
+        if (authToken.isBlank()) return
+        viewModelScope.launch {
+            val logs = runCatching { api.getGroupAuditLogs(state.serverUrl, authToken, groupId) }.getOrDefault(emptyList())
+            _uiState.update { cur ->
+                if (cur.activeGroup?.id == groupId) cur.copy(groupAuditLogs = logs) else cur
+            }
+        }
+    }
+
+    fun updateActiveGroupSettings(
+        name: String,
+        description: String,
+        postPermission: String?,
+        slowmodeSeconds: Int,
+        bannerUri: Uri?
+    ) {
+        val state = _uiState.value
+        val grp = state.activeGroup ?: return
+        viewModelScope.launch {
+            try {
+                val bannerData = if (bannerUri != null) {
+                    withContext(Dispatchers.IO) {
+                        MediaAttachmentHelper.renderGroupBannerDataUrl(getApplication<Application>().contentResolver, bannerUri)
+                    }
+                } else null
+                api.updateGroupSettings(
+                    baseUrl = state.serverUrl,
+                    token = authToken,
+                    groupId = grp.id,
+                    name = name.trim(),
+                    description = description.trim(),
+                    postPermission = if (grp.myRole == "owner") postPermission else null,
+                    slowmodeSeconds = slowmodeSeconds,
+                    bannerData = bannerData
+                )
+                refreshGroups()
+                openGroupConversation(grp.id)
+                _uiState.update { it.copy(statusMessage = "Group updated!", isError = false) }
+            } catch (e: Exception) {
+                setError(e.message ?: "Could not update group")
+            }
+        }
+    }
+
+    fun addMemberToActiveGroup(usernameInput: String, role: String) {
+        val state = _uiState.value
+        val grp = state.activeGroup ?: return
+        val id = identity ?: return
+        val rawKey = activeGroupRawKey ?: return
+        val cleaned = normalizeHandle(usernameInput)
+        if (cleaned.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val peer = api.getPeerProfile(state.serverUrl, authToken, cleaned)
+                val wrapped = crypto.wrapGroupKeyForPeer(id.keyPair.private, peer.publicKey, rawKey)
+                api.addGroupMember(state.serverUrl, authToken, grp.id, peer.username, wrapped.ciphertext, wrapped.iv, role)
+                openGroupConversation(grp.id)
+                _uiState.update { it.copy(statusMessage = "Added @${peer.username}", isError = false) }
+            } catch (e: Exception) {
+                setError(e.message ?: "Add user by @username as a contact first")
+            }
+        }
+    }
+
+    fun setGroupMemberRole(username: String, role: String) {
+        val grp = _uiState.value.activeGroup ?: return
+        viewModelScope.launch {
+            runCatching { api.updateGroupMemberRole(_uiState.value.serverUrl, authToken, grp.id, username, role) }
+                .onSuccess { openGroupConversation(grp.id) }
+                .onFailure { setError(it.message ?: "Role update failed") }
+        }
+    }
+
+    fun muteGroupMember(username: String, minutes: Int) {
+        val grp = _uiState.value.activeGroup ?: return
+        viewModelScope.launch {
+            runCatching { api.muteGroupMember(_uiState.value.serverUrl, authToken, grp.id, username, minutes) }
+                .onSuccess { openGroupConversation(grp.id) }
+                .onFailure { setError(it.message ?: "Mute failed") }
+        }
+    }
+
+    fun removeGroupMember(username: String) {
+        val grp = _uiState.value.activeGroup ?: return
+        viewModelScope.launch {
+            runCatching { api.removeGroupMember(_uiState.value.serverUrl, authToken, grp.id, username) }
+                .onSuccess {
+                    if (username == _uiState.value.username) {
+                        backToPeople()
+                        refreshGroups()
+                    } else {
+                        openGroupConversation(grp.id)
+                    }
+                }
+                .onFailure { setError(it.message ?: "Remove failed") }
+        }
+    }
+
+    fun deleteActiveGroup() {
+        val grp = _uiState.value.activeGroup ?: return
+        viewModelScope.launch {
+            runCatching { api.deleteGroup(_uiState.value.serverUrl, authToken, grp.id) }
+                .onSuccess {
+                    backToPeople()
+                    refreshGroups()
+                    _uiState.update { it.copy(statusMessage = "Group deleted.", isError = false) }
+                }
+                .onFailure { setError(it.message ?: "Delete group failed") }
+        }
     }
 
     fun logout() {

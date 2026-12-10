@@ -43,6 +43,9 @@
 | `POST /api/messages/{id}/ack-delivered` | Bearer | Deletes an `is_media = 1` row once downloaded by its `recipient` + vacuums free pages. |
 | `PUT /api/messages/{id}` | Bearer | Edits own message ciphertext/IV (`edited = 1`) and pushes `message_edited` over WS. |
 | `DELETE /api/messages/{id}` | Bearer | Deletes own message and pushes `message_deleted` over WS. |
+| `GET/POST /api/groups`, `GET/PATCH/DELETE /api/groups/{id}` | Bearer + Member | Lists expandable nested tree groups (`parent_group_id`), creates groups/subgroups with wrapped AES-256-GCM keys, updates `1200×400` banners/`post_permission`/`slowmode_seconds`, or cascades deletion (`owner` only). |
+| `POST /api/groups/{id}/members`, `PUT .../role`, `POST .../mute`, `DELETE .../members/{u}` | Bearer + Admin/Owner | Adds members with ECDH-wrapped group keys, promotes/demotes `admin`/`member`, applies mute timers, or kicks/leaves. |
+| `GET/POST /api/groups/{id}/messages`, `PUT/DELETE .../messages/{msg_id}`, `.../pin`, `.../react`, `GET /api/groups/{id}/audit-logs` | Bearer + Member/Admin | Sends/reads/pins/reacts to encrypted group messages, allows moderator deletion of others' messages (`owner`/`admin`), and exposes monitoring audit logs (`who sent` / `who deleted`). |
 | `GET /privacy` & `GET /delete-account` | Public | Serves Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) and Account Deletion web portal. |
 | `GET /api/app/version` | Public | Reads Android `version_code` & `version_name` for `sideload` OTA updates. |
 | `GET /api/app/download` | Public | Streams signed `sideload` release APK (`safeMess-update.apk`). |

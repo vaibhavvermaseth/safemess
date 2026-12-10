@@ -1,5 +1,6 @@
 """Pydantic request schemas with centralized input validation."""
 
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -382,3 +383,236 @@ class MarkSeenRequest(BaseModel):
 
 class PrivacySettingsRequest(BaseModel):
     show_online_status: bool
+
+
+def validate_banner_data_url(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > 560_000:
+        raise ValueError("Group banner image is too large (max ~400 KB)")
+    if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$", cleaned):
+        raise ValueError("Banner must be a valid PNG, JPEG, or WebP Data URL")
+    return cleaned
+
+
+class CreateGroupRequest(BaseModel):
+    name: str
+    description: str = ""
+    category: str = "general"
+    parent_group_id: Optional[int] = None
+    post_permission: str = "everyone"
+    slowmode_seconds: int = 0
+    banner_data: str = ""
+    avatar_data: str = ""
+    wrapped_group_key: str
+    wrap_iv: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = re.sub(r"\s+", " ", value).strip()
+        if len(cleaned) < 2 or len(cleaned) > 60:
+            raise ValueError("Group name must be 2 to 60 characters")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def validate_desc(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) > 240:
+            raise ValueError("Group description max 240 characters")
+        return cleaned
+
+    @field_validator("category")
+    @classmethod
+    def validate_cat(cls, value: str) -> str:
+        cleaned = value.strip().lower() or "general"
+        if cleaned not in {"general", "home", "hostel", "college", "study", "project"}:
+            return "general"
+        return cleaned
+
+    @field_validator("post_permission")
+    @classmethod
+    def validate_perm(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"everyone", "admins_only"}:
+            raise ValueError("post_permission must be 'everyone' or 'admins_only'")
+        return cleaned
+
+    @field_validator("slowmode_seconds")
+    @classmethod
+    def validate_slowmode(cls, value: int) -> int:
+        if value < 0 or value > 3600:
+            raise ValueError("slowmode_seconds must be between 0 and 3600")
+        return value
+
+    @field_validator("banner_data")
+    @classmethod
+    def validate_banner(cls, value: str) -> str:
+        return validate_banner_data_url(value)
+
+    @field_validator("avatar_data")
+    @classmethod
+    def validate_avatar(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return validate_avatar_data_url(value)
+
+    @field_validator("wrapped_group_key")
+    @classmethod
+    def validate_wgk(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=32, max_bytes=128, field_name="wrapped_group_key")
+
+    @field_validator("wrap_iv")
+    @classmethod
+    def validate_wiv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=12, field_name="wrap_iv")
+
+
+class UpdateGroupRequest(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[str] = None
+    post_permission: Optional[str] = None
+    slowmode_seconds: Optional[int] = None
+    banner_data: Optional[str] = None
+    avatar_data: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = re.sub(r"\s+", " ", value).strip()
+        if len(cleaned) < 2 or len(cleaned) > 60:
+            raise ValueError("Group name must be 2 to 60 characters")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def validate_desc(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) > 240:
+            raise ValueError("Group description max 240 characters")
+        return cleaned
+
+    @field_validator("post_permission")
+    @classmethod
+    def validate_perm(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        if cleaned not in {"everyone", "admins_only"}:
+            raise ValueError("post_permission must be 'everyone' or 'admins_only'")
+        return cleaned
+
+    @field_validator("slowmode_seconds")
+    @classmethod
+    def validate_slowmode(cls, value: Optional[int]) -> Optional[int]:
+        if value is None:
+            return None
+        if value < 0 or value > 3600:
+            raise ValueError("slowmode_seconds must be between 0 and 3600")
+        return value
+
+    @field_validator("banner_data")
+    @classmethod
+    def validate_banner(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return validate_banner_data_url(value)
+
+    @field_validator("avatar_data")
+    @classmethod
+    def validate_avatar(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        if not value.strip():
+            return ""
+        return validate_avatar_data_url(value)
+
+
+class AddGroupMemberRequest(BaseModel):
+    username: str
+    wrapped_group_key: str
+    wrap_iv: str
+    role: str = "member"
+
+    @field_validator("username")
+    @classmethod
+    def validate_uname(cls, value: str) -> str:
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Invalid username")
+        return cleaned
+
+    @field_validator("wrapped_group_key")
+    @classmethod
+    def validate_wgk(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=32, max_bytes=128, field_name="wrapped_group_key")
+
+    @field_validator("wrap_iv")
+    @classmethod
+    def validate_wiv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=12, field_name="wrap_iv")
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"member", "admin"}:
+            raise ValueError("Role must be 'member' or 'admin'")
+        return cleaned
+
+
+class UpdateGroupRoleRequest(BaseModel):
+    role: str
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"member", "admin"}:
+            raise ValueError("Role must be 'member' or 'admin'")
+        return cleaned
+
+
+class MuteGroupMemberRequest(BaseModel):
+    minutes: int = 0
+
+    @field_validator("minutes")
+    @classmethod
+    def validate_mins(cls, value: int) -> int:
+        if value < 0 or value > 43_200:
+            raise ValueError("Mute duration must be 0 to 43200 minutes")
+        return value
+
+
+class SendGroupMessageRequest(BaseModel):
+    ciphertext: str
+    iv: str
+    is_media: bool = False
+    reply_to_id: Optional[int] = None
+    expires_in_seconds: Optional[int] = None
+
+    @field_validator("ciphertext")
+    @classmethod
+    def validate_cipher(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=16, max_bytes=6_291_456, field_name="ciphertext")
+
+    @field_validator("iv")
+    @classmethod
+    def validate_iv(cls, value: str) -> str:
+        return validate_base64_blob(value, min_bytes=12, max_bytes=12, field_name="iv")
+
+    @field_validator("expires_in_seconds")
+    @classmethod
+    def validate_exp(cls, value: Optional[int]) -> Optional[int]:
+        if value is None or value == 0:
+            return None
+        if value < 1 or value > 2_592_000:
+            raise ValueError("Invalid expires_in_seconds")
+        return value

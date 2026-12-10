@@ -164,4 +164,35 @@ internal object MediaAttachmentHelper {
         }
         return file
     }
+
+    fun renderGroupBannerDataUrl(resolver: ContentResolver, uri: Uri): String {
+        val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Could not read banner image")
+        if (rawBytes.size > 10 * 1024 * 1024) {
+            throw IllegalStateException("Banner image too large (max 10 MB)")
+        }
+        val bmp = decodeSampledBitmap(rawBytes, 1280, 640) ?: throw IllegalStateException("Invalid banner image")
+        val targetW = 1200
+        val targetH = 400
+        val out = createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(out)
+            val scale = maxOf(targetW.toFloat() / bmp.width, targetH.toFloat() / bmp.height)
+            val drawW = bmp.width * scale
+            val drawH = bmp.height * scale
+            val dx = (targetW - drawW) / 2f
+            val dy = (targetH - drawH) / 2f
+            val matrix = Matrix().apply {
+                postScale(scale, scale)
+                postTranslate(dx, dy)
+            }
+            canvas.drawBitmap(bmp, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            val baos = ByteArrayOutputStream()
+            out.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            return "data:image/jpeg;base64,${Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)}"
+        } finally {
+            if (!out.isRecycled) out.recycle()
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
 }

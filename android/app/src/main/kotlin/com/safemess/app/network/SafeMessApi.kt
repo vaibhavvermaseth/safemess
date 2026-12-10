@@ -146,6 +146,51 @@ data class ScheduledMessageItem(
     val status: String
 )
 
+data class GroupSummary(
+    val id: Long,
+    val name: String,
+    val description: String = "",
+    val category: String = "general",
+    val parentGroupId: Long? = null,
+    val owner: String = "",
+    val bannerData: String = "",
+    val avatarData: String = "",
+    val postPermission: String = "everyone",
+    val slowmodeSeconds: Int = 0,
+    val myRole: String = "member",
+    val wrappedGroupKey: String = "",
+    val wrapIv: String = "",
+    val wrappedBy: String = "",
+    val wrappedByPublicKey: String = "",
+    val memberCount: Int = 1,
+    val createdAt: String = ""
+)
+
+data class GroupMemberItem(
+    val username: String,
+    val role: String,
+    val mutedUntil: String? = null,
+    val handle: String = "",
+    val displayName: String = "",
+    val avatar: String = "",
+    val publicKey: String = ""
+)
+
+data class GroupDetailResult(
+    val group: GroupSummary,
+    val members: List<GroupMemberItem>
+)
+
+data class GroupAuditLogItem(
+    val id: Long,
+    val action: String,
+    val actor: String,
+    val targetUser: String? = null,
+    val messageId: Long? = null,
+    val details: String = "",
+    val createdAt: String = ""
+)
+
 data class AppVersionInfo(
     val available: Boolean,
     val versionCode: Int,
@@ -164,6 +209,11 @@ sealed class WsEvent {
     data class Pinned(val id: Long, val pinned: Boolean) : WsEvent()
     data class Typing(val sender: String, val isTyping: Boolean) : WsEvent()
     data class ScheduledSent(val scheduledId: Long, val msg: WireMessage) : WsEvent()
+    data class GroupMessage(val groupId: Long, val msg: WireMessage) : WsEvent()
+    data class GroupMessageDeleted(val groupId: Long, val id: Long) : WsEvent()
+    data class GroupMessagePinned(val groupId: Long, val id: Long, val pinned: Boolean) : WsEvent()
+    data class GroupMessageReaction(val groupId: Long, val id: Long, val reactions: Map<String, List<String>>) : WsEvent()
+    data class GroupUpdated(val groupId: Long) : WsEvent()
 }
 
 class SafeMessApi {
@@ -1140,6 +1190,327 @@ class SafeMessApi {
         client.newCall(request).execute().use { it.isSuccessful }
     }
 
+    private fun parseGroupSummary(obj: JSONObject): GroupSummary = GroupSummary(
+        id = obj.optLong("id", 0L),
+        name = obj.optString("name", ""),
+        description = obj.optString("description", ""),
+        category = obj.optString("category", "general"),
+        parentGroupId = if (obj.isNull("parent_group_id")) null else obj.optLong("parent_group_id", 0L).takeIf { it > 0L },
+        owner = obj.optString("owner", ""),
+        bannerData = obj.optString("banner_data", ""),
+        avatarData = obj.optString("avatar_data", ""),
+        postPermission = obj.optString("post_permission", "everyone"),
+        slowmodeSeconds = obj.optInt("slowmode_seconds", 0),
+        myRole = obj.optString("my_role", "member"),
+        wrappedGroupKey = obj.optString("wrapped_group_key", ""),
+        wrapIv = obj.optString("wrap_iv", ""),
+        wrappedBy = obj.optString("wrapped_by", ""),
+        wrappedByPublicKey = obj.optString("wrapped_by_public_key", ""),
+        memberCount = obj.optInt("member_count", 1),
+        createdAt = obj.optString("created_at", "")
+    )
+
+    suspend fun listGroups(baseUrl: String, token: String): List<GroupSummary> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("groups") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) add(parseGroupSummary(arr.getJSONObject(i)))
+            }
+        }
+    }
+
+    suspend fun createGroup(
+        baseUrl: String,
+        token: String,
+        name: String,
+        description: String,
+        category: String,
+        parentGroupId: Long?,
+        postPermission: String,
+        slowmodeSeconds: Int,
+        bannerData: String,
+        wrappedGroupKey: String,
+        wrapIv: String
+    ): GroupSummary = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("name", name)
+            put("description", description)
+            put("category", category)
+            if (parentGroupId != null && parentGroupId > 0L) put("parent_group_id", parentGroupId)
+            put("post_permission", postPermission)
+            put("slowmode_seconds", slowmodeSeconds)
+            put("banner_data", bannerData)
+            put("wrapped_group_key", wrappedGroupKey)
+            put("wrap_iv", wrapIv)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Create group failed (${res.code})")
+            }
+            parseGroupSummary(JSONObject(raw).getJSONObject("group"))
+        }
+    }
+
+    suspend fun getGroupDetail(baseUrl: String, token: String, groupId: Long): GroupDetailResult = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Could not load group (${res.code})")
+            val obj = JSONObject(res.body?.string().orEmpty())
+            val grp = parseGroupSummary(obj.getJSONObject("group"))
+            val memArr = obj.optJSONArray("members")
+            val members = buildList {
+                if (memArr != null) {
+                    for (i in 0 until memArr.length()) {
+                        val m = memArr.getJSONObject(i)
+                        add(
+                            GroupMemberItem(
+                                username = m.optString("username", ""),
+                                role = m.optString("role", "member"),
+                                mutedUntil = m.optString("muted_until", "").ifBlank { null }.takeIf { it != "null" },
+                                handle = m.optString("handle", ""),
+                                displayName = m.optString("display_name", ""),
+                                avatar = m.optString("avatar", ""),
+                                publicKey = m.optString("public_key", "")
+                            )
+                        )
+                    }
+                }
+            }
+            GroupDetailResult(group = grp.copy(memberCount = members.size), members = members)
+        }
+    }
+
+    suspend fun updateGroupSettings(
+        baseUrl: String,
+        token: String,
+        groupId: Long,
+        name: String?,
+        description: String?,
+        postPermission: String?,
+        slowmodeSeconds: Int?,
+        bannerData: String?
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            if (name != null) put("name", name)
+            if (description != null) put("description", description)
+            if (postPermission != null) put("post_permission", postPermission)
+            if (slowmodeSeconds != null) put("slowmode_seconds", slowmodeSeconds)
+            if (bannerData != null) put("banner_data", bannerData)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId")
+            .header("Authorization", "Bearer $token")
+            .put(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Update failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun addGroupMember(
+        baseUrl: String,
+        token: String,
+        groupId: Long,
+        username: String,
+        wrappedGroupKey: String,
+        wrapIv: String,
+        role: String
+    ) = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("username", username)
+            put("wrapped_group_key", wrappedGroupKey)
+            put("wrap_iv", wrapIv)
+            put("role", role)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/members")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(res.body?.string().orEmpty()).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Add member failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun updateGroupMemberRole(baseUrl: String, token: String, groupId: Long, username: String, role: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/members/${java.net.URLEncoder.encode(username, "UTF-8")}/role")
+            .header("Authorization", "Bearer $token")
+            .put(JSONObject().apply { put("role", role) }.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Role update failed (${res.code})")
+        }
+    }
+
+    suspend fun muteGroupMember(baseUrl: String, token: String, groupId: Long, username: String, minutes: Int) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/members/${java.net.URLEncoder.encode(username, "UTF-8")}/mute")
+            .header("Authorization", "Bearer $token")
+            .post(JSONObject().apply { put("minutes", minutes) }.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Mute failed (${res.code})")
+        }
+    }
+
+    suspend fun removeGroupMember(baseUrl: String, token: String, groupId: Long, username: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/members/${java.net.URLEncoder.encode(username, "UTF-8")}")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Remove failed (${res.code})")
+        }
+    }
+
+    suspend fun deleteGroup(baseUrl: String, token: String, groupId: Long) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Delete group failed (${res.code})")
+        }
+    }
+
+    suspend fun getGroupMessages(baseUrl: String, token: String, groupId: Long, afterId: Long = 0L): List<WireMessage> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/messages?after_id=$afterId")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("messages") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) add(parseWireMessage(arr.getJSONObject(i)))
+            }
+        }
+    }
+
+    suspend fun sendGroupMessage(
+        baseUrl: String,
+        token: String,
+        groupId: Long,
+        ciphertext: String,
+        iv: String,
+        isMedia: Boolean = false,
+        replyToId: Long? = null,
+        expiresInSeconds: Int? = null
+    ): WireMessage = withContext(Dispatchers.IO) {
+        val bodyJson = JSONObject().apply {
+            put("ciphertext", ciphertext)
+            put("iv", iv)
+            put("is_media", isMedia)
+            if (replyToId != null && replyToId > 0L) put("reply_to_id", replyToId)
+            if (expiresInSeconds != null && expiresInSeconds > 0) put("expires_in_seconds", expiresInSeconds)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/messages")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
+                throw ApiHttpException(res.code, detail?.takeIf { it.isNotBlank() } ?: "Group send failed (${res.code})")
+            }
+            parseWireMessage(JSONObject(raw).getJSONObject("message"))
+        }
+    }
+
+    suspend fun deleteGroupMessage(baseUrl: String, token: String, groupId: Long, messageId: Long) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/messages/$messageId")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful && res.code != 404) {
+                throw ApiHttpException(res.code, "Delete failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun pinGroupMessage(baseUrl: String, token: String, groupId: Long, messageId: Long): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/messages/$messageId/pin")
+            .header("Authorization", "Bearer $token")
+            .post("".toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Pin failed (${res.code})")
+            JSONObject(res.body?.string().orEmpty()).optBoolean("pinned", false)
+        }
+    }
+
+    suspend fun reactGroupMessage(baseUrl: String, token: String, groupId: Long, messageId: Long, emoji: String): Map<String, List<String>> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/messages/$messageId/react")
+            .header("Authorization", "Bearer $token")
+            .post(JSONObject().apply { put("emoji", emoji) }.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) throw ApiHttpException(res.code, "Reaction failed (${res.code})")
+            parseReactionsMap(JSONObject(res.body?.string().orEmpty()).optJSONObject("reactions"))
+        }
+    }
+
+    suspend fun getGroupAuditLogs(baseUrl: String, token: String, groupId: Long): List<GroupAuditLogItem> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/groups/$groupId/audit-logs")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) return@withContext emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("logs") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        GroupAuditLogItem(
+                            id = o.optLong("id", 0L),
+                            action = o.optString("action", ""),
+                            actor = o.optString("actor", ""),
+                            targetUser = o.optString("target_user", "").ifBlank { null }.takeIf { it != "null" },
+                            messageId = if (o.isNull("message_id")) null else o.optLong("message_id", 0L).takeIf { it > 0L },
+                            details = o.optString("details", ""),
+                            createdAt = o.optString("created_at", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun addContactByHandle(
         baseUrl: String,
         token: String,
@@ -1332,6 +1703,36 @@ class SafeMessApi {
                     when (obj.optString("type")) {
                         "message" -> onEvent(
                             WsEvent.Message(parseWireMessage(obj))
+                        )
+                        "group_message" -> {
+                            val msgObj = obj.optJSONObject("message")
+                            if (msgObj != null) {
+                                val parsed = parseWireMessage(msgObj)
+                                onEvent(WsEvent.GroupMessage(groupId = msgObj.optLong("group_id", 0L), msg = parsed))
+                            }
+                        }
+                        "group_message_deleted" -> onEvent(
+                            WsEvent.GroupMessageDeleted(
+                                groupId = obj.optLong("group_id", 0L),
+                                id = obj.optLong("id", 0L)
+                            )
+                        )
+                        "group_message_pinned" -> onEvent(
+                            WsEvent.GroupMessagePinned(
+                                groupId = obj.optLong("group_id", 0L),
+                                id = obj.optLong("id", 0L),
+                                pinned = obj.optBoolean("pinned", false)
+                            )
+                        )
+                        "group_message_reaction" -> onEvent(
+                            WsEvent.GroupMessageReaction(
+                                groupId = obj.optLong("group_id", 0L),
+                                id = obj.optLong("id", 0L),
+                                reactions = parseReactionsMap(obj.optJSONObject("reactions"))
+                            )
+                        )
+                        "group_updated" -> onEvent(
+                            WsEvent.GroupUpdated(groupId = obj.optLong("group_id", 0L))
                         )
                         "scheduled_sent" -> {
                             val msgObj = obj.optJSONObject("message")

@@ -23,6 +23,8 @@ The Web Cryptography API runs natively inside C++ in your browser (fast and hard
   Imports the peer's SPKI Base64 public key, runs ECDH to derive a 256-bit `AES-GCM` conversation key, and caches `{ fingerprint, sharedSecretKey }` inside session-scoped `sharedKeyCache` (cleared on `logout()`) so thread switches do not repeat ECDH/SHA-256 derivation.
 - `encryptPlaintext` / `decryptCiphertext`:
   Encrypts/decrypts UTF-8 strings with a fresh 12-byte random IV per message.
+- `generateGroupAesKey` / `wrapGroupKeyForPeer` / `unwrapGroupKeyFromPeer` (`v2.8.0`):
+  Generates a random 256-bit `AES-GCM` group key on group creation and wraps/unwraps it per member using the creator/adder's ECDH `P-256` shared secret, so neither the server nor non-members can read group messages.
 
 ---
 

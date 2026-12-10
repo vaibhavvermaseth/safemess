@@ -323,6 +323,84 @@ def init_db() -> None:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS groups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'general',
+                    parent_group_id INTEGER DEFAULT NULL,
+                    owner TEXT NOT NULL,
+                    banner_data TEXT NOT NULL DEFAULT '',
+                    avatar_data TEXT NOT NULL DEFAULT '',
+                    post_permission TEXT NOT NULL DEFAULT 'everyone',
+                    slowmode_seconds INTEGER NOT NULL DEFAULT 0,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_groups_parent ON groups (parent_group_id)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS group_members (
+                    group_id INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'member',
+                    wrapped_group_key TEXT NOT NULL,
+                    wrap_iv TEXT NOT NULL,
+                    wrapped_by TEXT NOT NULL,
+                    muted_until DATETIME DEFAULT NULL,
+                    joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (group_id, username)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members (username)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS group_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    group_id INTEGER NOT NULL,
+                    sender TEXT NOT NULL,
+                    ciphertext TEXT NOT NULL,
+                    iv TEXT NOT NULL,
+                    is_media INTEGER NOT NULL DEFAULT 0,
+                    edited INTEGER NOT NULL DEFAULT 0,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    reply_to_id INTEGER DEFAULT NULL,
+                    reactions_json TEXT NOT NULL DEFAULT '{}',
+                    deleted_by TEXT DEFAULT NULL,
+                    deleted_at DATETIME DEFAULT NULL,
+                    expires_at DATETIME DEFAULT NULL,
+                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_msgs_group_time ON group_messages (group_id, timestamp, id)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS group_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    group_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    target_user TEXT DEFAULT NULL,
+                    message_id INTEGER DEFAULT NULL,
+                    details TEXT NOT NULL DEFAULT '',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_audit_time ON group_audit_logs (group_id, id DESC)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS user_reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     reporter TEXT NOT NULL,

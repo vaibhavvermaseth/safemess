@@ -1,7 +1,7 @@
 # safeMess — Feature Roadmap & Progress Tracker
 
 > **Motto:** *"Your Conversations belong to you."*
-> **Current Live Release:** `v2.7.1` (`versionCode = 31`, branch `divyansh`)
+> **Current Live Release:** `v2.8.0` (`versionCode = 32`, branch `divyansh`)
 > **Living Maintenance Rule:** Update this file—and regenerate the side-pane progress dashboard—whenever any feature is **Added**, **Fixed**, **Changed**, **Removed**, or queued in **To Add**.
 
 ---
@@ -12,7 +12,6 @@
 - [ ] **Real-time Language Translation** — Translate incoming/outgoing chat messages inline in real time using **zero-knowledge on-device/local models only** (zero plaintext leaves device; removed prior `v2.7.0` ML Kit/Web Translator implementation due to runtime errors and queued for clean re-architecture).
 
 ### 1.2 Student-Centric Suite
-- [ ] **Study Groups** — Encrypted group chats organized by **subjects, branches, and colleges**.
 - [ ] **Assignment & Exam Reminders in Chat** — Create shared assignment deadlines and exam countdown reminders directly inside group/1-on-1 chats.
 - [ ] **Assign Tasks to Group Members** — Delegate tasks to specific study-group members with completion tracking.
 - [ ] **Organised Notes Sharing** — Subject/topic-tagged encrypted note library inside chats instead of buried media attachments.
@@ -35,6 +34,7 @@
 
 | Version | Feature Added | Where |
 | :--- | :--- | :--- |
+| `v2.8.0` | **Nested Discord-Style Tree Groups, Group Banners (`1200×400`), Role Permissions & Moderator Audit Logs:** Added recursive `parent_group_id` tree groups (e.g., `Home > Relations / Cousins / Friends`, `Hostel > Roommates`, `GL Bajaj > Classmates / Official / DE Project / Hobby Projects`), `1200×400` group banner headers, `owner`/`admin`/`member` roles with ECDH-wrapped AES-256-GCM group keys, `post_permission` (`everyone` vs `admins_only`), `slowmode_seconds`, member mute/kick/promote/demote, moderator message deletion, and owner/admin `group_audit_logs` monitoring who sent/deleted messages | [db.py](../backend/db.py), [schemas.py](../backend/schemas.py), [groups.py](../backend/routers/groups.py), [crypto.js](../frontend/crypto.js), [app.js](../frontend/app.js), [E2eeCryptoManager.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/E2eeCryptoManager.kt), [GroupDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/GroupDialogs.kt), [ChatsScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatsScreen.kt), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt) |
 | `v2.7.1` | **Image Deletion Fix (`404` Media Purge):** Fixed `SafeMessApi.deleteMessage` & Web `deleteSelectedMessages` treating `404` on already-delivered/purged media rows (`is_media = 1`) cleanly as deleted, persisting `hidden_messages` + clearing `media_cache` | [SafeMessApi.kt](../android/app/src/main/kotlin/com/safemess/app/network/SafeMessApi.kt), [SafeMessViewModel.kt](../android/app/src/main/kotlin/com/safemess/app/ui/SafeMessViewModel.kt), [app.js](../frontend/app.js) |
 | `v2.7.0` | **Schedule Messages & Local Timezone Display (`UTC -> User Location / IST`):** Added `scheduled_messages` + 5s FastAPI dispatch loop + `POST/GET/DELETE /api/messages/schedule*` + local-time picker, and converted all message/date/info timestamps from UTC to device/browser local timezone (IST) | [db.py](../backend/db.py), [messages.py](../backend/routers/messages.py), [main.py](../backend/main.py), [utils.js](../frontend/utils.js), [app.js](../frontend/app.js), [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt), [ChatScreen.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/ChatScreen.kt) |
 | `v2.6.0` | **Privacy Controls:** **App Lock + Biometric Auth** (salted SHA-256 PIN + Android `BiometricPrompt` / WebAuthn platform passkey), **Disappearing Messages** (`Off`/`1m`/`1h`/`24h`/`7d` per-thread timer with server `expires_at` purge & 10s client expiry sweep), and **Online Status Privacy** (`GET/PUT /api/profile/privacy`, server-enforced `show_online_status`) | [db.py](../backend/db.py), [auth.py](../backend/routers/auth.py), [messages.py](../backend/routers/messages.py), [app.js](../frontend/app.js), [AppLockHelper.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/AppLockHelper.kt), [DrawerAndDialogs.kt](../android/app/src/main/kotlin/com/safemess/app/ui/screens/DrawerAndDialogs.kt) |

@@ -123,3 +123,47 @@ export async function decryptCiphertext(sharedKey, ciphertextBase64, ivBase64) {
   );
   return new TextDecoder().decode(plainBuffer);
 }
+
+export async function generateGroupAesKey() {
+  const raw = window.crypto.getRandomValues(new Uint8Array(32));
+  const aesKey = await window.crypto.subtle.importKey(
+    "raw",
+    raw,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"]
+  );
+  return { aesKey, rawBytes: raw };
+}
+
+export async function wrapGroupKeyForPeer(myPrivateKey, peerSpkiBase64, rawGroupBytes) {
+  const pairKey = await deriveSharedAesKey(myPrivateKey, peerSpkiBase64);
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const cipherBuffer = await window.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    pairKey,
+    rawGroupBytes
+  );
+  return {
+    wrapped_group_key: arrayBufferToBase64(cipherBuffer),
+    wrap_iv: arrayBufferToBase64(iv.buffer),
+  };
+}
+
+export async function unwrapGroupKeyFromPeer(myPrivateKey, senderSpkiBase64, wrappedB64, wrapIvB64) {
+  const pairKey = await deriveSharedAesKey(myPrivateKey, senderSpkiBase64);
+  const rawBuffer = await window.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: base64ToUint8Array(wrapIvB64) },
+    pairKey,
+    base64ToUint8Array(wrappedB64)
+  );
+  const rawBytes = new Uint8Array(rawBuffer);
+  const aesKey = await window.crypto.subtle.importKey(
+    "raw",
+    rawBytes,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"]
+  );
+  return { aesKey, rawBytes };
+}

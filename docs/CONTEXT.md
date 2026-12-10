@@ -3,7 +3,7 @@
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
 > **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
-> **Last Verified Baseline:** `v2.7.1` (`versionCode = 31`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Last Verified Baseline:** `v2.8.0` (`versionCode = 32`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -27,8 +27,8 @@
 | Path | Role |
 | :--- | :--- |
 | `backend/security.py` | Argon2id password hashing + legacy PBKDF2 verification/rehash, `@username` Instagram-style handle validation & reserved blocklist, trusted `CF-Connecting-IP` extraction, sliding-window rate limiter, progressive per-account brute-force lockout (`auth_failures`), `security_audit_logs` writer |
-| `backend/main.py`, `config.py`, `db.py`, `schemas.py`, `ws_manager.py`, `routers/` | Modularized FastAPI REST + WebSocket server (`v2.4.1`): `routers/auth.py`, `contacts.py`, `messages.py`, `public.py`, `GZipMiddleware(minimum_size=512)`, SQLite WAL + covering indexes (`idx_messages_recipient_seen`, `idx_sessions_username`, `idx_contacts_peer`, `idx_blocked_users_blocked`), centralized Pydantic `schemas.py`, `ConnectionManager` |
-| `backend/tests/` | Modular pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, block/report, SQLite index, digest skip, WebSocket safety, online status privacy, disappearing messages, and scheduled messages test suite (`15/15` passing) |
+| `backend/main.py`, `config.py`, `db.py`, `schemas.py`, `ws_manager.py`, `routers/` | Modularized FastAPI REST + WebSocket server (`v2.4.1`–`v2.8.0`): `routers/auth.py`, `contacts.py`, `messages.py`, `groups.py` (nested tree groups, `1200×400` banners, roles, slowmode, audit logs), `public.py`, `GZipMiddleware(minimum_size=512)`, SQLite WAL + covering indexes, centralized Pydantic `schemas.py`, `ConnectionManager` |
+| `backend/tests/` | Modular pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, block/report, SQLite index, digest skip, WebSocket safety, online status privacy, disappearing messages, scheduled messages, and nested tree groups test suite (`16/16` passing) |
 | `backend/google_auth.py` | Supabase Google OAuth PKCE flow (`/api/oauth/google/*`) with strict `HTTPSConnection` exchange, Android deep-link callback (`safemess://oauth/google`), `428 signup_required`, authenticated link/unlink, audit logging |
 | `backend/fallback_sync.py` | ES256 (`P-256`) fallback token signer (`/etc/safemess-fallback.pem`, 7-day TTL + `token_version`), SHA-256 digest-skipped directory/contacts sync (`_last_directory_digest`), drain + `ack_drained` loop over verified HTTPS |
 | `backend/requirements.txt` | Python dependencies (`fastapi`, `uvicorn[standard]`, `websockets`, `cryptography`, `argon2-cffi>=23.1.0`) |
@@ -36,7 +36,7 @@
 | `frontend/privacy.html`, `frontend/delete-account.html`, `frontend/delete-account.js` | Public Privacy Policy (`divyanshlabs.support@gmail.com`) and self-service Account Deletion Portal served at `/privacy` and `/delete-account` (CSP `script-src 'self'` compliant) |
 | `frontend/index.html`, `app.js`, `crypto.js`, `storage.js`, `utils.js`, `style.css` | Zero-build ES module Web client (`v2.4.1`, unified Sapphire/Obsidian Material You UI theme parity, `@username` live checks, Block/Report drawer + Unblock settings, `IndexedDB` v5 [`keypairs`, `media_cache`, `users_cache`, `hidden_messages`], `sharedKeyCache` ECDH cache, multi-select 1 vs 2+ actions, in-app photo/video viewer, clickable avatar Crop/Rotate/Adjust editor, XSS-hardened DOM rendering & timer cleanup) |
 | `.github/workflows/ci.yml` | GitHub Actions CI running `pytest backend/tests`, `bandit -ll`, `pip-audit`, Node JS syntax checks, and `./gradlew testPlayDebugUnitTest lintPlayDebug` |
-| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.7.1` `versionCode = 31`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
+| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.8.0` `versionCode = 32`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
 | `android/app/src/main/AndroidManifest.xml`, `src/sideload/AndroidManifest.xml` | Manifest permissions (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config`), with `REQUEST_INSTALL_PACKAGES` strictly isolated to `sideload` flavor |
 | `android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt`, `AppLockHelper.kt` | AndroidKeyStore AES-256-GCM encrypted SharedPreferences wrapper + App Lock salted SHA-256 PIN & `BiometricPrompt` helper |
 | `android/app/src/main/kotlin/com/safemess/app/ui/LocalCacheStore.kt`, `components/ImageBitmapCache.kt` | Persistent `chat_cache`, `media_cache`, `directory_cache`, and `hidden_messages` hydration/removal + bounded 12 MiB LRU bitmap cache (`RGB_565` avatars & subsampled message images) |
@@ -62,8 +62,8 @@
 - **Always-On Privacy Route (Cloudflare Worker):**
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.87 MB` R8-minified APK, `1,871,431` bytes)
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 31, "version_name": "2.7.1"}`)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.82 MB` R8-minified APK, `1,904,199` bytes)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 32, "version_name": "2.8.0"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
 - **URL:** `https://qpmoqnamwfxqlnyjympv.supabase.co`
@@ -96,6 +96,10 @@
 - `security_audit_logs`: `id`, `event_type`, `actor`, `ip_address`, `outcome`, `details`, `created_at` (90-day retention)
 - `blocked_users`: `(blocker, blocked)` PRIMARY KEY, `created_at`
 - `user_reports`: `id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`
+- `groups`: `id`, `name`, `description`, `parent_group_id` (recursive FK `ON DELETE CASCADE`), `banner_data`, `post_permission` (`'everyone'`|`'admins_only'`), `slowmode_seconds`, `created_by`, `created_at`, `updated_at` (`idx_groups_parent`)
+- `group_members`: `group_id`, `username`, `role` (`'owner'`|`'admin'`|`'member'`), `encrypted_group_key`, `key_wrap_iv`, `key_sender`, `muted_until`, `joined_at` (`idx_group_members_user`)
+- `group_messages`: `id`, `group_id`, `sender`, `ciphertext`, `iv`, `is_media`, `edited`, `reply_to_id`, `reactions_json`, `pinned`, `client_msg_id`, `timestamp` (`idx_group_msgs_group_time`)
+- `group_audit_logs`: `id`, `group_id`, `actor`, `action`, `target_user`, `message_id`, `details`, `created_at` (`idx_group_audit_time`)
 
 ---
 

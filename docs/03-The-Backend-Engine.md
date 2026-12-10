@@ -35,10 +35,14 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
 5. **`scheduled_messages`**:
    - `id`, `sender`, `recipient`, `ciphertext`, `iv`, `is_media`, `reply_to_id`, `expires_in_seconds`, `scheduled_for` (UTC), `status` (`'pending'`|`'sent'`|`'cancelled'`), `created_at` (indexed by `idx_scheduled_due`).
    - FastAPI's `lifespan` runs a 5-second `_scheduled_dispatch_loop()` calling `flush_due_scheduled_messages()`, promoting due encrypted messages into `messages` and fanning out WS `"message"` + `"scheduled_sent"` events.
-5. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
+6. **`groups`, `group_members`, `group_messages`, `group_audit_logs` (`v2.8.0` Nested Tree Groups)**:
+   - `groups`: `id`, `name`, `description`, `parent_group_id` (recursive `ON DELETE CASCADE` tree), `banner_data` (`1200×400` validated Data URL), `post_permission` (`'everyone'`|`'admins_only'`), `slowmode_seconds`, `created_by`, `created_at`, `updated_at` (`idx_groups_parent`).
+   - `group_members`: `(group_id, username)`, `role` (`'owner'`|`'admin'`|`'member'`), ECDH-wrapped `encrypted_group_key`, `key_wrap_iv`, `key_sender`, `muted_until`, `joined_at` (`idx_group_members_user`).
+   - `group_messages` (`idx_group_msgs_group_time`) & `group_audit_logs` (`idx_group_audit_time`) track encrypted group traffic and owner/admin monitoring events (`message_sent`, `message_deleted_self`, `message_deleted_mod`, `member_added`, `role_changed`, `member_muted`, `group_updated`, etc.).
+7. **`blocked_users` & `user_reports` (Play UGC Moderation)**:
    - `blocked_users` (`(blocker, blocked)` PRIMARY KEY, plus `idx_blocked_users_blocked`): managed via `GET /api/contacts/blocked`, `POST /api/contacts/block`, and `DELETE /api/contacts/block/{username}`; enforces mutual `_is_blocked` rejection (`403`) across contact adds, search, `/public-key`, history, sends, and WebSocket typing.
    - `user_reports` (`id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`): accepts validated abuse reports (`spam`, `harassment`, `impersonation`, `other`) via `POST /api/contacts/report` with optional `also_block=true`.
-6. **`auth_failures` & `security_audit_logs`**:
+8. **`auth_failures` & `security_audit_logs`**:
    - `auth_failures` tracks progressive login failure lockouts (`fail_count`, `locked_until`, `last_failed_at`).
    - `security_audit_logs` records server-side security audit events (retained 90 days) for local inspection in `dev safeMess`. The old `client_logs` / `POST /api/logs` debug surface was removed.
 

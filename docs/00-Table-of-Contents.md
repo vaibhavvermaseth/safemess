@@ -21,8 +21,8 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `LocalCacheStore` (`chat_cache`, `media_cache`, `directory_cache`, `hidden_messages`), 12 MiB `ImageBitmapCache`, `peerCryptoCache`, `MediaViewerDialog`, `AvatarEditorDialog`, multi-select animations, shared `OkHttpClient` pool, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
-| **[Chapter 8](./08-Privacy-Controls-Translation-and-Scheduling.md)** | **Privacy Controls, Scheduling & Timezones** | Deep dive into App Lock + Biometrics, Disappearing Messages, Online Status Privacy, E2EE Schedule Messages, UTC-to-local (IST) timezone formatting, and the Media Viewer / Avatar Editor / Multi-Select UX (`v2.5.0`–`v2.7.1`). |
-| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.7.1`). |
+| **[Chapter 8](./08-Privacy-Controls-Translation-and-Scheduling.md)** | **Privacy Controls, Scheduling & Nested Groups** | Deep dive into App Lock + Biometrics, Disappearing Messages, Online Status Privacy, E2EE Schedule Messages, UTC-to-local (IST) timezone formatting, and **Nested Tree Groups** (`1200×400` banners, roles, slowmode, moderator delete & audit logs) (`v2.5.0`–`v2.8.0`). |
+| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.8.0`). |
 | **[FEATURE_TRACKER.md](./FEATURE_TRACKER.md)** | **Feature Roadmap & Progress Tracker** | Live backlog (`To Add` — motto *"Your Conversations belong to you."*) + categorized changelog (`Added`, `Fixed`, `Changed`, `Removed`). |
 | **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
@@ -37,11 +37,11 @@ safeMess/
 │   ├── main.py              # FastAPI app entrypoint, GZip + CSP/HSTS/CORS middleware & router mounting
 │   ├── config.py, db.py     # Runtime flags, SQLite WAL schema/covering indexes/caps & auth/block DB helpers
 │   ├── schemas.py, ws_manager.py # Pydantic request models & WebSocket ConnectionManager
-│   ├── routers/             # auth.py, contacts.py, messages.py, public.py
+│   ├── routers/             # auth.py, contacts.py, messages.py, groups.py, public.py
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts, audit logs
 │   ├── google_auth.py       # Google OAuth PKCE flow & Android safemess:// deep-link support
 │   ├── fallback_sync.py     # ES256 relay tokens, SHA-256 digest-skipped directory sync & drain loop
-│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index, sync, privacy & schedule suite (15 tests)
+│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report, index, sync, privacy, schedule & nested group test suite (16 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)

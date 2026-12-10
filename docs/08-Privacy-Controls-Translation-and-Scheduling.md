@@ -1,6 +1,6 @@
-# Chapter 8: Privacy Controls, Scheduling & Timezones
+# Chapter 8: Privacy Controls, Scheduling & Nested Groups
 
-Starting in `v2.5.0`–`v2.7.1`, **safeMess** expanded from core E2EE 1-on-1 chat into a full privacy-first messaging suite without ever breaking the **Zero-Knowledge** invariant: neither the `instabox.sh` backend, Cloudflare, nor Supabase ever sees plaintext messages, biometric data, or unencrypted schedules.
+Starting in `v2.5.0`–`v2.8.0`, **safeMess** expanded from core E2EE 1-on-1 chat into a full privacy-first messaging and community suite without ever breaking the **Zero-Knowledge** invariant: neither the `instabox.sh` backend, Cloudflare, nor Supabase ever sees plaintext messages, biometric data, or unencrypted schedules.
 
 ---
 
@@ -42,6 +42,14 @@ How **safeMess** lets you schedule a message for the future while keeping it enc
 2. **Queue (`scheduled_messages` in [db.py](../backend/db.py))**: `POST /api/messages/schedule` validates future timestamps (`-60s` to `+365 days`), block/contact rules, and storage caps, storing only the encrypted payload in `scheduled_messages` (`idx_scheduled_due`).
 3. **5-Second Dispatcher ([main.py](../backend/main.py) & [messages.py](../backend/routers/messages.py))**: FastAPI's `lifespan` runs `_scheduled_dispatch_loop()` every 5 seconds, calling `flush_due_scheduled_messages()` to promote due rows into `messages` (honoring `expires_in_seconds` if disappearing messages is active) and push real-time WS `"message"` to the recipient and `"scheduled_sent"` to the sender.
 4. **Manage Queue**: `GET /api/messages/scheduled?peer=...` and `DELETE /api/messages/scheduled/{id}` let the sender decrypt, inspect, and cancel pending scheduled messages in their local timezone.
+
+---
+
+## 8.5 Nested Discord-Style Tree Groups, Banners & Audit Logs (`v2.8.0`)
+
+1. **Recursive `parent_group_id` Tree:** Any group can contain nested subgroups (`Home > Relations / Cousins / Friends`, `Hostel > Roommates`, `GL Bajaj > Classmates / Official / DE Project / Hobby Projects`), rendered as an expandable/collapsible tree on both Android (`flattenGroupTree`) and Web (`renderGroupTreeNodes`). Deleting a parent group cascades cleanly (`ON DELETE CASCADE`).
+2. **Per-Group E2EE (`ECDH` + `AES-256-GCM`):** The creator generates a 256-bit AES-GCM group key (`generateGroupAesKey` / `generateGroupKeyBytes`) and wraps it individually for each member using their ECDH `P-256` public key (`wrapGroupKeyForPeer` / `unwrapGroupKeyFromPeer`).
+3. **1200×400 Group Banners & Moderation:** Owners/admins can upload `1200×400` JPEG banners rendered behind the chat header, toggle `post_permission` (`everyone` vs `admins_only`), configure `slowmode_seconds`, promote/demote admins, mute/kick members, delete other members' messages, and inspect `GET /api/groups/{id}/audit-logs` to monitor who sent and deleted messages.
 
 ---
 

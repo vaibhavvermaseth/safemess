@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,6 +105,7 @@ import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.ScheduledBubble
 import com.safemess.app.ui.components.AvatarCircle
 import com.safemess.app.ui.components.BubbleContent
+import com.safemess.app.ui.components.ImageBitmapCache
 import com.safemess.app.ui.components.MediaViewerDialog
 import com.safemess.app.ui.components.PeerSecuritySheet
 import com.safemess.app.ui.components.SheetActionItem
@@ -134,6 +137,7 @@ fun ChatScreen(
     onDisappearTimerChange: (Int) -> Unit = {},
     onScheduleMessage: (String, Long) -> Unit = { _, _ -> },
     onCancelScheduledMessage: (Long) -> Unit = {},
+    onOpenGroupManage: () -> Unit = {},
     onWillOpenPicker: () -> Unit = {},
     onBlockUser: () -> Unit = {},
     onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> }
@@ -408,7 +412,10 @@ fun ChatScreen(
                             }
 
                             IconButton(
-                                onClick = { showSecuritySheet = true },
+                                onClick = {
+                                    if (state.activeGroup != null) onOpenGroupManage()
+                                    else showSecuritySheet = true
+                                },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
@@ -479,6 +486,68 @@ fun ChatScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Discord-style Group Banner Header
+                state.activeGroup?.let { grp ->
+                    val bannerBmp = remember(grp.bannerData) {
+                        if (grp.bannerData.isNotBlank()) ImageBitmapCache.decodeMessageImage(grp.bannerData) else null
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .background(Color(0xFF162436))
+                            .clickable(onClick = onOpenGroupManage)
+                    ) {
+                        if (bannerBmp != null) {
+                            Image(
+                                bitmap = bannerBmp,
+                                contentDescription = "${grp.name} banner",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x330A121D), Color(0xCC0A121D))
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.BottomStart
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${grp.name} · ${grp.myRole.uppercase()}${if (grp.postPermission == "admins_only") " · Admins Only" else ""}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (grp.description.isNotBlank()) {
+                                        Text(
+                                            text = grp.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = onOpenGroupManage) {
+                                    Text("Manage", color = Color.White)
                                 }
                             }
                         }
@@ -703,6 +772,14 @@ fun ChatScreen(
                             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                             modifier = Modifier.weight(1f)
                         ) {
+                            if (state.activeGroup != null && !isMine && isFirstInGroup) {
+                                Text(
+                                    text = "@${msg.sender}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+                                )
+                            }
                             Surface(
                                 shape = bubbleShape,
                                 color = bubbleBg,
@@ -923,6 +1000,10 @@ fun ChatScreen(
             }
         }
 
+        val canPost = state.activeGroup == null ||
+            state.activeGroup.postPermission != "admins_only" ||
+            state.activeGroup.myRole in listOf("owner", "admin")
+
         // Docked Native Multi-line Composer Bar
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -941,6 +1022,7 @@ fun ChatScreen(
                         onWillOpenPicker()
                         docPicker.launch(arrayOf("*/*"))
                     },
+                    enabled = canPost,
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -963,7 +1045,7 @@ fun ChatScreen(
                     ) {
                         if (draft.isEmpty()) {
                             Text(
-                                text = "Message",
+                                text = if (canPost) "Message" else "Only Owners & Admins can message here",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -971,9 +1053,12 @@ fun ChatScreen(
                         BasicTextField(
                             value = draft,
                             onValueChange = {
-                                draft = it
-                                onTypingChange(it.isNotBlank())
+                                if (canPost) {
+                                    draft = it
+                                    onTypingChange(it.isNotBlank())
+                                }
                             },
+                            enabled = canPost,
                             maxLines = 5,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1198,9 +1283,13 @@ fun ChatScreen(
                         }
                     )
                 }
+                val canModDelete = state.activeGroup != null && msg.id > 0L && (
+                    state.activeGroup.myRole == "owner" ||
+                        (state.activeGroup.myRole == "admin" && msg.sender != state.activeGroup.owner)
+                )
                 SheetActionItem(
                     icon = SafeMessIcons.Delete,
-                    label = if (isMine && msg.id > 0L) "Delete" else "Remove for me",
+                    label = if ((isMine || canModDelete) && msg.id > 0L) "Delete" else "Remove for me",
                     tint = MaterialTheme.colorScheme.error,
                     onClick = {
                         onDeleteMessages(listOf(msg))

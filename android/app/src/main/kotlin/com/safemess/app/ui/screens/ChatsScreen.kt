@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.safemess.app.network.GroupSummary
 import com.safemess.app.network.UserSummary
 import com.safemess.app.ui.ChatPreview
 import com.safemess.app.ui.SafeMessIcons
@@ -94,6 +96,9 @@ fun ChatsScreen(
     onAddByHandle: (String) -> Unit,
     onCopyOwnHandle: () -> Unit,
     onSelectUser: (String) -> Unit,
+    onSelectGroup: (Long) -> Unit = {},
+    onToggleGroupExpanded: (Long) -> Unit = {},
+    onOpenCreateGroup: (Long?, String) -> Unit = { _, _ -> },
     onPickAvatar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -224,6 +229,16 @@ fun ChatsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
+                            IconButton(
+                                onClick = { onOpenCreateGroup(null, "") },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = SafeMessIcons.Add,
+                                    contentDescription = "Create group",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -280,7 +295,7 @@ fun ChatsScreen(
                 }
             }
 
-            if (state.users.isEmpty()) {
+            if (state.users.isEmpty() && state.groups.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -351,6 +366,70 @@ fun ChatsScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (state.groups.isNotEmpty()) {
+                            item(key = "groups_hdr") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "GROUPS & SUBGROUPS",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    TextButton(onClick = { onOpenCreateGroup(null, "") }) {
+                                        Text("+ Group")
+                                    }
+                                }
+                            }
+                            val flatTree = flattenGroupTree(state.groups, state.expandedGroupIds)
+                            items(flatTree, key = { "grp_${it.group.id}" }) { node ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectGroup(node.group.id) }
+                                        .padding(
+                                            start = (12 + node.depth * 20).dp,
+                                            end = 12.dp,
+                                            top = 8.dp,
+                                            bottom = 8.dp
+                                        )
+                                ) {
+                                    Text(
+                                        text = if (node.hasChildren) (if (node.isExpanded) "▾" else "▸") else "•",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clickable(enabled = node.hasChildren) { onToggleGroupExpanded(node.group.id) }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = node.group.name + if (node.group.postPermission == "admins_only") " 🔒" else "",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${node.group.memberCount} members · ${node.group.myRole}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (node.group.myRole == "owner" || node.group.myRole == "admin") {
+                                        TextButton(onClick = { onOpenCreateGroup(node.group.id, node.group.name) }) {
+                                            Text("+ Sub")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         items(state.users, key = { it.username }) { user ->
                             val preview = state.chatPreviews[user.username]
                             ConversationListRow(
@@ -608,4 +687,32 @@ private fun AddByHandleBottomSheet(
             }
         }
     }
+}
+
+private data class GroupTreeNode(
+    val group: GroupSummary,
+    val depth: Int,
+    val hasChildren: Boolean,
+    val isExpanded: Boolean
+)
+
+private fun flattenGroupTree(groups: List<GroupSummary>, expandedIds: Set<Long>): List<GroupTreeNode> {
+    val idSet = groups.map { it.id }.toSet()
+    val byParent = groups.groupBy { g ->
+        val pid = g.parentGroupId
+        if (pid != null && pid in idSet) pid else 0L
+    }
+    val out = mutableListOf<GroupTreeNode>()
+    fun walk(parentId: Long, depth: Int) {
+        for (g in byParent[parentId].orEmpty()) {
+            val kids = byParent[g.id].orEmpty()
+            val expanded = g.id in expandedIds
+            out.add(GroupTreeNode(g, depth, kids.isNotEmpty(), expanded))
+            if (kids.isNotEmpty() && expanded) {
+                walk(g.id, depth + 1)
+            }
+        }
+    }
+    walk(0L, 0)
+    return out
 }

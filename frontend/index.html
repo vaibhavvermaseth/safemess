@@ -125,7 +125,8 @@
         <div class="filter-tabs">
           <button type="button" class="filter-tab active" data-filter="all">All</button>
           <button type="button" class="filter-tab" data-filter="online">Online</button>
-          <button type="button" class="filter-tab" id="refreshUsersBtn">Refresh</button>
+          <button type="button" class="filter-tab" data-filter="groups">Groups</button>
+          <button type="button" class="filter-tab" id="newGroupBtn" title="Create Group or Subgroup">+ Group</button>
         </div>
       </div>
 
@@ -179,6 +180,22 @@
           <button id="selInfoBtn" type="button" class="btn-secondary sel-pill-btn hidden" title="Message Info">ⓘ Info</button>
           <button id="selEditBtn" type="button" class="btn-secondary sel-pill-btn hidden" title="Edit Message">✎ Edit</button>
           <button id="selDeleteBtn" type="button" class="btn-danger sel-pill-btn" title="Delete Selected">🗑 Delete</button>
+        </div>
+      </div>
+
+      <div id="groupBannerBar" class="group-banner-bar hidden">
+        <div class="group-banner-overlay">
+          <div class="group-banner-info">
+            <div class="group-banner-title-row">
+              <strong id="groupBannerTitle">Group</strong>
+              <span id="groupRoleBadge" class="group-badge">Member</span>
+              <span id="groupPermBadge" class="group-badge hidden">Admins Only</span>
+            </div>
+            <div id="groupBannerDesc" class="group-banner-desc"></div>
+          </div>
+          <div class="group-banner-actions">
+            <button id="groupManageBtn" type="button" class="btn-secondary">Manage</button>
+          </div>
         </div>
       </div>
 
@@ -434,6 +451,97 @@
         <input id="scheduleDateTimeInput" type="datetime-local" required />
         <button type="submit" class="btn-primary">Schedule Message</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Create Group / Subgroup Modal -->
+  <div id="groupCreateBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span id="groupCreateModalTitle">Create Group</span>
+        <button id="closeGroupCreateBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <form id="groupCreateForm" class="modal-body">
+        <input id="groupParentIdInput" type="hidden" value="" />
+        <input id="groupNameInput" type="text" placeholder="Group name (e.g. GL Bajaj, Cousins Group)" required maxlength="60" />
+        <input id="groupDescInput" type="text" placeholder="Description (optional)" maxlength="240" />
+        <select id="groupCategorySelect" class="drawer-select">
+          <option value="college">College / Study</option>
+          <option value="home">Home &amp; Family</option>
+          <option value="hostel">Hostel</option>
+          <option value="project">Project</option>
+          <option value="general">General</option>
+        </select>
+        <select id="groupPostPermSelect" class="drawer-select">
+          <option value="everyone">Everyone can message</option>
+          <option value="admins_only">Only Owners &amp; Admins can message</option>
+        </select>
+        <select id="groupSlowmodeSelect" class="drawer-select">
+          <option value="0">Slowmode: Off</option>
+          <option value="5">Slowmode: 5s</option>
+          <option value="15">Slowmode: 15s</option>
+          <option value="30">Slowmode: 30s</option>
+          <option value="60">Slowmode: 1m</option>
+        </select>
+        <label class="muted-small" style="display:block;margin-top:4px;">Group Banner (1200×400 auto-cropped)</label>
+        <input id="groupBannerInput" type="file" accept="image/*" />
+        <button type="submit" class="btn-primary">Create Group</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Group Manage, Members & Monitoring Modal -->
+  <div id="groupManageBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:520px;">
+      <div class="modal-head">
+        <span id="groupManageTitle">Group Settings</span>
+        <button id="closeGroupManageBtn" type="button" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:76vh;overflow-y:auto;">
+        <div id="groupAdminSettingsWrap" class="auth-stack hidden">
+          <div class="drawer-section-label">Group Settings &amp; Banner</div>
+          <input id="editGroupNameInput" type="text" placeholder="Group name" maxlength="60" />
+          <input id="editGroupDescInput" type="text" placeholder="Description" maxlength="240" />
+          <select id="editGroupPermSelect" class="drawer-select">
+            <option value="everyone">Everyone can message</option>
+            <option value="admins_only">Only Owners &amp; Admins can message</option>
+          </select>
+          <select id="editGroupSlowmodeSelect" class="drawer-select">
+            <option value="0">Slowmode: Off</option>
+            <option value="5">Slowmode: 5s</option>
+            <option value="15">Slowmode: 15s</option>
+            <option value="30">Slowmode: 30s</option>
+            <option value="60">Slowmode: 1m</option>
+          </select>
+          <input id="editGroupBannerInput" type="file" accept="image/*" />
+          <button id="saveGroupSettingsBtn" type="button" class="btn-primary">Save Settings</button>
+          <div class="modal-divider"></div>
+          <div class="drawer-section-label">Add Member or Create Subgroup</div>
+          <div class="search-wrap" style="margin-bottom:6px;">
+            <input id="addGroupMemberInput" type="text" placeholder="@username to add" autocomplete="off" />
+            <select id="addGroupMemberRoleSelect" class="drawer-select" style="width:auto;">
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button id="addGroupMemberBtn" type="button" class="btn-primary" style="padding:4px 10px;">Add</button>
+          </div>
+          <button id="createSubgroupFromManageBtn" type="button" class="btn-secondary">+ Create Subgroup Inside This Group</button>
+          <div class="modal-divider"></div>
+        </div>
+
+        <div class="drawer-section-label">Members (<span id="groupMemberCountEl">0</span>)</div>
+        <div id="groupMembersList" class="auth-stack" style="margin-bottom:10px;"></div>
+
+        <div id="groupAuditWrap" class="hidden">
+          <div class="modal-divider"></div>
+          <div class="drawer-section-label">Owner/Admin Monitoring Log (Who Sent &amp; Deleted)</div>
+          <div id="groupAuditList" class="auth-stack" style="max-height:200px;overflow-y:auto;"></div>
+        </div>
+
+        <div class="modal-divider"></div>
+        <button id="leaveGroupBtn" type="button" class="btn-secondary hidden" style="width:100%;">Leave Group</button>
+        <button id="deleteGroupBtn" type="button" class="btn-danger hidden" style="width:100%;">Delete Group (and Subgroups)</button>
+      </div>
     </div>
   </div>
 
