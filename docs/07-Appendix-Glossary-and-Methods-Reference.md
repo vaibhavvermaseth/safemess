@@ -29,7 +29,11 @@
 | `PUT /api/profile/handle` | Bearer | Updates user's `@username` handle and optional Display Name. |
 | `POST /api/profile/change-password` | Bearer | Verifies old password, updates Argon2id hash, rotates `token_version`, re-wraps backup, and returns fresh `token`. |
 | `POST /api/profile/delete-account` | Bearer | Password-verified immediate permanent deletion of account, contacts, messages, sessions, Google link, and relay directory entry. |
-| `POST /api/contacts/add` | Bearer | Adds mutual contact by `@username` handle. |
+| `POST /api/contacts/add` | Bearer | Adds mutual contact by `@username` handle (rejected `403` if blocked). |
+| `GET /api/contacts/blocked` | Bearer | Lists `@username` accounts blocked by the current user. |
+| `POST /api/contacts/block` | Bearer | Blocks a user, removing contact ties and blocking search/keys/messages/WS typing. |
+| `DELETE /api/contacts/block/{username}` | Bearer | Unblocks a previously blocked user. |
+| `POST /api/contacts/report` | Bearer | Submits an abuse/UGC report (`spam`, `harassment`, `impersonation`, `other`) with optional `also_block`. |
 | `GET /api/users/search?q=` | Bearer | Searches contacts and users by `@username` / display name (`max 25`) + online flag. |
 | `GET /api/users/{username}/public-key` | Bearer + Contact | Returns peer's SPKI `public_key`, `handle`, `display_name`, `avatar` (403 unless mutual contact or message participant). |
 | `POST /api/messages/send` | Bearer + Contact | HTTP fallback message send endpoint mirroring WS validation & IDOR checks. |
@@ -79,4 +83,4 @@
 3. **SSD Exhaustion from Media (`v1.2.4`)**: Large photos/PDFs would fill `chat.db` → solved with `is_media = 1`, `delivered_ack` auto-deletion, client-side caches (`IndexedDB` + `filesDir/media_cache/`), 14-day expiry, and 5 GB / 10 GB caps (`enforce_storage_limits`).
 4. **In-App OTA Appearing Stuck (`v1.2.8`)**: 30s timeout and missing `Install unknown apps` permission check on Android 16 stalled updates → solved with 180s download timeout, `%` progress display, and checking `canRequestPackageInstalls()`.
 5. **Permanent Domain & Fallback Continuity (`v1.2.6`–`v2.3.3`)**: Replaced ephemeral `trycloudflare.com` and legacy Tailscale Funnel URLs with permanent Cloudflare Named Tunnel (`https://safemess.d1vy.in`), added 15s connection-banner debounce, fixed Google OAuth signup vs authenticated linking, fixed `StandaloneCoroutine` OAuth cancellation via `CompletableDeferred`, and added zero-knowledge Supabase Realtime fallback during `instabox.sh` idle suspension.
-6. **Play Store Security Hardening, `@username` Handles & Compliance (`v2.4.0`)**: Upgraded password hashing to Argon2id, added brute-force lockouts & rate limiting, fixed `/public-key` IDOR, enabled 14-day expiring + `token_version`-revocable sessions, replaced `slug-4digits` UIDs with `@username` handles, added AndroidKeyStore `SecurePrefs`, R8 obfuscation (`1.76 MB`), `play` vs `sideload` flavors with a fresh 4096-bit Play upload keystore, self-service in-app/web Account Deletion (`/delete-account`), and always-on Cloudflare Worker `/privacy`.
+6. **Play Store Security Hardening, `@username` Handles & Compliance (`v2.4.0`)**: Upgraded password hashing to Argon2id, added brute-force lockouts & rate limiting, fixed `/public-key` IDOR, enabled 14-day expiring + `token_version`-revocable sessions, replaced `slug-4digits` UIDs with `@username` handles, added AndroidKeyStore `SecurePrefs`, R8 obfuscation (`play`/`sideload` flavors with a fresh 4096-bit Play upload keystore), self-service in-app/web Account Deletion (`/delete-account`), always-on Cloudflare Worker `/privacy`, Block & Report user controls, SQLite WAL + busy-timeout concurrency hardening, and Web/Android timer & Bitmap memory-leak fixes.

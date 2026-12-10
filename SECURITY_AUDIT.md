@@ -11,7 +11,9 @@
 
 safeMess `v2.4.0` completed a full security hardening overhaul across the FastAPI backend, SQLite & Supabase fallback layers, web client, and native Android application, replacing legacy `slug-4digits` UIDs with normalized Instagram/Telegram/Discord-style `@username` handles (`^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$`, 3–30 chars) and removing all temporary transport/debug UI telemetry (`Instabox`/`Supabase` pills, transport diagnostics modal, and `POST /api/logs`).
 
-All automated security unit/integration tests (`pytest` 8/8 passed), Android unit tests (`testPlayDebugUnitTest` 4/4 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium), R8 release builds (`play` signed with a fresh 4096-bit Play upload key and `sideload`), Android Lint (`0` errors, `29` warnings), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
+All automated security unit/integration tests (`pytest` 10/10 passed), Android unit tests (`testPlayDebugUnitTest` 4/4 passed), dependency scans (`pip-audit` 0 CVEs), static analysis (`bandit` 0 High / 0 Medium), R8 release builds (`play` signed with a fresh 4096-bit Play upload key and `sideload`), Android Lint (`0` errors, `31` warnings), APK bytecode secret scans, and live HTTPS checks against `https://safemess.d1vy.in` passed after the final edits.
+
+In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_users`, `user_reports`), live `@username` availability validation, collapsed self-hosted server URL settings under `"Advanced"` on the Auth screen, SQLite `WAL` concurrency + `busy_timeout`, WebSocket frame/rate-limit/revocation hardening (`_safe_int`, `disconnect_all_for_user`), and Web/Android timer & Bitmap memory-leak fixes.
 
 ---
 
@@ -46,11 +48,11 @@ All automated security unit/integration tests (`pytest` 8/8 passed), Android uni
 | Check | Command / Target | Outcome |
 | :--- | :--- | :--- |
 | **Dependency Vulnerability Scan** | `python -m pip_audit -r backend\requirements.txt` | **PASS** — `No known vulnerabilities found` (`exit 0`) |
-| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,406 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
-| **Backend API Security & Penetration Suite** | `python -m pytest backend\test_security.py -v` | **PASS** — `8 passed in 13.33s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, and full user erasure) |
+| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,798 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
+| **Backend API Security & Penetration Suite** | `python -m pytest backend\test_security.py -v` | **PASS** — `10 passed in 9.23s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, block/report enforcement, WS malformed frame guard, and WS `logout-all` kick) |
 | **Web Client Syntax & Cleanup Check** | `node --check frontend\app.js` & `frontend\delete-account.js` + regex check | **PASS** — `exit 0`, zero telemetry leftovers |
 | **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `4 tests completed, 0 failed` (`SecurityChecksTest` 2/2, `MainScreenViewModelTest` 2/2) |
-| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `29` warnings; `lintVitalSideloadRelease`: `0` errors |
+| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `31` warnings; `lintVitalSideloadRelease`: `0` errors; `app-play-release.apk` (`1,777,761` bytes), `app-sideload-release.apk` (`1,773,701` bytes) |
 | **APK Bytecode & Permission Check** | `aapt2 dump permissions` + `apksigner verify` + `zipfile` binary scan | **PASS** — `play` signed by fresh 4096-bit Play upload key (`48a5b9...`) & omits `REQUEST_INSTALL_PACKAGES`; `sideload` preserves OTA key (`171032...`); `0` occurrences of `safemess123`, `service_role`, or `eyJhbGci` |
 | **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/delete-account`, `/delete-account.js`, `/api/app/version`, `/api/users/check-username`, `/api/users/testuser/public-key`, `/docs`, `/api/logs`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart; test DB cleared (`users=0`, Supabase synced) |
 
@@ -87,3 +89,10 @@ All automated security unit/integration tests (`pytest` 8/8 passed), Android uni
 | `android.permission.POST_NOTIFICATIONS` | `play` & `sideload` | User-opt-in notifications alerting the recipient when a new encrypted message arrives (runtime permission requested on Android 13+). |
 | `android.permission.FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_DATA_SYNC` | `play` & `sideload` | Keep encrypted message WebSocket alerts reliable when the user enables background notifications in Settings (`foregroundServiceType="dataSync"`). |
 | `android.permission.REQUEST_INSTALL_PACKAGES` | **`sideload` ONLY** | Excluded entirely from `play` builds (`ENABLE_IN_APP_OTA = false`); used strictly in self-hosted GitHub/direct APK builds to install signed OTA updates. |
+
+---
+
+## 7. Play Console Reviewer & User Safety Controls Checklist
+
+- **UGC Block & Report Enforcement:** Users can block or report peers inside chat security details (`PeerSecuritySheet` on Android / right info drawer on Web) and manage/unblock blocked accounts from Settings (`AccountSecuritySheet` / Web Settings).
+- **Play Console App Access (Demo Credentials):** Before submitting `v1.0.0` / `v2.4.0` to Google Play review, register two non-expired demo accounts on `https://safemess.d1vy.in` (e.g., `@reviewer1` & `@reviewer2`) and supply the login credentials under **Play Console -> App content -> App access** so automated and human Play reviewers can sign in immediately and test messaging without hitting Google OAuth interactive verification.

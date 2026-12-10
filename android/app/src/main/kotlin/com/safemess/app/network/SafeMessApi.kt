@@ -94,6 +94,14 @@ data class PeerProfile(
     val displayName: String = ""
 )
 
+data class BlockedUser(
+    val username: String,
+    val handle: String = "",
+    val displayName: String = "",
+    val avatar: String = "",
+    val blockedAt: String = ""
+)
+
 data class WireMessage(
     val id: Long,
     val sender: String,
@@ -1042,6 +1050,99 @@ class SafeMessApi {
                 handle = u.optString("handle", u.getString("username")),
                 displayName = u.optString("display_name", "")
             )
+        }
+    }
+
+    suspend fun getBlockedUsers(baseUrl: String, token: String): List<BlockedUser> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/contacts/blocked")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj.optString("detail").ifBlank { "Failed to load blocked users (${res.code})" })
+            }
+            val arr = obj.optJSONArray("blocked") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val uname = item.optString("username", "")
+                    if (uname.isNotBlank()) {
+                        add(
+                            BlockedUser(
+                                username = uname,
+                                handle = item.optString("handle", uname),
+                                displayName = item.optString("display_name", ""),
+                                avatar = item.optString("avatar", ""),
+                                blockedAt = item.optString("blocked_at", "")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun blockUser(baseUrl: String, token: String, username: String) = withContext(Dispatchers.IO) {
+        val cleaned = username.trim().removePrefix("@").lowercase()
+        val bodyJson = JSONObject().apply { put("username", cleaned) }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/contacts/block")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val obj = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "Block failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun unblockUser(baseUrl: String, token: String, username: String) = withContext(Dispatchers.IO) {
+        val cleaned = username.trim().removePrefix("@").lowercase()
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/contacts/block/${encodePath(cleaned)}")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { res ->
+            val obj = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "Unblock failed (${res.code})")
+            }
+        }
+    }
+
+    suspend fun reportUser(
+        baseUrl: String,
+        token: String,
+        username: String,
+        reason: String,
+        details: String,
+        alsoBlock: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleaned = username.trim().removePrefix("@").lowercase()
+        val bodyJson = JSONObject().apply {
+            put("username", cleaned)
+            put("reason", reason)
+            put("details", details)
+            put("also_block", alsoBlock)
+        }
+        val request = Request.Builder()
+            .url("${normalizeBaseUrl(baseUrl)}/api/contacts/report")
+            .header("Authorization", "Bearer $token")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { res ->
+            val obj = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull()
+            if (!res.isSuccessful) {
+                throw IllegalStateException(obj?.optString("detail")?.takeIf { it.isNotBlank() } ?: "Report failed (${res.code})")
+            }
+            obj?.optBoolean("blocked", alsoBlock) ?: alsoBlock
         }
     }
 

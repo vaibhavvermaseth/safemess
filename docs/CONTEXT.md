@@ -27,7 +27,7 @@
 | :--- | :--- |
 | `backend/security.py` | Argon2id password hashing + legacy PBKDF2 verification/rehash, `@username` Instagram-style handle validation & reserved blocklist, trusted `CF-Connecting-IP` extraction, sliding-window rate limiter, progressive per-account brute-force lockout (`auth_failures`), `security_audit_logs` writer |
 | `backend/main.py` | FastAPI REST + WebSocket server (`v2.4.0`), SQLite schema/caps, `@handle` checks/edits, IDOR-protected `/public-key` & messaging endpoints, 14-day session TTL + `token_version` revocation, CSP/HSTS/CORS security headers, `SAFEMESS_DISABLE_DOCS=1`, OTA endpoints, static web + `/privacy` route |
-| `backend/test_security.py` | Automated pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, and header/CORS verification suite (8/8 passing) |
+| `backend/test_security.py` | Automated pytest OWASP API security, IDOR, Argon2id, brute-force, session TTL/revocation, account deletion, block/report, and WebSocket safety verification suite (10/10 passing) |
 | `backend/google_auth.py` | Supabase Google OAuth PKCE flow (`/api/oauth/google/*`) with strict `HTTPSConnection` exchange, Android deep-link callback (`safemess://oauth/google`), `428 signup_required`, authenticated link/unlink, audit logging |
 | `backend/fallback_sync.py` | ES256 (`P-256`) fallback token signer (`/etc/safemess-fallback.pem`, 7-day TTL + `token_version`), directory/contacts sync to Supabase, drain + `ack_drained` loop over verified HTTPS |
 | `backend/requirements.txt` | Python dependencies (`fastapi`, `uvicorn[standard]`, `websockets`, `cryptography`, `argon2-cffi>=23.1.0`) |
@@ -56,7 +56,7 @@
 - **Always-On Privacy Route (Cloudflare Worker):**
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.76 MB` R8-minified APK)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.77 MB` R8-minified APK)
   - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 26, "version_name": "2.4.0"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
@@ -87,6 +87,8 @@
 - `google_accounts`: `subject` PRIMARY KEY, `user_id` UNIQUE
 - `auth_failures`: `username` PRIMARY KEY, `fail_count`, `locked_until`, `last_failed_at`
 - `security_audit_logs`: `id`, `event_type`, `actor`, `ip_address`, `outcome`, `details`, `created_at` (90-day retention)
+- `blocked_users`: `(blocker, blocked)` PRIMARY KEY, `created_at`
+- `user_reports`: `id`, `reporter`, `reported_user`, `reason`, `details`, `created_at`
 
 ---
 
@@ -98,9 +100,10 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 2. **Password Hashing & Credential Strength:** Argon2id (`time_cost=3, memory_cost=65536, parallelism=2`) with transparent PBKDF2 legacy rehash on login; 8+ char minimum password enforcement.
 3. **Brute-Force, Rate Limiting & Session Expiration:** Sliding-window rate limiters across auth/contacts/messaging + progressive account lockouts (`5/8/12` failures -> `5m/15m/60m`); 14-day bounded sliding session TTL + `token_version` global revocation; strict `SAFEMESS_ALLOWED_ORIGINS` CORS.
 4. **Input Validation, Headers & XSS:** Strict `@handle` & Base64/SPKI/avatar-MIME validation; CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`; DOM XSS & active-MIME attachment risks removed in `frontend/app.js`.
-5. **Android MASVS & Build Security:** Keystore passwords externalized to gitignored `android/keystore.properties`; R8 minification/obfuscation enabled (`1.76 MB`); `allowBackup="false"` & `usesCleartextTraffic="false"`; AndroidKeyStore `SecurePrefs`; `REQUEST_INSTALL_PACKAGES` confined to `sideload` flavor.
+5. **Android MASVS & Build Security:** Keystore passwords externalized to gitignored `android/keystore.properties`; R8 minification/obfuscation enabled (`play` `1,777,761` bytes, `sideload` `1,773,701` bytes); `allowBackup="false"` & `usesCleartextTraffic="false"`; AndroidKeyStore `SecurePrefs`; `REQUEST_INSTALL_PACKAGES` confined to `sideload` flavor.
 6. **Debug Telemetry Removed:** Removed temporary transport pills/cards/sheets, `TransportInfoBottomSheet`, `POST /api/logs`, and crash-trace uploaders; retained server-side `security_audit_logs`.
-7. **Always-On Privacy Policy & Support:** `https://safemess.d1vy.in/privacy` with support email `divyanshlabs.support@gmail.com`.
+7. **Play UGC Compliance, UX Polish & Concurrency/Leak Fixes:** Added peer Block & Report controls (`blocked_users`, `user_reports`, block enforcement across search/contacts/keys/messages/WS typing, Blocked users list + Unblock in Settings), live `@username` availability checks on sign-up/profile, collapsed self-hosted server URL under `Advanced`, enabled SQLite `WAL` + `busy_timeout`, added `_safe_int` WS frame guard + WS rate limits + `disconnect_all_for_user` revocation, fixed Web `logout()`/`stopSupabaseFallback()` timer leaks, and fixed Android Bitmap OOM/leak (`decodeSampledBitmap`, `.recycle()`, `RGB_565` avatars) and duplicate foreground-service WS reconnects.
+8. **Always-On Privacy Policy & Support:** `https://safemess.d1vy.in/privacy` with support email `divyanshlabs.support@gmail.com`.
 
 ---
 
@@ -113,4 +116,4 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.3.1` | `81b4d25` | Multi-socket WS + `/api/messages/send` HTTP fallback, swipe/`✕` dismissible errors, temporary transport status UI, OTA release APK |
 | `v2.3.2` | `79a1dc7` | `safemess://oauth/google` deep link + Chrome Custom Tab + Android 16 OAuth resume + full DB wipe |
 | `v2.3.3` | `8aa7734` | Fixed `StandaloneCoroutine was cancelled` (`CompletableDeferred` wakeup + non-self-cancelling poll cleanup) |
-| `v2.4.0` | `892dc18`+ | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, debug UI removal, test DB wiped clean |
+| `v2.4.0` | `756e4c9`+ | Argon2id, brute-force lockouts & rate limits, expiring + revocable sessions, IDOR fix, `@username` handles, AndroidKeyStore `SecurePrefs`, R8 + `play`/`sideload` flavors, fresh Play upload keystore, in-app & web Account Deletion (`/delete-account`), `SECURITY_AUDIT.md`, always-on `/privacy` Worker, Block/Report UGC controls, live `@username` checks, SQLite WAL + WS/Bitmap/timer leak fixes |

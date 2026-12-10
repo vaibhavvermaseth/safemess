@@ -39,6 +39,10 @@ class SafeMessNotificationService : Service() {
 
     @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var activeConnectionKey: String? = null
+    @Volatile
+    private var activeSecretOwner: String? = null
     private var reconnectJob: Job? = null
     private var reconnectDelayMs = 3000L
     @Volatile
@@ -92,15 +96,30 @@ class SafeMessNotificationService : Service() {
             startForeground(FG_NOTIF_ID, fgNotif)
         }
 
-        connectBackgroundWs(serverUrl.trim().trimEnd('/'), username, token)
+        val cleanUrl = serverUrl.trim().trimEnd('/')
+        if (activeSecretOwner != username) {
+            sharedSecrets.clear()
+            activeSecretOwner = username
+        }
+        val nextKey = "$cleanUrl|$username|$token"
+        if (activeConnectionKey == nextKey && webSocket != null) {
+            return START_STICKY
+        }
+        connectBackgroundWs(cleanUrl, username, token, nextKey)
         return START_STICKY
     }
 
-    private fun connectBackgroundWs(serverUrl: String, username: String, token: String) {
+    private fun connectBackgroundWs(
+        serverUrl: String,
+        username: String,
+        token: String,
+        connKey: String = "$serverUrl|$username|$token"
+    ) {
         if (isServiceDestroyed) return
         reconnectJob?.cancel()
         val prev = webSocket
         webSocket = null
+        activeConnectionKey = connKey
         prev?.close(1000, "Service reconnect")
         webSocket = api.connectWebSocket(
             baseUrl = serverUrl,
@@ -121,6 +140,7 @@ class SafeMessNotificationService : Service() {
             onDisconnected = { ws, reason ->
                 if (ws !== webSocket) return@connectWebSocket
                 webSocket = null
+                activeConnectionKey = null
                 if (isServiceDestroyed || reason == "Replaced by new connection") return@connectWebSocket
                 val wait = reconnectDelayMs
                 reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(15_000L)
@@ -128,7 +148,7 @@ class SafeMessNotificationService : Service() {
                 reconnectJob = scope.launch {
                     delay(wait)
                     if (!isServiceDestroyed) {
-                        connectBackgroundWs(serverUrl, username, token)
+                        connectBackgroundWs(serverUrl, username, token, connKey)
                     }
                 }
             }
@@ -222,6 +242,8 @@ class SafeMessNotificationService : Service() {
     override fun onDestroy() {
         isServiceDestroyed = true
         reconnectJob?.cancel()
+        activeConnectionKey = null
+        sharedSecrets.clear()
         val ws = webSocket
         webSocket = null
         ws?.close(1000, "Service destroyed")

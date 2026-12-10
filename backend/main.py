@@ -58,9 +58,17 @@ DISABLE_DOCS = os.environ.get("SAFEMESS_DISABLE_DOCS", "0") == "1"
 
 
 def get_db_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 10000")
     return conn
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    try:
+        return int(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
 
 
 def create_session(conn: sqlite3.Connection, username: str) -> str:
@@ -141,9 +149,24 @@ def _is_pair_authorized(conn: sqlite3.Connection, u1: str, u2: str) -> bool:
     return row is not None
 
 
+def _is_blocked(conn: sqlite3.Connection, u1: str, u2: str) -> bool:
+    if u1 == u2:
+        return False
+    row = conn.execute(
+        """
+        SELECT 1 FROM blocked_users
+        WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)
+        LIMIT 1
+        """,
+        (u1, u2, u2, u1),
+    ).fetchone()
+    return row is not None
+
+
 def init_db() -> None:
     conn = get_db_connection()
     try:
+        conn.execute("PRAGMA journal_mode = WAL")
         with conn:
             conn.execute(
                 """
@@ -284,6 +307,28 @@ def init_db() -> None:
                 """
                 CREATE INDEX IF NOT EXISTS idx_messages_pair_time
                 ON messages (sender, recipient, timestamp, id)
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS blocked_users (
+                    blocker TEXT NOT NULL,
+                    blocked TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (blocker, blocked)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reporter TEXT NOT NULL,
+                    reported_user TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
                 """
             )
             ensure_security_tables(conn)
@@ -564,6 +609,50 @@ class ReactRequest(BaseModel):
         return cleaned
 
 
+class BlockUserRequest(BaseModel):
+    username: str
+
+    @field_validator("username")
+    @classmethod
+    def validate_block_user(cls, value: str) -> str:
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Username must not be empty")
+        return cleaned
+
+
+ALLOWED_REPORT_REASONS = frozenset({"spam", "harassment", "impersonation", "other"})
+
+
+class ReportUserRequest(BaseModel):
+    username: str
+    reason: str
+    details: str = ""
+    also_block: bool = False
+
+    @field_validator("username")
+    @classmethod
+    def validate_report_user(cls, value: str) -> str:
+        cleaned = normalize_handle(value)
+        if not cleaned or len(cleaned) > 64:
+            raise ValueError("Username must not be empty")
+        return cleaned
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in ALLOWED_REPORT_REASONS:
+            raise ValueError("Reason must be one of: spam, harassment, impersonation, other")
+        return cleaned
+
+    @field_validator("details")
+    @classmethod
+    def validate_details(cls, value: str) -> str:
+        cleaned = "".join(ch for ch in (value or "").strip() if ch.isprintable() or ch == "\n")
+        return cleaned[:300]
+
+
 class MarkSeenRequest(BaseModel):
     peer: str
 
@@ -618,6 +707,14 @@ class ConnectionManager:
             except Exception:
                 self.disconnect(username, websocket)
         return delivered
+
+    async def disconnect_all_for_user(self, username: str, reason: str = "Session revoked") -> None:
+        user_sockets = self.connections.pop(username, None)
+        if not user_sockets:
+            return
+        for websocket in list(user_sockets.keys()):
+            with suppress(Exception):
+                await websocket.close(code=1008, reason=reason)
 
 
 manager = ConnectionManager()
@@ -1102,7 +1199,7 @@ def logout_user(request: Request, authorization: Optional[str] = Header(default=
 
 
 @app.post("/api/auth/logout-all")
-def logout_all_sessions(
+async def logout_all_sessions(
     request: Request,
     background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
@@ -1119,6 +1216,7 @@ def logout_all_sessions(
         record_audit_event(conn, "logout_all", current_user, get_client_ip(request), "ok")
     finally:
         conn.close()
+    await manager.disconnect_all_for_user(current_user, "Signed out of all devices")
     background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {"status": "ok"}
 
@@ -1218,7 +1316,7 @@ def update_handle_or_display_name(
 
 
 @app.post("/api/profile/change-password")
-def change_password(
+async def change_password(
     request: Request,
     payload: ChangePasswordRequest,
     background_tasks: BackgroundTasks,
@@ -1270,12 +1368,13 @@ def change_password(
         record_audit_event(conn, "change_password", current_user, ip, "ok")
     finally:
         conn.close()
+    await manager.disconnect_all_for_user(current_user, "Password changed")
     background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {"status": "ok", "token": new_token, "fallback": fallback_cfg}
 
 
 @app.post("/api/profile/delete-account")
-def delete_own_account(
+async def delete_own_account(
     request: Request,
     payload: DeleteAccountRequest,
     background_tasks: BackgroundTasks,
@@ -1304,6 +1403,7 @@ def delete_own_account(
                 conn.execute("DELETE FROM google_accounts WHERE user_id = ?", (user_id,))
             if "google_sign_in" in existing_tables:
                 conn.execute("DELETE FROM google_sign_in WHERE link_user_id = ?", (user_id,))
+            conn.execute("DELETE FROM blocked_users WHERE blocker = ? OR blocked = ?", (current_user, current_user))
             conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
             conn.execute("DELETE FROM contacts WHERE owner = ? OR peer = ?", (current_user, current_user))
             conn.execute("DELETE FROM messages WHERE sender = ? OR recipient = ?", (current_user, current_user))
@@ -1312,6 +1412,7 @@ def delete_own_account(
         record_audit_event(conn, "delete_account", current_user, ip, "ok")
     finally:
         conn.close()
+    await manager.disconnect_all_for_user(current_user, "Account deleted")
     background_tasks.add_task(sync_directory_to_supabase_sync, get_db_connection)
     return {"status": "deleted", "username": current_user}
 
@@ -1341,6 +1442,8 @@ def add_contact_by_handle(
         peer_name = peer_row["username"]
         if peer_name == current_user:
             raise HTTPException(status_code=400, detail="You cannot add yourself")
+        if _is_blocked(conn, current_user, peer_name):
+            raise HTTPException(status_code=403, detail="Unable to add this user")
         with conn:
             conn.execute(
                 "INSERT OR IGNORE INTO contacts (owner, peer) VALUES (?, ?)",
@@ -1368,6 +1471,137 @@ def add_contact_by_handle(
     }
 
 
+@app.get("/api/contacts/blocked")
+def list_blocked_users(
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    rate_limiter.check("blocked_list", current_user, limit=60, window_seconds=60)
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT u.username, u.handle, u.display_name, u.avatar, b.created_at
+            FROM blocked_users b
+            JOIN users u ON u.username = b.blocked
+            WHERE b.blocker = ?
+            ORDER BY b.created_at DESC
+            """,
+            (current_user,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "blocked": [
+            {
+                "username": r["username"],
+                "handle": r["handle"] or r["username"],
+                "display_name": r["display_name"] or "",
+                "avatar": r["avatar"] or "",
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/contacts/block")
+def block_user(
+    request: Request,
+    payload: BlockUserRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("block_user", current_user, limit=30, window_seconds=300)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT username, handle FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (payload.username, payload.username),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        target = row["username"]
+        if target == current_user:
+            raise HTTPException(status_code=400, detail="You cannot block yourself")
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO blocked_users (blocker, blocked) VALUES (?, ?)",
+                (current_user, target),
+            )
+        record_audit_event(conn, "block_user", current_user, ip, "ok", f"target={target}")
+    finally:
+        conn.close()
+    return {"status": "blocked", "username": target, "handle": row["handle"] or target}
+
+
+@app.delete("/api/contacts/block/{username}")
+def unblock_user(
+    request: Request,
+    username: str,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("unblock_user", current_user, limit=30, window_seconds=300)
+    cleaned = normalize_handle(username)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Username required")
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT username FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (cleaned, cleaned),
+        ).fetchone()
+        target = row["username"] if row is not None else cleaned
+        with conn:
+            conn.execute(
+                "DELETE FROM blocked_users WHERE blocker = ? AND blocked = ?",
+                (current_user, target),
+            )
+        record_audit_event(conn, "unblock_user", current_user, ip, "ok", f"target={target}")
+    finally:
+        conn.close()
+    return {"status": "unblocked", "username": target}
+
+
+@app.post("/api/contacts/report")
+def report_user(
+    request: Request,
+    payload: ReportUserRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    current_user = require_auth_user(authorization)
+    ip = get_client_ip(request)
+    rate_limiter.check("report_user", current_user, limit=10, window_seconds=3600)
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT username FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(handle) = LOWER(?)",
+            (payload.username, payload.username),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        target = row["username"]
+        if target == current_user:
+            raise HTTPException(status_code=400, detail="You cannot report yourself")
+        with conn:
+            conn.execute(
+                "INSERT INTO user_reports (reporter, reported_user, reason, details) VALUES (?, ?, ?, ?)",
+                (current_user, target, payload.reason, payload.details),
+            )
+            if payload.also_block:
+                conn.execute(
+                    "INSERT OR IGNORE INTO blocked_users (blocker, blocked) VALUES (?, ?)",
+                    (current_user, target),
+                )
+        record_audit_event(conn, "report_user", current_user, ip, "ok", f"target={target} reason={payload.reason}")
+    finally:
+        conn.close()
+    return {"status": "reported", "username": target, "blocked": bool(payload.also_block)}
+
+
 @app.get("/api/users/search")
 def search_users(
     q: str = Query(default="", max_length=64),
@@ -1388,16 +1622,21 @@ def search_users(
                 OR u.username IN (SELECT recipient FROM messages WHERE sender = ?)
                 OR u.username IN (SELECT sender FROM messages WHERE recipient = ?)
               )
+              AND u.username NOT IN (
+                SELECT blocked FROM blocked_users WHERE blocker = ?
+                UNION
+                SELECT blocker FROM blocked_users WHERE blocked = ?
+              )
         """
         if query:
             rows = conn.execute(
                 base_sql + " AND (LOWER(u.username) LIKE ? OR LOWER(u.handle) LIKE ? OR LOWER(u.display_name) LIKE ?) ORDER BY u.handle ASC LIMIT 50",
-                (current_user, current_user, current_user, current_user, f"%{query}%", f"%{query}%", f"%{query}%"),
+                (current_user, current_user, current_user, current_user, current_user, current_user, f"%{query}%", f"%{query}%", f"%{query}%"),
             ).fetchall()
         else:
             rows = conn.execute(
                 base_sql + " ORDER BY u.created_at DESC LIMIT 50",
-                (current_user, current_user, current_user, current_user),
+                (current_user, current_user, current_user, current_user, current_user, current_user),
             ).fetchall()
     finally:
         conn.close()
@@ -1442,6 +1681,8 @@ def get_public_key(
         if row is None:
             raise HTTPException(status_code=404, detail=f"User '@{cleaned}' not found")
         target = row["username"]
+        if _is_blocked(conn, current_user, target):
+            raise HTTPException(status_code=403, detail="Conversation unavailable")
         if not _is_pair_authorized(conn, current_user, target):
             record_audit_event(
                 conn,
@@ -1528,6 +1769,8 @@ def get_message_history(
 
     conn = get_db_connection()
     try:
+        if _is_blocked(conn, u1, u2):
+            raise HTTPException(status_code=403, detail="Conversation unavailable")
         rows = conn.execute(
             """
             SELECT id, sender, recipient, ciphertext, iv, edited, is_media,
@@ -1597,6 +1840,8 @@ async def _store_and_dispatch_message(
             raise HTTPException(status_code=404, detail="Recipient not found")
         target_username = rec_row["username"]
 
+        if _is_blocked(conn, sender, target_username):
+            raise HTTPException(status_code=403, detail="Unable to deliver message — user blocked")
         if not _is_pair_authorized(conn, sender, target_username):
             raise HTTPException(status_code=403, detail="Add this user by @username before messaging")
         if not enforce_storage_limits(conn):
@@ -1900,7 +2145,8 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "delivered_ack":
-                msg_id = int(data.get("id", 0) or 0)
+                rate_limiter.check("ws_ack", cleaned_user, limit=240, window_seconds=60)
+                msg_id = _safe_int(data.get("id"))
                 if msg_id > 0:
                     sender_to_notify = None
                     now_str = None
@@ -1933,6 +2179,7 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "seen_ack":
+                rate_limiter.check("ws_ack", cleaned_user, limit=240, window_seconds=60)
                 peer = normalize_handle(str(data.get("peer", "")))
                 if peer:
                     conn = get_db_connection()
@@ -1948,7 +2195,8 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "react":
-                msg_id = int(data.get("id", 0) or 0)
+                rate_limiter.check("ws_react", cleaned_user, limit=120, window_seconds=60)
+                msg_id = _safe_int(data.get("id"))
                 emoji = str(data.get("emoji", "")).strip()
                 if msg_id > 0 and emoji and len(emoji) <= 16:
                     conn = get_db_connection()
@@ -1964,7 +2212,8 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "pin":
-                msg_id = int(data.get("id", 0) or 0)
+                rate_limiter.check("ws_pin", cleaned_user, limit=60, window_seconds=60)
+                msg_id = _safe_int(data.get("id"))
                 if msg_id > 0:
                     conn = get_db_connection()
                     try:
@@ -1979,16 +2228,23 @@ async def websocket_endpoint(
                 continue
 
             if data.get("type") == "typing":
+                rate_limiter.check("ws_typing", cleaned_user, limit=180, window_seconds=60)
                 peer = normalize_handle(str(data.get("recipient", "")))
                 if peer and peer != cleaned_user:
-                    await manager.send_personal_json(
-                        peer,
-                        {
-                            "type": "typing",
-                            "sender": cleaned_user,
-                            "is_typing": bool(data.get("is_typing", False)),
-                        },
-                    )
+                    conn = get_db_connection()
+                    try:
+                        blocked = _is_blocked(conn, cleaned_user, peer)
+                    finally:
+                        conn.close()
+                    if not blocked:
+                        await manager.send_personal_json(
+                            peer,
+                            {
+                                "type": "typing",
+                                "sender": cleaned_user,
+                                "is_typing": bool(data.get("is_typing", False)),
+                            },
+                        )
                 continue
 
             try:
@@ -2006,8 +2262,10 @@ async def websocket_endpoint(
                 await websocket.send_json({"type": "error", "detail": str(exc.detail)})
                 continue
     except WebSocketDisconnect:
-        manager.disconnect(cleaned_user, websocket)
+        pass
     except Exception:
+        pass
+    finally:
         manager.disconnect(cleaned_user, websocket)
 
 

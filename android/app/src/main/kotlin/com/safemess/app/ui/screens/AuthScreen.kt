@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.safemess.app.network.AuthResult
 import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.ui.SafeMessIcons
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,17 +72,33 @@ fun AuthScreen(
     onCompleteGoogleSignup: (String, String) -> Unit,
     onUnlockGoogleKeys: (String) -> Unit,
     onDismissGoogleFlow: () -> Unit,
+    onCheckUsername: suspend (String) -> Pair<Boolean, String?> = { true to null },
     modifier: Modifier = Modifier
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var isCreateMode by rememberSaveable { mutableStateOf(false) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var showServerDialog by rememberSaveable { mutableStateOf(false) }
     var showGoogleSignIn by remember { mutableStateOf(false) }
+    var usernameHint by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
     LaunchedEffect(serverUrl) {
         showGoogleSignIn = false
         showGoogleSignIn = googleSignInEnabled(serverUrl)
+    }
+    LaunchedEffect(isCreateMode, username, serverUrl) {
+        if (!isCreateMode) {
+            usernameHint = null
+            return@LaunchedEffect
+        }
+        val cleaned = username.trim().removePrefix("@").lowercase()
+        if (cleaned.isEmpty()) {
+            usernameHint = null
+            return@LaunchedEffect
+        }
+        delay(350)
+        usernameHint = onCheckUsername(cleaned)
     }
     val focusManager = LocalFocusManager.current
 
@@ -170,6 +187,16 @@ fun AuthScreen(
                     label = { Text("@username (3-30 chars: a-z, 0-9, ., _)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    supportingText = if (isCreateMode && usernameHint != null) {
+                        {
+                            val (ok, reason) = usernameHint!!
+                            val cleaned = username.trim().removePrefix("@").lowercase()
+                            Text(
+                                text = if (ok) "@$cleaned is available" else (reason ?: "Username unavailable"),
+                                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else null,
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Next,
                         keyboardType = KeyboardType.Text
@@ -234,21 +261,30 @@ fun AuthScreen(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                TextButton(onClick = { showServerDialog = true }) {
-                    Icon(
-                        imageVector = SafeMessIcons.Settings,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                TextButton(onClick = { showAdvanced = !showAdvanced }) {
                     Text(
-                        text = "Server settings",
-                        style = MaterialTheme.typography.labelMedium
+                        text = if (showAdvanced) "Hide advanced settings" else "Advanced",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (showAdvanced) {
+                    TextButton(onClick = { showServerDialog = true }) {
+                        Icon(
+                            imageVector = SafeMessIcons.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Self-hosted server URL",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
         }
@@ -259,6 +295,16 @@ fun AuthScreen(
             mutableStateOf(pendingGoogleSignup.suggestedUsername)
         }
         var backupPassword by remember(pendingGoogleSignup.ticket) { mutableStateOf("") }
+        var googleUsernameHint by remember(pendingGoogleSignup.ticket) { mutableStateOf<Pair<Boolean, String?>?>(null) }
+        LaunchedEffect(newUsername, serverUrl) {
+            val cleaned = newUsername.trim().removePrefix("@").lowercase()
+            if (cleaned.isEmpty()) {
+                googleUsernameHint = null
+                return@LaunchedEffect
+            }
+            delay(350)
+            googleUsernameHint = onCheckUsername(cleaned)
+        }
         AlertDialog(
             onDismissRequest = { if (!isBusy) onDismissGoogleFlow() },
             title = { Text("Complete Google sign-up") },
@@ -274,6 +320,15 @@ fun AuthScreen(
                         onValueChange = { newUsername = it },
                         singleLine = true,
                         label = { Text("@username") },
+                        supportingText = googleUsernameHint?.let { (ok, reason) ->
+                            {
+                                val cleaned = newUsername.trim().removePrefix("@").lowercase()
+                                Text(
+                                    text = if (ok) "@$cleaned is available" else (reason ?: "Username unavailable"),
+                                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )

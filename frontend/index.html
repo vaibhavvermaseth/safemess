@@ -21,6 +21,7 @@
         <div class="field">
           <label for="usernameInput">@username</label>
           <input id="usernameInput" type="text" placeholder="lowercase a-z, 0-9, . or _" autocomplete="username" />
+          <div id="usernameAvailHint" class="muted-small hidden" style="margin-top:4px;"></div>
         </div>
         <div class="field">
           <label for="passwordInput">Password</label>
@@ -52,6 +53,7 @@
           <div id="googleFlowUsernameWrap" class="field">
             <label for="googleFlowUsername">@username</label>
             <input id="googleFlowUsername" type="text" placeholder="e.g. alex.dev" autocomplete="username" />
+            <div id="googleUsernameHint" class="muted-small hidden" style="margin-top:4px;"></div>
           </div>
           <div class="field">
             <label for="googleFlowPassword">Encryption Backup Password</label>
@@ -256,6 +258,8 @@
           <input id="darkModeToggle" type="checkbox" />
         </label>
         <a href="/privacy" target="_blank" rel="noopener noreferrer" class="drawer-action-btn" style="text-decoration:none;text-align:center;">Privacy Policy</a>
+        <button id="blockPeerBtn" type="button" class="drawer-action-btn hidden" style="color:var(--danger);margin-top:6px;">Block User</button>
+        <button id="reportPeerBtn" type="button" class="drawer-action-btn hidden" style="color:var(--danger);margin-top:6px;">Report User</button>
       </div>
     </aside>
   </div>
@@ -275,9 +279,15 @@
         <div class="drawer-section-label">Profile &amp; @username</div>
         <form id="handleProfileForm" class="auth-stack">
           <input id="handleEditInput" type="text" placeholder="@username (3–30 chars: a-z, 0-9, . or _)" autocomplete="off" />
+          <div id="handleEditHint" class="muted-small hidden"></div>
           <input id="displayNameEditInput" type="text" placeholder="Display Name (optional)" autocomplete="off" />
           <button type="submit" class="btn-secondary">Save Profile</button>
         </form>
+        <div class="modal-divider"></div>
+        <div class="drawer-section-label">Blocked Users</div>
+        <div id="blockedUsersList" class="auth-stack" style="margin-bottom:8px;">
+          <p class="muted-small">No blocked users.</p>
+        </div>
         <div class="modal-divider"></div>
         <div class="drawer-section-label">Change Password</div>
         <form id="changePasswordForm" class="auth-stack">

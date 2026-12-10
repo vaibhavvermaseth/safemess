@@ -43,10 +43,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -329,6 +331,8 @@ fun AccountSecuritySheet(
     onSaveServerUrl: (String) -> Unit,
     onLinkGoogle: () -> Unit,
     onUnlinkGoogle: () -> Unit,
+    onCheckUsername: suspend (String) -> Pair<Boolean, String?> = { true to null },
+    onUnblockUser: (String) -> Unit = {},
     onLogoutAll: () -> Unit,
     onDeleteAccount: (String) -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -342,7 +346,18 @@ fun AccountSecuritySheet(
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deletePwDraft by remember { mutableStateOf("") }
+    var handleHint by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
     val colors = LocalMessengerColors.current
+    val ownHandle = state.myHandle.ifBlank { state.username }
+    LaunchedEffect(handleDraft, ownHandle, state.serverUrl) {
+        val cleaned = handleDraft.trim().removePrefix("@").lowercase()
+        if (cleaned.isEmpty() || cleaned == ownHandle.lowercase()) {
+            handleHint = null
+            return@LaunchedEffect
+        }
+        delay(350)
+        handleHint = onCheckUsername(cleaned)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -364,12 +379,12 @@ fun AccountSecuritySheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            val ownHandle = state.myHandle.ifBlank { state.username }
+            val ownHandleVal = state.myHandle.ifBlank { state.username }
             SheetDetailRow(
                 label = "Your @username",
-                value = if (ownHandle.isNotBlank()) "@$ownHandle" else "—",
+                value = if (ownHandleVal.isNotBlank()) "@$ownHandleVal" else "—",
                 monospaceValue = true,
-                onCopy = if (ownHandle.isNotBlank()) onCopyHandle else null
+                onCopy = if (ownHandleVal.isNotBlank()) onCopyHandle else null
             )
             SheetDetailRow(
                 label = "Public key fingerprint",
@@ -387,6 +402,15 @@ fun AccountSecuritySheet(
                 onValueChange = { handleDraft = it },
                 label = { Text("@username handle") },
                 singleLine = true,
+                supportingText = handleHint?.let { (ok, reason) ->
+                    {
+                        val cleaned = handleDraft.trim().removePrefix("@").lowercase()
+                        Text(
+                            text = if (ok) "@$cleaned is available" else (reason ?: "Username unavailable"),
+                            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -450,6 +474,38 @@ fun AccountSecuritySheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Save server")
+                }
+            }
+
+            if (state.blockedUsers.isNotEmpty()) {
+                HorizontalDivider(color = colors.hairlineDivider)
+                Text(
+                    text = "Blocked users (${state.blockedUsers.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                state.blockedUsers.forEach { blocked ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = blocked.displayName.ifBlank { "@${blocked.username}" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "@${blocked.username}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onUnblockUser(blocked.username) }) {
+                            Text("Unblock")
+                        }
+                    }
                 }
             }
 

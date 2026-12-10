@@ -41,8 +41,9 @@ VALID_CT = base64.b64encode(b"\x44" * 32).decode()
 def clean_env():
     rate_limiter.reset()
     db_file = Path(os.environ["SAFEMESS_DB_PATH"])
-    if db_file.exists():
-        db_file.unlink()
+    for p in (db_file, Path(str(db_file) + "-wal"), Path(str(db_file) + "-shm")):
+        if p.exists():
+            p.unlink()
     app_main.init_db()
     yield
     rate_limiter.reset()
@@ -303,3 +304,95 @@ def test_account_deletion_erases_all_user_data(client: TestClient):
     assert conn.execute("SELECT COUNT(*) FROM messages WHERE sender = 'delete.alice' OR recipient = 'delete.alice'").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM contacts WHERE owner = 'delete.alice' OR peer = 'delete.alice'").fetchone()[0] == 0
     conn.close()
+
+
+def test_block_unblock_and_report_enforcement(client: TestClient):
+    alice = _register(client, "block.alice").json()
+    bob = _register(client, "block.bob", pk=VALID_PK_2).json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+    h_bob = {"Authorization": f"Bearer {bob['token']}"}
+
+    # Initial add succeeds
+    assert client.post("/api/contacts/add", headers=h_alice, json={"username": "block.bob"}).status_code == 200
+    assert client.post("/api/contacts/add", headers=h_bob, json={"username": "block.alice"}).status_code == 200
+
+    # Self-block rejected
+    assert client.post("/api/contacts/block", headers=h_alice, json={"username": "block.alice"}).status_code == 400
+
+    # Alice blocks Bob
+    blk = client.post("/api/contacts/block", headers=h_alice, json={"username": "block.bob"})
+    assert blk.status_code == 200
+    assert blk.json()["status"] == "blocked"
+
+    blocked_list = client.get("/api/contacts/blocked", headers=h_alice).json()["blocked"]
+    assert [u["username"] for u in blocked_list] == ["block.bob"]
+
+    # Blocked peer hidden from search and forbidden across keys/contacts/messages
+    search_hits = client.get("/api/users/search", headers=h_alice, params={"q": "block.bob"}).json()["users"]
+    assert search_hits == []
+    assert client.get("/api/users/block.alice/public-key", headers=h_bob).status_code == 403
+    assert client.post("/api/contacts/add", headers=h_bob, json={"username": "block.alice"}).status_code == 403
+    assert client.post(
+        "/api/messages/send",
+        headers=h_bob,
+        json={"recipient": "block.alice", "ciphertext": VALID_CT, "iv": VALID_IV, "is_media": False},
+    ).status_code == 403
+    assert client.post(
+        "/api/messages/send",
+        headers=h_alice,
+        json={"recipient": "block.bob", "ciphertext": VALID_CT, "iv": VALID_IV, "is_media": False},
+    ).status_code == 403
+    assert client.get("/api/messages/block.alice/block.bob", headers=h_bob).status_code == 403
+
+    # Bob unblocking Alice fails because Alice owns the block, Alice unblocking restores chat
+    assert client.delete("/api/contacts/block/block.alice", headers=h_bob).status_code == 200
+    assert client.get("/api/users/block.alice/public-key", headers=h_bob).status_code == 403
+    assert client.delete("/api/contacts/block/block.bob", headers=h_alice).status_code == 200
+    assert client.get("/api/contacts/blocked", headers=h_alice).json()["blocked"] == []
+    assert client.get("/api/users/block.alice/public-key", headers=h_bob).status_code == 200
+
+    # Report validation & also_block=True
+    assert client.post(
+        "/api/contacts/report",
+        headers=h_alice,
+        json={"username": "block.alice", "reason": "spam", "details": "self", "also_block": False},
+    ).status_code == 400
+    assert client.post(
+        "/api/contacts/report",
+        headers=h_alice,
+        json={"username": "block.bob", "reason": "not_valid_reason", "details": "x", "also_block": False},
+    ).status_code == 422
+
+    rep = client.post(
+        "/api/contacts/report",
+        headers=h_alice,
+        json={"username": "block.bob", "reason": "harassment", "details": "Abusive messages", "also_block": True},
+    )
+    assert rep.status_code == 200
+    assert rep.json()["blocked"] is True
+    assert client.get("/api/users/block.alice/public-key", headers=h_bob).status_code == 403
+
+
+def test_ws_malformed_id_and_logout_all_disconnects_ws(client: TestClient):
+    alice = _register(client, "ws.alice").json()
+    h_alice = {"Authorization": f"Bearer {alice['token']}"}
+
+    # Verify WAL journal mode is active
+    conn = app_main.get_db_connection()
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    conn.close()
+    assert str(mode).lower() == "wal"
+
+    with client.websocket_connect(f"/ws/ws.alice?token={alice['token']}") as ws:
+        # Malformed non-numeric id should NOT crash the WebSocket handler
+        ws.send_json({"type": "delivered_ack", "id": "not-a-number"})
+        ws.send_json({"type": "pin", "id": None})
+        ws.send_json({"type": "ping"})
+        pong = ws.receive_json()
+        assert pong["type"] == "pong"
+
+        # logout-all revokes token and actively kicks connected sockets
+        res = client.post("/api/auth/logout-all", headers=h_alice)
+        assert res.status_code == 200
+        with pytest.raises(Exception):
+            ws.receive_text()

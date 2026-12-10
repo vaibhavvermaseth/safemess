@@ -124,6 +124,8 @@ fun ChatScreen(
     onInspectInfo: (ChatBubble) -> Unit,
     onThreadSearchChange: (String) -> Unit,
     onTypingChange: (Boolean) -> Unit,
+    onBlockUser: () -> Unit = {},
+    onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMessengerColors.current
@@ -794,6 +796,8 @@ fun ChatScreen(
             peerFingerprint = state.peerFingerprint,
             isOnline = peerOnline,
             onSearchInChat = { searchOpen = true },
+            onBlockUser = onBlockUser,
+            onReportUser = onReportUser,
             onDismiss = { showSecuritySheet = false }
         )
     }

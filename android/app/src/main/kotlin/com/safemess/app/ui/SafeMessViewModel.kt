@@ -35,6 +35,7 @@ import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.ApiHttpException
 import com.safemess.app.network.AppVersionInfo
 import com.safemess.app.network.AuthResult
+import com.safemess.app.network.BlockedUser
 import com.safemess.app.network.FallbackConfig
 import com.safemess.app.network.GoogleAuthOutcome
 import com.safemess.app.network.GooglePollStep
@@ -132,6 +133,7 @@ data class SafeMessUiState(
     val hasSharedSecret: Boolean = false,
     val searchQuery: String = "",
     val users: List<UserSummary> = emptyList(),
+    val blockedUsers: List<BlockedUser> = emptyList(),
     val chatPreviews: Map<String, ChatPreview> = emptyMap(),
     val messages: List<ChatBubble> = emptyList(),
     val editingMessageId: Long? = null,
@@ -626,6 +628,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         refreshGoogleLinkStatus()
         connectWs(serverUrl, result.username, result.token)
         refreshUsers(silent = true)
+        refreshBlockedUsers(silent = true)
     }
 
     fun consumePendingOAuthBrowserUrl() {
@@ -994,18 +997,29 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val dataUrl = withContext(Dispatchers.IO) {
-                    val input = getApplication<Application>().contentResolver.openInputStream(uri)
+                    val rawBytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IllegalStateException("Cannot read selected image")
-                    val original = input.use { BitmapFactory.decodeStream(it) }
+                    if (rawBytes.size > 10 * 1024 * 1024) {
+                        throw IllegalStateException("Avatar image is too large (max 10 MB)")
+                    }
+                    val original = decodeSampledBitmap(rawBytes, 256, 256)
                         ?: throw IllegalStateException("Invalid image file")
-                    val size = minOf(original.width, original.height)
-                    val x = (original.width - size) / 2
-                    val y = (original.height - size) / 2
-                    val square = Bitmap.createBitmap(original, x, y, size, size)
-                    val scaled = Bitmap.createScaledBitmap(square, 128, 128, true)
-                    val out = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                    "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    var square: Bitmap? = null
+                    var scaled: Bitmap? = null
+                    try {
+                        val size = minOf(original.width, original.height)
+                        val x = (original.width - size) / 2
+                        val y = (original.height - size) / 2
+                        square = Bitmap.createBitmap(original, x, y, size, size)
+                        scaled = Bitmap.createScaledBitmap(square, 128, 128, true)
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    } finally {
+                        if (scaled != null && scaled !== square && !scaled.isRecycled) scaled.recycle()
+                        if (square != null && square !== original && !square.isRecycled) square.recycle()
+                        if (!original.isRecycled) original.recycle()
+                    }
                 }
                 api.updateAvatar(state.serverUrl, authToken, dataUrl)
                 _uiState.update {
@@ -1087,6 +1101,113 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 setError(e.message ?: "Could not update profile")
             }
         }
+    }
+
+    suspend fun checkUsernameAvailability(username: String): Pair<Boolean, String?> {
+        val cleaned = normalizeHandle(username)
+        if (!isValidHandle(cleaned)) {
+            return false to "3-30 chars: a-z, 0-9, . or _; cannot start/end with . or have .."
+        }
+        return runCatching {
+            api.checkUsernameAvailability(_uiState.value.serverUrl, cleaned)
+        }.getOrElse { false to "Check unavailable offline" }
+    }
+
+    fun refreshBlockedUsers(silent: Boolean = false) {
+        if (authToken.isBlank()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            runCatching {
+                api.getBlockedUsers(state.serverUrl, authToken)
+            }.onSuccess { list ->
+                _uiState.update { it.copy(blockedUsers = list) }
+            }.onFailure { err ->
+                if (!silent) setError(err.message ?: "Could not load blocked users")
+            }
+        }
+    }
+
+    fun blockPeer(peerUsername: String) {
+        val cleaned = peerUsername.trim().lowercase()
+        if (authToken.isBlank() || cleaned.isBlank()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.blockUser(state.serverUrl, authToken, cleaned)
+                if (_uiState.value.screen == AppScreen.CHAT && _uiState.value.peerUsername.equals(cleaned, ignoreCase = true)) {
+                    backToPeople()
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        users = cur.users.filterNot { it.username.equals(cleaned, ignoreCase = true) },
+                        chatPreviews = cur.chatPreviews.filterKeys { !it.equals(cleaned, ignoreCase = true) },
+                        statusMessage = "Blocked @$cleaned",
+                        isError = false
+                    )
+                }
+                refreshBlockedUsers(silent = true)
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to block @$cleaned")
+            }
+        }
+    }
+
+    fun unblockPeer(peerUsername: String) {
+        val cleaned = peerUsername.trim().lowercase()
+        if (authToken.isBlank() || cleaned.isBlank()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.unblockUser(state.serverUrl, authToken, cleaned)
+                _uiState.update { cur ->
+                    cur.copy(
+                        blockedUsers = cur.blockedUsers.filterNot { it.username.equals(cleaned, ignoreCase = true) },
+                        statusMessage = "Unblocked @$cleaned",
+                        isError = false
+                    )
+                }
+                refreshUsers(silent = true)
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to unblock @$cleaned")
+            }
+        }
+    }
+
+    fun reportPeer(peerUsername: String, reason: String, details: String, alsoBlock: Boolean) {
+        val cleaned = peerUsername.trim().lowercase()
+        if (authToken.isBlank() || cleaned.isBlank()) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                val wasBlocked = api.reportUser(state.serverUrl, authToken, cleaned, reason, details, alsoBlock)
+                if (wasBlocked && _uiState.value.screen == AppScreen.CHAT && _uiState.value.peerUsername.equals(cleaned, ignoreCase = true)) {
+                    backToPeople()
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        users = if (wasBlocked) cur.users.filterNot { it.username.equals(cleaned, ignoreCase = true) } else cur.users,
+                        chatPreviews = if (wasBlocked) cur.chatPreviews.filterKeys { !it.equals(cleaned, ignoreCase = true) } else cur.chatPreviews,
+                        statusMessage = if (wasBlocked) "Report submitted & @$cleaned blocked." else "Report submitted. Thank you for helping keep safeMess safe.",
+                        isError = false
+                    )
+                }
+                if (wasBlocked) refreshBlockedUsers(silent = true)
+            } catch (e: Exception) {
+                setError(e.message ?: "Failed to submit report")
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(rawBytes: ByteArray, reqWidth: Int, reqHeight: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var inSampleSize = 1
+        while (bounds.outHeight / (inSampleSize * 2) >= reqHeight && bounds.outWidth / (inSampleSize * 2) >= reqWidth) {
+            inSampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        return BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
     }
 
     fun logoutAllSessions() {
@@ -2213,16 +2334,27 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         throw IllegalStateException("File too large (max 5 MB)")
                     }
                     if (isImage) {
-                        val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-                            ?: throw IllegalStateException("Invalid image")
                         val maxDim = 1280
-                        val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
-                            val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
-                            Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true)
-                        } else bmp
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                        Triple("image/jpeg", out.size().toLong(), Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                        val bmp = decodeSampledBitmap(rawBytes, maxDim, maxDim)
+                            ?: throw IllegalStateException("Invalid image")
+                        var scaled: Bitmap? = null
+                        try {
+                            scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
+                                val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
+                                Bitmap.createScaledBitmap(
+                                    bmp,
+                                    (bmp.width * ratio).toInt().coerceAtLeast(1),
+                                    (bmp.height * ratio).toInt().coerceAtLeast(1),
+                                    true
+                                )
+                            } else bmp
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                            Triple("image/jpeg", out.size().toLong(), Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                        } finally {
+                            if (scaled != null && scaled !== bmp && !scaled.isRecycled) scaled.recycle()
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
                     } else {
                         Triple(mimeRaw, rawBytes.size.toLong(), Base64.encodeToString(rawBytes, Base64.NO_WRAP))
                     }
@@ -2629,6 +2761,10 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        googlePollJob?.cancel()
+        googlePollJob = null
+        googlePollWakeup?.complete(Unit)
+        googlePollWakeup = null
         networkCallback?.let { cb ->
             runCatching {
                 val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

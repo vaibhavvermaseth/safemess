@@ -206,6 +206,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                             scope.launch { drawerState.close() }
                         },
                         onOpenAccountSecurity = {
+                            vm.refreshBlockedUsers(silent = true)
                             showAccountSecuritySheet = true
                             scope.launch { drawerState.close() }
                         },
@@ -342,7 +343,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onGoogleSignIn = vm::startGoogleAuth,
                                 onCompleteGoogleSignup = vm::completeGoogleSignup,
                                 onUnlockGoogleKeys = vm::unlockGoogleKeys,
-                                onDismissGoogleFlow = vm::dismissPendingGoogleFlow
+                                onDismissGoogleFlow = vm::dismissPendingGoogleFlow,
+                                onCheckUsername = vm::checkUsernameAvailability
                             )
 
                             AppScreen.PEOPLE -> ChatsScreen(
@@ -371,7 +373,11 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                                 onCancelReply = vm::cancelReply,
                                 onInspectInfo = vm::inspectMessageInfo,
                                 onThreadSearchChange = vm::updateThreadSearch,
-                                onTypingChange = vm::notifyTyping
+                                onTypingChange = vm::notifyTyping,
+                                onBlockUser = { vm.blockPeer(state.peerUsername) },
+                                onReportUser = { reason, details, alsoBlock ->
+                                    vm.reportPeer(state.peerUsername, reason, details, alsoBlock)
+                                }
                             )
                         }
                     }
@@ -386,6 +392,8 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 onSaveServerUrl = vm::updateServerUrl,
                 onLinkGoogle = vm::linkGoogleAccount,
                 onUnlinkGoogle = vm::unlinkGoogleAccount,
+                onCheckUsername = vm::checkUsernameAvailability,
+                onUnblockUser = vm::unblockPeer,
                 onLogoutAll = {
                     vm.logoutAllSessions()
                     showAccountSecuritySheet = false

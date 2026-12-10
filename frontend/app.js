@@ -44,6 +44,7 @@
     fallbackConfig: null,
     supabaseWs: null,
     supabaseHeartbeatTimer: null,
+    supabaseReconnectTimer: null,
     instaboxProbeTimer: null,
     pendingGoogleFlow: null,
   };
@@ -54,6 +55,7 @@
   const workspaceView = document.getElementById("workspaceView");
   const authForm = document.getElementById("authForm");
   const usernameInput = document.getElementById("usernameInput");
+  const usernameAvailHint = document.getElementById("usernameAvailHint");
   const passwordInput = document.getElementById("passwordInput");
   const registerBtn = document.getElementById("registerBtn");
 
@@ -116,6 +118,8 @@
   const derivedSecretStatusEl = document.getElementById("derivedSecretStatusEl");
   const notificationsToggle = document.getElementById("notificationsToggle");
   const darkModeToggle = document.getElementById("darkModeToggle");
+  const blockPeerBtn = document.getElementById("blockPeerBtn");
+  const reportPeerBtn = document.getElementById("reportPeerBtn");
 
   const settingsBackdrop = document.getElementById("settingsBackdrop");
   const closeSettingsBtn = document.getElementById("closeSettingsBtn");
@@ -125,6 +129,8 @@
   const shareLinkBtn = document.getElementById("shareLinkBtn");
   const handleProfileForm = document.getElementById("handleProfileForm");
   const handleEditInput = document.getElementById("handleEditInput");
+  const handleEditHint = document.getElementById("handleEditHint");
+  const blockedUsersList = document.getElementById("blockedUsersList");
   const displayNameEditInput = document.getElementById("displayNameEditInput");
   const changePasswordForm = document.getElementById("changePasswordForm");
   const currentPwInput = document.getElementById("currentPwInput");
@@ -143,6 +149,7 @@
   const googleFlowForm = document.getElementById("googleFlowForm");
   const googleFlowUsernameWrap = document.getElementById("googleFlowUsernameWrap");
   const googleFlowUsername = document.getElementById("googleFlowUsername");
+  const googleUsernameHint = document.getElementById("googleUsernameHint");
   const googleFlowPassword = document.getElementById("googleFlowPassword");
   const googleFlowSubmitBtn = document.getElementById("googleFlowSubmitBtn");
 
@@ -1489,6 +1496,16 @@
         headers: { Authorization: `Bearer ${oldToken}` },
       }).catch(() => {});
     }
+    clearInterval(wsPingTimer);
+    wsPingTimer = null;
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+    clearTimeout(wsUnreachableTimer);
+    wsUnreachableTimer = null;
+    clearTimeout(state.typingTimer);
+    clearTimeout(state.peerTypingTimer);
+    clearTimeout(state.searchTimer);
+    stopSupabaseFallback();
     if (state.ws) {
       state.ws.onclose = null;
       state.ws.close(1000, "Logout");
@@ -1505,6 +1522,15 @@
     state.messages = [];
     state.keyPair = null;
     state.sharedSecretKey = null;
+    if (blockPeerBtn) blockPeerBtn.classList.add("hidden");
+    if (reportPeerBtn) reportPeerBtn.classList.add("hidden");
+    if (blockedUsersList) {
+      blockedUsersList.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "muted-small";
+      p.textContent = "No blocked users.";
+      blockedUsersList.appendChild(p);
+    }
     cancelEditing();
     cancelReply();
     passwordInput.value = "";
@@ -1622,6 +1648,8 @@
   function stopSupabaseFallback() {
     clearInterval(state.supabaseHeartbeatTimer);
     state.supabaseHeartbeatTimer = null;
+    clearTimeout(state.supabaseReconnectTimer);
+    state.supabaseReconnectTimer = null;
     clearInterval(state.instaboxProbeTimer);
     state.instaboxProbeTimer = null;
     if (state.supabaseWs) {
@@ -1734,8 +1762,11 @@
 
     rws.onclose = () => {
       clearInterval(state.supabaseHeartbeatTimer);
+      state.supabaseHeartbeatTimer = null;
       if (state.supabaseWs === rws && state.transportMode === "supabase" && state.token) {
-        setTimeout(() => {
+        clearTimeout(state.supabaseReconnectTimer);
+        state.supabaseReconnectTimer = setTimeout(() => {
+          state.supabaseReconnectTimer = null;
           if (state.transportMode === "supabase" && state.token) startSupabaseFallback();
         }, 3000);
       }
@@ -2024,6 +2055,8 @@
         messageInput.disabled = false;
         messageInput.placeholder = `Message ${state.recipient}...`;
         sendBtn.disabled = false;
+        if (blockPeerBtn) blockPeerBtn.classList.remove("hidden");
+        if (reportPeerBtn) reportPeerBtn.classList.remove("hidden");
         sidebarPane.classList.add("mobile-hidden");
         updateDebugCryptoPanel();
         renderMessages();
@@ -2613,8 +2646,166 @@
     if (window.innerWidth > 960) rightDrawer.classList.add("hidden");
   });
 
-  openSettingsBtn.addEventListener("click", () => settingsBackdrop.classList.remove("hidden"));
-  railAvatarBtn.addEventListener("click", () => settingsBackdrop.classList.remove("hidden"));
+  async function loadBlockedUsers() {
+    if (!state.token || !blockedUsersList) return;
+    try {
+      const res = await fetch(`${state.backendUrl}/api/contacts/blocked`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.blocked || [];
+      blockedUsersList.innerHTML = "";
+      if (!list.length) {
+        const p = document.createElement("p");
+        p.className = "muted-small";
+        p.textContent = "No blocked users.";
+        blockedUsersList.appendChild(p);
+        return;
+      }
+      for (const u of list) {
+        const row = document.createElement("div");
+        row.className = "info-row";
+        row.style.display = "flex";
+        row.style.justifyContent = "space-between";
+        row.style.alignItems = "center";
+        const span = document.createElement("span");
+        span.textContent = `@${u.handle || u.username}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        btn.style.padding = "4px 10px";
+        btn.textContent = "Unblock";
+        btn.addEventListener("click", async () => {
+          await fetch(`${state.backendUrl}/api/contacts/block/${encodeURIComponent(u.username)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${state.token}` },
+          });
+          await loadBlockedUsers();
+          await searchUsers();
+          showToast(`Unblocked @${u.handle || u.username}`);
+        });
+        row.append(span, btn);
+        blockedUsersList.appendChild(row);
+      }
+    } catch {}
+  }
+
+  function bindHandleCheck(inputEl, hintEl, ownGetter) {
+    if (!inputEl || !hintEl) return;
+    let timer = null;
+    inputEl.addEventListener("input", () => {
+      clearTimeout(timer);
+      const norm = normalizeHandle(inputEl.value);
+      if (!norm) {
+        hintEl.classList.add("hidden");
+        hintEl.textContent = "";
+        return;
+      }
+      if (!isValidHandle(norm)) {
+        hintEl.classList.remove("hidden");
+        hintEl.style.color = "var(--danger)";
+        hintEl.textContent = "Use 3-30 lowercase chars (a-z, 0-9, . or _), no consecutive dots.";
+        return;
+      }
+      if (ownGetter && norm === ownGetter()) {
+        hintEl.classList.remove("hidden");
+        hintEl.style.color = "var(--accent)";
+        hintEl.textContent = `Current handle: @${norm}`;
+        return;
+      }
+      timer = setTimeout(async () => {
+        try {
+          const res = await fetch(`${state.backendUrl}/api/users/check-username?username=${encodeURIComponent(norm)}`);
+          const d = await res.json().catch(() => null);
+          if (!d) return;
+          hintEl.classList.remove("hidden");
+          if (d.valid && d.available) {
+            hintEl.style.color = "var(--accent)";
+            hintEl.textContent = `@${d.handle} is available for sign-up`;
+          } else {
+            hintEl.style.color = "var(--muted, #71717a)";
+            hintEl.textContent = d.reason || `@${d.handle} is unavailable`;
+          }
+        } catch {}
+      }, 350);
+    });
+  }
+
+  bindHandleCheck(usernameInput, usernameAvailHint, null);
+  bindHandleCheck(googleFlowUsername, googleUsernameHint, null);
+  bindHandleCheck(handleEditInput, handleEditHint, () => (state.handle || state.username).toLowerCase());
+
+  if (blockPeerBtn) {
+    blockPeerBtn.addEventListener("click", async () => {
+      const peer = state.recipient;
+      if (!peer || !state.token) return;
+      if (!window.confirm(`Block @${peer}? They won't be able to message or contact you.`)) return;
+      try {
+        const res = await fetch(`${state.backendUrl}/api/contacts/block`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ username: peer }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Could not block user");
+        state.recipient = "";
+        state.messages = [];
+        state.sharedSecretKey = null;
+        renderMessages();
+        blockPeerBtn.classList.add("hidden");
+        reportPeerBtn?.classList.add("hidden");
+        activePeerLabel.textContent = "Select a conversation";
+        peerSubStatus.textContent = "Choose someone from the sidebar";
+        await loadBlockedUsers();
+        await searchUsers();
+        showToast(`Blocked @${peer}`);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+  }
+
+  if (reportPeerBtn) {
+    reportPeerBtn.addEventListener("click", async () => {
+      const peer = state.recipient;
+      if (!peer || !state.token) return;
+      const reasonInput = window.prompt(
+        `Report @${peer} — type one reason: spam, harassment, impersonation, or other`,
+        "spam"
+      );
+      if (!reasonInput) return;
+      const reason = ["spam", "harassment", "impersonation", "other"].includes(reasonInput.trim().toLowerCase())
+        ? reasonInput.trim().toLowerCase()
+        : "other";
+      const alsoBlock = window.confirm(`Also block @${peer}?`);
+      try {
+        const res = await fetch(`${state.backendUrl}/api/contacts/report`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+          body: JSON.stringify({ username: peer, reason, also_block: alsoBlock }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Could not submit report");
+        if (alsoBlock) {
+          state.recipient = "";
+          state.messages = [];
+          state.sharedSecretKey = null;
+          renderMessages();
+          blockPeerBtn?.classList.add("hidden");
+          reportPeerBtn.classList.add("hidden");
+          await loadBlockedUsers();
+          await searchUsers();
+        }
+        showToast(`Report submitted for @${peer}`);
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    });
+  }
+
+  openSettingsBtn.addEventListener("click", () => { loadBlockedUsers(); settingsBackdrop.classList.remove("hidden"); });
+  railAvatarBtn.addEventListener("click", () => { loadBlockedUsers(); settingsBackdrop.classList.remove("hidden"); });
   closeSettingsBtn.addEventListener("click", () => settingsBackdrop.classList.add("hidden"));
   settingsBackdrop.addEventListener("click", (e) => { if (e.target === settingsBackdrop) settingsBackdrop.classList.add("hidden"); });
   changeAvatarBtn.addEventListener("click", () => avatarFileInput.click());
@@ -2782,6 +2973,7 @@
       setAuthenticatedUI(true);
       updateDebugCryptoPanel();
       refreshGoogleLinkStatus();
+      loadBlockedUsers();
       connectWebSocket(state.backendUrl, state.username, state.token);
       await searchUsers();
     } catch {

@@ -35,7 +35,7 @@ safeMess/
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts & security audit logs
 │   ├── google_auth.py       # Supabase Google OAuth PKCE & Android deep-link handler
 │   ├── fallback_sync.py     # ES256 fallback relay tokens, sync & drain loop
-│   ├── test_security.py     # Pytest OWASP API security test suite (8 tests)
+│   ├── test_security.py     # Pytest OWASP API security test suite (10 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Standalone web chat UI + slide-out drawer
@@ -123,6 +123,7 @@ Open **`http://127.0.0.1:8001`**. Full engineering documentation lives in [docs/
 - `POST /api/login` — Rate-limited login returning expiring session `token`, encrypted key backup, and `fallback`
 - `GET /api/auth/me` & `POST /api/auth/logout-all` — Validate session or revoke all devices via `token_version`
 - `POST /api/contacts/add` & `GET /api/users/search?q=` — Add mutual contacts by `@username` and search
+- `GET /api/contacts/blocked`, `POST /api/contacts/block`, `DELETE /api/contacts/block/{username}`, & `POST /api/contacts/report` — Play UGC block & abuse reporting controls
 - `GET /api/users/{username}/public-key` — Fetch peer SPKI public key & avatar (requires auth + mutual contact)
 - `GET /api/messages/{user1}/{user2}` & `POST /api/messages/send` — Fetch history or send via HTTP fallback
 - `PUT /api/messages/{id}` & `DELETE /api/messages/{id}` — Edit or delete own encrypted messages

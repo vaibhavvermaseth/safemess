@@ -60,13 +60,13 @@ When the FastAPI `lifespan` starts, `init_db()` ensures `backend/chat.db` exists
 
 HTTP polling is slow and wastes battery. Instead, clients connect to `/ws/{username}?token=...`:
 1. On connect, `websocket_endpoint()` checks `get_username_for_token(token) == cleaned_user`; otherwise it closes with WebSocket code `1008` (Unauthorized).
-2. `ConnectionManager.connect()` keeps one active WebSocket per username in memory (`active_connections: Dict[str, WebSocket]`). If the user connects from a newer socket (e.g., switching between Android foreground UI and background service), the old socket is cleanly closed with `"Replaced by new connection"`.
-3. Incoming JSON frames handle:
+2. `ConnectionManager.connect()` tracks active WebSockets per username (`active_connections: Dict[str, List[WebSocket]]`). When `logout-all`, password change, or account deletion occurs, `disconnect_all_for_user()` immediately closes all active sockets with WebSocket close code `4001`.
+3. Incoming JSON frames validate frame IDs safely (`_safe_int`), enforce per-socket rate limits (`ws_send`, `ws_ack`, `ws_react`, `ws_pin`, `ws_typing`), verify mutual non-blocked contact relationships, and handle:
    - `"type": "ping"` → replies `{"type": "pong"}` (heartbeat).
    - `"type": "delivered_ack"` → deletes a temporary `is_media = 1` row from `chat.db` once downloaded by the recipient.
    - Chat message `{recipient, ciphertext, iv, is_media}`:
      - Checks `len(ciphertext) <= MAX_CIPHERTEXT_CHARS` (8 MB encrypted cap).
-     - Runs `enforce_storage_limits(conn)`.
+     - Enforces `_is_blocked` mutual block rules (`403`) and `enforce_storage_limits(conn)`.
      - Inserts into `messages`.
      - Sends `"type": "message"` to the recipient (if online) and `"type": "ack"` back to the sender with the real database `id`.
 
