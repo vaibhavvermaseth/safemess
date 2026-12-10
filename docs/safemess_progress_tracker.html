@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>safeMess — Feature & Progress Tracker</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen p-3 sm:p-5">
+  <div class="max-w-5xl mx-auto space-y-4">
+
+    <!-- Header Card -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-lg font-bold tracking-tight">safeMess Progress Tracker</h1>
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">v2.8.1 (33)</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] italic">Motto: &ldquo;Your Conversations belong to you.&rdquo;</p>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)] font-mono">
+          Branch: divyansh &middot; instabox.sh + Supabase Relay
+        </div>
+      </div>
+
+      <!-- Summary Counters -->
+      <div id="kpiGrid" class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1"></div>
+    </header>
+
+    <!-- Controls Bar -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3 sm:p-4 space-y-3">
+      <div class="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+        <div id="tabs" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1 sm:pb-0"></div>
+        <div class="relative min-w-0 sm:w-64">
+          <input
+            id="searchInput"
+            type="search"
+            placeholder="Filter features, fixes, versions..."
+            class="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Dynamic Cards Container -->
+    <main id="contentList" class="space-y-3"></main>
+
+  </div>
+
+  <script>
+    const TRACKER_ITEMS = [
+      // === TO ADD (From Roadmap Notes) ===
+      {
+        status: "to_add",
+        category: "Messaging & AI",
+        title: "Real-time Language Translation",
+        detail: "Zero-knowledge on-device/local only translation (zero plaintext leaves device); prior v2.7.0 implementation removed due to errors.",
+        tag: "Roadmap #1"
+      },
+      {
+        status: "to_add",
+        category: "Student-Centric",
+        title: "Assignment & Exam Reminders in Chat",
+        detail: "Create and surface upcoming assignment deadlines and exam countdown reminders directly in chat.",
+        tag: "Student"
+      },
+      {
+        status: "to_add",
+        category: "Student-Centric",
+        title: "Assign Tasks to Group Members",
+        detail: "Delegate group tasks to specific study-group members with owner & completion status.",
+        tag: "Student"
+      },
+      {
+        status: "to_add",
+        category: "Student-Centric",
+        title: "Organised Notes Sharing",
+        detail: "Structured, topic/subject-organized E2EE notes sharing inside study groups rather than buried file scrolls.",
+        tag: "Student"
+      },
+      {
+        status: "to_add",
+        category: "Student-Centric",
+        title: "Campus Marketplace (Buy / Rent Instruments)",
+        detail: "Trusted student-to-student campus listing space to buy or rent instruments and gear from peers.",
+        tag: "Student"
+      },
+      {
+        status: "to_add",
+        category: "Media & Bandwidth",
+        title: "Data Saver Media Mode (Low Data Default / High Data)",
+        detail: "Low Data mode (default) compresses image/file quality before encryption; High Data mode retains original quality for images & docs.",
+        tag: "Media"
+      },
+      {
+        status: "to_add",
+        category: "Convert Any Message Into",
+        title: "Convert Message -> Reminder",
+        detail: "Long-press / menu action to convert any chat message directly into a timed reminder.",
+        tag: "Actions"
+      },
+      {
+        status: "to_add",
+        category: "Convert Any Message Into",
+        title: "Convert Message -> Task",
+        detail: "Convert any message into a personal or group actionable task.",
+        tag: "Actions"
+      },
+      {
+        status: "to_add",
+        category: "Convert Any Message Into",
+        title: "Convert Message -> Calendar Event",
+        detail: "Extract message info into a scheduled calendar event directly from a thread.",
+        tag: "Actions"
+      },
+      {
+        status: "to_add",
+        category: "Convert Any Message Into",
+        title: "Convert Message -> Pinned Note",
+        detail: "Save any message into a persistent Pinned Notes collection (expanding beyond single-thread pin banners).",
+        tag: "Actions"
+      },
+
+      // === ADDED ===
+      {
+        status: "added",
+        category: "Groups & Chat Controls",
+        title: "Group Invites, Editable Group Avatar, IG Member Search, Gear Settings & Secret-Code Chats",
+        detail: "Pending group invites (Accept/Decline + WS notifications), editable group profile pic, recent-chat recommendations + live @username search, dedicated Settings screen behind Gear icon, and selectable chats (Pin, Add to Group, Hide with numeric code, Delete).",
+        tag: "v2.8.1"
+      },
+      {
+        status: "added",
+        category: "Groups & Communities",
+        title: "Nested Tree Groups, Banners, Roles & Audit Logs",
+        detail: "Recursive parent_group_id Discord-style group trees (e.g., Home > Relations/Cousins, Hostel > Roommates, GL Bajaj > Classmates/Official/Projects), 1200x400 banners, ECDH-wrapped AES-256-GCM group keys, owner/admin/member roles, everyone vs admins_only posting, slowmode, mute/kick, moderator message deletion, and owner/admin monitoring audit logs.",
+        tag: "v2.8.0"
+      },
+      {
+        status: "added",
+        category: "Messaging & AI",
+        title: "Schedule Messages (E2EE)",
+        detail: "Encrypt on-device and queue via POST/GET/DELETE /api/messages/schedule* with 5s server dispatcher and local-time preset/custom picker.",
+        tag: "v2.7.0"
+      },
+      {
+        status: "added",
+        category: "Privacy Controls",
+        title: "App Lock + Biometric Auth (Android & Web)",
+        detail: "Salted SHA-256 PIN lock + Android BiometricPrompt (API 28+) and WebAuthn platform biometric/passkey unlock, auto-locking on background/restore.",
+        tag: "v2.6.0"
+      },
+      {
+        status: "added",
+        category: "Privacy Controls",
+        title: "Disappearing Messages (Off / 1m / 1h / 24h / 7d)",
+        detail: "Per-conversation ephemeral timer with server expires_at purge + 10s client expiry sweep across SQLite, IndexedDB, and Android LocalCacheStore.",
+        tag: "v2.6.0"
+      },
+      {
+        status: "added",
+        category: "Privacy Controls",
+        title: "Online Status Privacy Toggle",
+        detail: "Per-user show_online_status persisted via GET/PUT /api/profile/privacy and enforced server-side across contact/search/profile endpoints.",
+        tag: "v2.6.0"
+      },
+      {
+        status: "added",
+        category: "Cross-Platform UI",
+        title: "Unified Android & Web UI Theme (WhatsApp Web-style Parity)",
+        detail: "Restyled the Web client to match Android Material You / Sapphire (#0B57D0) & Obsidian Slate (#0E1621) tokens, circular avatars, speech bubbles, delivery ticks, and pill composer.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Messaging UX",
+        title: "Multi-Select Messages (1 -> Edit/Info/Delete, 2+ -> Delete & Select All) + Animations",
+        detail: "Multi-select text, photos & videos with Select All, smooth check & entrance animations: 1 item shows Info/Edit/Delete; 2+ hides Edit/Info and deletes own on server + removes received locally via hidden_messages.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Media & Gallery",
+        title: "In-App Photo & Video Viewer (Sent & Received)",
+        detail: "Built-in MediaViewerDialog (HorizontalPager + pinch-zoom photos + embedded VideoView playback) on Android and zoom/video gallery lightbox on Web.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Profile & Avatars",
+        title: "Tap Profile Pic to Change + Crop, Rotate & Adjust Editor",
+        detail: "Clickable profile avatars on Auth Create Account, Chats bar, Drawer, Settings & Web rail open AvatarEditorDialog / HTML5 Canvas editor to pan-crop, rotate -90/+90, and adjust zoom/brightness/contrast/saturation.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Performance & Caching",
+        title: "Multi-Layer Local Caching & Efficiency Upgrades",
+        detail: "Added 12 MiB ImageBitmapCache (RGB_565 avatars + subsampled images), persistent Android directory_cache, IndexedDB v4 users_cache, ECDH peerCryptoCache/sharedKeyCache, shared OkHttpClient pool, FastAPI GZipMiddleware, SQLite covering indexes, and SHA-256 directory-sync digest skip.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Ops & Backups",
+        title: "Automated Daily WAL-Safe SQLite Zip Backup on PC",
+        detail: "Task SafeMess-Daily-DB-Backup (AtLogOn + hourly) runs WAL-safe sqlite3 backup(), verifies integrity, downloads zip once/day with 30-day retention.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "added",
+        category: "Play Compliance",
+        title: "Block & Report User UGC Moderation (Web & Android)",
+        detail: "Added blocked_users & user_reports tables, mutual block enforcement across contacts/keys/history/messages/typing, Block/Report sheets & Settings Unblock.",
+        tag: "v2.4.0–2.4.1"
+      },
+      {
+        status: "added",
+        category: "Onboarding UX",
+        title: "Live @username Availability Checker",
+        detail: "350ms debounced validation against GET /api/users/check-username on Web & Android sign-up, Google sign-up, and handle editing.",
+        tag: "v2.4.0–2.4.1"
+      },
+      {
+        status: "added",
+        category: "Security",
+        title: "Argon2id Hashing, Rate Limits, Lockouts & Audit Logs",
+        detail: "Replaced PBKDF2 storage with Argon2id (auto-migrating legacy logins), progressive auth_failures lockouts, sliding-window limiters & 90-day audit logs.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "added",
+        category: "Compliance & Auth",
+        title: "In-App + Web Account Deletion, Global Logout & Always-On Privacy",
+        detail: "Added POST /api/auth/logout-all, password-confirmed account erasure (/delete-account + in-app), and Cloudflare Worker safemess-privacy on /privacy.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "added",
+        category: "Android Distribution",
+        title: "Play & Sideload Build Flavors + R8 Obfuscation",
+        detail: "Isolated OTA installer permissions to sideload flavor, configured 4096-bit Play upload keystore, and shrunk release APKs to ~1.77 MB.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "added",
+        category: "Auth & Continuity",
+        title: "Google OAuth PKCE & Zero-Knowledge Supabase Realtime Fallback",
+        detail: "Chrome Custom Tab + safemess://oauth/google deep link, auth-only Google link/unlink, safemess-relay v3 fallback + auto-drain, and 15s banner grace.",
+        tag: "v2.3.0–2.3.2"
+      },
+
+      // === FIXED ===
+      {
+        status: "fixed",
+        category: "Media & Messaging",
+        title: "Deleting Delivered Images Throwing 404 Error",
+        detail: "Handled HTTP 404 on DELETE /api/messages/{id} for already-purged is_media=1 rows and always persisted hidden_messages + removed media_cache entries.",
+        tag: "v2.7.1"
+      },
+      {
+        status: "fixed",
+        category: "Localization & UX",
+        title: "Message Timestamps Converted from UTC to Device Local Time (IST)",
+        detail: "Parsed SQLite UTC timestamps explicitly as UTC and formatted in TimeZone.getDefault() / browser local timezone across bubbles, date dividers, previews & Message Info.",
+        tag: "v2.7.0"
+      },
+      {
+        status: "fixed",
+        category: "Code Health & CI",
+        title: "Android Lint Warnings (31 -> 16), Deprecations & GitHub CI",
+        detail: "Resolved ModifierParameter, UseKtx, ObsoleteSdkInt & UnusedAttribute lint warnings, replaced LocalClipboardManager with LocalClipboard, and added .github/workflows/ci.yml.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "fixed",
+        category: "OTA Rollout",
+        title: "Android Sideload OTA Update Trigger Not Firing",
+        detail: "Bumped Gradle versionCode to 27 (v2.4.1) and updated version.json + app-release.apk on instabox.sh.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "fixed",
+        category: "Concurrency",
+        title: "SQLite Locking & WebSocket Crash / Flooding Guards",
+        detail: "Enabled WAL mode + 10s busy_timeout, guarded malformed non-numeric WS IDs with _safe_int, added WS rate limits, and closed active WS on logout-all.",
+        tag: "v2.4.0–2.4.1"
+      },
+      {
+        status: "fixed",
+        category: "Memory & Lifecycle",
+        title: "Android Bitmap OOM, Service WS Thrash & Web Timer Leaks",
+        detail: "Added inSampleSize + Bitmap.recycle(), RGB_565 avatar decoding, googlePollJob onCleared() cancellation, service WS connection dedupe, and Web timer clear on logout.",
+        tag: "v2.4.0–2.4.1"
+      },
+      {
+        status: "fixed",
+        category: "Security",
+        title: "Public Key IDOR & Web DOM XSS / Attachment MIME Risks",
+        detail: "Locked /public-key to authenticated mutual contacts (403 otherwise), replaced .innerHTML with .textContent DOM nodes, and enforced MIME allowlists.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "fixed",
+        category: "Android OAuth & Chat",
+        title: "Google OAuth Coroutine Cancellation, Stuck Send & Dismissible Errors",
+        detail: "Fixed StandaloneCoroutine cancellation via CompletableDeferred, added multi-socket + /api/messages/send fallback, and swipe/X Snackbar dismissal.",
+        tag: "v2.3.1–2.3.3"
+      },
+
+      // === CHANGED ===
+      {
+        status: "changed",
+        category: "Identity",
+        title: "Migrated Legacy UIDs (slug-4digits) to @username Handles",
+        detail: "Normalized Instagram/Telegram/Discord-style @username handles (3-30 chars, [a-z0-9._]) with reserved-word protection.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "changed",
+        category: "Storage & Signing",
+        title: "AndroidKeyStore SecurePrefs & Externalized Keystore Config",
+        detail: "Encrypted local keys/tokens with AES-256-GCM SecurePrefs and moved signing secrets from build.gradle.kts into gitignored keystore.properties.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "changed",
+        category: "Infrastructure",
+        title: "Permanent Domain https://safemess.d1vy.in via Cloudflare Named Tunnel",
+        detail: "Replaced ephemeral quick tunnels & legacy Tailscale URL with instabox.sh + Cloudflare Named Tunnel + HTTP/2.",
+        tag: "v2.3.0"
+      },
+      {
+        status: "changed",
+        category: "Architecture & Docs",
+        title: "Modularized Backend, Web ES Modules, Android Helpers & Synced Specs",
+        detail: "Split backend/main.py into config/db/schemas/ws_manager/routers + backend/tests (12 tests), frontend into utils/storage/crypto ES modules, Android into LocalCacheStore/MediaAttachmentHelper/ChatBubbleComponents, and updated PRODUCT.md & DESIGN.md.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "changed",
+        category: "UX Polish",
+        title: "Self-Hosted Server URL Collapsed Behind Advanced Toggle",
+        detail: "Kept AuthScreen focused on Sign In / Create Account for Play reviewers & new users while preserving self-hosted URL under Advanced.",
+        tag: "v2.4.0–2.4.1"
+      },
+
+      // === REMOVED ===
+      {
+        status: "removed",
+        category: "Messaging & AI",
+        title: "ML Kit / Web Built-in Translation Feature (v2.7.0)",
+        detail: "Removed OnDeviceTranslator, mlkit-translate dependency (~63 MB JNI), and Web Translator UI after runtime translation errors.",
+        tag: "v2.7.1"
+      },
+      {
+        status: "removed",
+        category: "Dead Code",
+        title: "Unused Android Template Files & Navigation3 Dependencies",
+        detail: "Deleted unused template Navigation, NavigationKeys, DataRepository, MainScreen, MainScreenViewModel, template tests, and unused navigation3 Gradle dependencies.",
+        tag: "v2.4.1"
+      },
+      {
+        status: "removed",
+        category: "Debug Surfaces",
+        title: "Temporary Transport Badges, Diagnostics Sheet & /api/logs",
+        detail: "Removed temporary Instabox/Supabase pills, TransportInfoBottomSheet, client_logs table, and POST /api/logs ingestion endpoint.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "removed",
+        category: "Play Compliance",
+        title: "REQUEST_INSTALL_PACKAGES Removed from Play Flavor",
+        detail: "Restricted in-app APK installation permission strictly to sideload flavor manifest.",
+        tag: "v2.4.0"
+      },
+      {
+        status: "removed",
+        category: "Production Hardening",
+        title: "Disabled Swagger /docs & Removed Hardcoded Gradle Secrets",
+        detail: "Enforced SAFEMESS_DISABLE_DOCS=1 in production systemd config and removed literal keystore passwords from Gradle scripts.",
+        tag: "v2.4.0"
+      }
+    ];
+
+    const TABS = [
+      { id: "all", label: "All" },
+      { id: "to_add", label: "To Add" },
+      { id: "added", label: "Added" },
+      { id: "fixed", label: "Fixed" },
+      { id: "changed", label: "Changed" },
+      { id: "removed", label: "Removed" }
+    ];
+
+    const STATUS_META = {
+      to_add: { label: "To Add", badge: "bg-[var(--warning)]/15 text-[var(--warning)] border border-[var(--warning)]/40" },
+      added: { label: "Added", badge: "bg-[var(--success)]/15 text-[var(--success)] border border-[var(--success)]/40" },
+      fixed: { label: "Fixed", badge: "bg-[var(--primary)]/15 text-[var(--primary)] border border-[var(--primary)]/40" },
+      changed: { label: "Changed", badge: "bg-[var(--accent)]/20 text-[var(--foreground)] border border-[var(--border)]" },
+      removed: { label: "Removed", badge: "bg-[var(--error)]/15 text-[var(--error)] border border-[var(--error)]/40" }
+    };
+
+    let activeTab = "all";
+    let searchTerm = "";
+
+    function renderKpis() {
+      const kpiGrid = document.getElementById("kpiGrid");
+      const order = ["to_add", "added", "fixed", "changed", "removed"];
+      kpiGrid.innerHTML = "";
+      order.forEach((key) => {
+        const count = TRACKER_ITEMS.filter((i) => i.status === key).length;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isActive = activeTab === key;
+        btn.className = `text-left rounded-xl p-2.5 border transition cursor-pointer ${
+          isActive
+            ? "bg-[var(--primary)]/10 border-[var(--primary)]"
+            : "bg-[var(--background)] border-[var(--border)] hover:border-[var(--primary)]/60"
+        }`;
+        btn.innerHTML = `
+          <div class="text-xs text-[var(--muted-foreground)]">${STATUS_META[key].label}</div>
+          <div class="text-lg font-bold tabular-nums">${count}</div>
+        `;
+        btn.addEventListener("click", () => {
+          activeTab = activeTab === key ? "all" : key;
+          render();
+        });
+        kpiGrid.appendChild(btn);
+      });
+    }
+
+    function renderTabs() {
+      const tabsEl = document.getElementById("tabs");
+      tabsEl.innerHTML = "";
+      TABS.forEach((tab) => {
+        const count = tab.id === "all"
+          ? TRACKER_ITEMS.length
+          : TRACKER_ITEMS.filter((i) => i.status === tab.id).length;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const active = activeTab === tab.id;
+        btn.className = `px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+          active
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
+            : "bg-[var(--background)] text-[var(--muted-foreground)] border border-[var(--border)] hover:text-[var(--foreground)]"
+        }`;
+        btn.textContent = `${tab.label} (${count})`;
+        btn.addEventListener("click", () => {
+          activeTab = tab.id;
+          render();
+        });
+        tabsEl.appendChild(btn);
+      });
+    }
+
+    function renderItems() {
+      const listEl = document.getElementById("contentList");
+      const q = searchTerm.trim().toLowerCase();
+      const filtered = TRACKER_ITEMS.filter((item) => {
+        if (activeTab !== "all" && item.status !== activeTab) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.detail.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          item.tag.toLowerCase().includes(q)
+        );
+      });
+
+      listEl.innerHTML = "";
+      if (!filtered.length) {
+        const empty = document.createElement("div");
+        empty.className = "bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 text-center text-xs text-[var(--muted-foreground)]";
+        empty.textContent = "No matching items in this filter.";
+        listEl.appendChild(empty);
+        return;
+      }
+
+      const sectionOrder = ["to_add", "added", "fixed", "changed", "removed"];
+      sectionOrder.forEach((secKey) => {
+        const secItems = filtered.filter((i) => i.status === secKey);
+        if (!secItems.length) return;
+
+        const section = document.createElement("section");
+        section.className = "bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2.5";
+
+        const heading = document.createElement("div");
+        heading.className = "flex items-center justify-between border-b border-[var(--card-border)] pb-2";
+        heading.innerHTML = `
+          <h2 class="text-sm font-bold">${STATUS_META[secKey].label}</h2>
+          <span class="px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_META[secKey].badge}">${secItems.length}</span>
+        `;
+        section.appendChild(heading);
+
+        const grid = document.createElement("div");
+        grid.className = "grid grid-cols-1 sm:grid-cols-2 gap-2.5";
+
+        secItems.forEach((item) => {
+          const card = document.createElement("article");
+          card.className = "rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 space-y-1.5 flex flex-col justify-between";
+
+          const top = document.createElement("div");
+          top.className = "space-y-1";
+
+          const meta = document.createElement("div");
+          meta.className = "flex items-center justify-between gap-2 text-xs";
+          const cat = document.createElement("span");
+          cat.className = "text-[var(--muted-foreground)] font-medium truncate";
+          cat.textContent = item.category;
+          const tag = document.createElement("span");
+          tag.className = "px-2 py-0.5 rounded-md font-mono text-xs bg-[var(--card)] border border-[var(--border)] shrink-0";
+          tag.textContent = item.tag;
+          meta.append(cat, tag);
+
+          const title = document.createElement("h3");
+          title.className = "text-xs sm:text-sm font-semibold text-[var(--foreground)]";
+          title.textContent = item.title;
+
+          const desc = document.createElement("p");
+          desc.className = "text-xs text-[var(--muted-foreground)] leading-relaxed";
+          desc.textContent = item.detail;
+
+          top.append(meta, title, desc);
+          card.appendChild(top);
+          grid.appendChild(card);
+        });
+
+        section.appendChild(grid);
+        listEl.appendChild(section);
+      });
+    }
+
+    function render() {
+      renderKpis();
+      renderTabs();
+      renderItems();
+    }
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      searchTerm = e.target.value || "";
+      renderItems();
+    });
+
+    render();
+  </script>
+</body>
+</html>
