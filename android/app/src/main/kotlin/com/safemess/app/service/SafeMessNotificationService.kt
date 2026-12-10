@@ -216,27 +216,25 @@ class SafeMessNotificationService : Service() {
     }
 
     private fun createChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val fgChannel = NotificationChannel(
-                FG_CHANNEL_ID,
-                "Background Connection",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                description = "Keeps safeMess connected in the background for notifications"
-                setShowBadge(false)
-            }
-            val msgChannel = NotificationChannel(
-                MSG_CHANNEL_ID,
-                "Encrypted Messages",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Incoming safeMess notifications"
-                enableVibration(true)
-            }
-            nm.createNotificationChannel(fgChannel)
-            nm.createNotificationChannel(msgChannel)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val fgChannel = NotificationChannel(
+            FG_CHANNEL_ID,
+            "Background Connection",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps safeMess connected in the background for notifications"
+            setShowBadge(false)
         }
+        val msgChannel = NotificationChannel(
+            MSG_CHANNEL_ID,
+            "Encrypted Messages",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Incoming safeMess notifications"
+            enableVibration(true)
+        }
+        nm.createNotificationChannel(fgChannel)
+        nm.createNotificationChannel(msgChannel)
     }
 
     override fun onDestroy() {

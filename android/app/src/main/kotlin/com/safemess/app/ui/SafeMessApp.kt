@@ -2,11 +2,12 @@ package com.safemess.app.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,9 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import kotlin.math.abs
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -85,7 +86,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val context = LocalContext.current
 
     var showChangePasswordDialog by remember { mutableStateOf(false) }
@@ -131,7 +132,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
         val url = state.pendingOAuthBrowserUrl
         if (!url.isNullOrBlank()) {
             vm.consumePendingOAuthBrowserUrl()
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
                 putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
                 putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
                 if (context !is Activity) {
@@ -139,7 +140,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                 }
             }
             runCatching { context.startActivity(intent) }.onFailure {
-                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                val fallback = Intent(Intent.ACTION_VIEW, url.toUri())
                 if (context !is Activity) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(fallback) }
             }
@@ -163,7 +164,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     }
 
     val openPrivacyPolicy = {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://safemess.d1vy.in/privacy")).apply {
+        val intent = Intent(Intent.ACTION_VIEW, "https://safemess.d1vy.in/privacy".toUri()).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
@@ -171,7 +172,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     }
 
     val openDeleteAccountPortal = {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://safemess.d1vy.in/delete-account")).apply {
+        val intent = Intent(Intent.ACTION_VIEW, "https://safemess.d1vy.in/delete-account".toUri()).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
@@ -181,8 +182,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     val copyOwnHandle = {
         val h = state.myHandle.ifBlank { state.username }
         if (h.isNotBlank()) {
-            clipboard.setText(AnnotatedString("@$h"))
-            scope.launch { snackbarHostState.showSnackbar("Handle copied: @$h") }
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("handle", "@$h")))
+                snackbarHostState.showSnackbar("Handle copied: @$h")
+            }
         }
     }
 

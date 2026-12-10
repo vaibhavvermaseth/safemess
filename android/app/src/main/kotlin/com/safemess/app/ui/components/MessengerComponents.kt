@@ -1,5 +1,6 @@
 package com.safemess.app.ui.components
 
+import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,8 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -62,6 +64,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.theme.AvatarPalette
 import com.safemess.app.ui.theme.LocalMessengerColors
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 fun deterministicAvatarColor(username: String): Color {
@@ -162,8 +165,8 @@ fun DeliveryTickIcon(
     seenAt: String?,
     tintDefault: Color,
     tintSeen: Color,
-    size: Dp = 15.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    size: Dp = 15.dp
 ) {
     val isSeen = seenAt != null
     val isDelivered = deliveredAt != null || isSeen
@@ -239,7 +242,8 @@ fun PeerSecuritySheet(
     onReportUser: (String, String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val colors = LocalMessengerColors.current
     var showBlockConfirm by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
@@ -313,13 +317,21 @@ fun PeerSecuritySheet(
                 label = "Your key",
                 value = myFingerprint.take(23),
                 monospaceValue = true,
-                onCopy = { clipboard.setText(AnnotatedString(myFingerprint)) }
+                onCopy = {
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("key", myFingerprint)))
+                    }
+                }
             )
             SheetDetailRow(
                 label = "$peerUsername's key",
                 value = peerFingerprint.take(23),
                 monospaceValue = true,
-                onCopy = { clipboard.setText(AnnotatedString(peerFingerprint)) }
+                onCopy = {
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("peer_key", peerFingerprint)))
+                    }
+                }
             )
 
             Row(

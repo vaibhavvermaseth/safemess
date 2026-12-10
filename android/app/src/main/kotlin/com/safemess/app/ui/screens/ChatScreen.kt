@@ -1,8 +1,7 @@
 package com.safemess.app.ui.screens
 
-import android.graphics.BitmapFactory
+import android.content.ClipData
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,7 +65,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,31 +75,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.safemess.app.ui.ChatBubble
 import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.SafeMessUiState
 import com.safemess.app.ui.components.AvatarCircle
-import com.safemess.app.ui.components.DeliveryTickIcon
+import com.safemess.app.ui.components.BubbleContent
 import com.safemess.app.ui.components.FullScreenImageDialog
 import com.safemess.app.ui.components.PeerSecuritySheet
+import com.safemess.app.ui.components.SheetActionItem
 import com.safemess.app.ui.components.formatDateGroupLabel
-import com.safemess.app.ui.components.formatFileSize
 import com.safemess.app.ui.components.formatShortTimestamp
 import com.safemess.app.ui.theme.LocalMessengerColors
 import kotlinx.coroutines.launch
@@ -124,12 +116,12 @@ fun ChatScreen(
     onInspectInfo: (ChatBubble) -> Unit,
     onThreadSearchChange: (String) -> Unit,
     onTypingChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
     onBlockUser: () -> Unit = {},
-    onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> },
-    modifier: Modifier = Modifier
+    onReportUser: (String, String, Boolean) -> Unit = { _, _, _ -> }
 ) {
     val colors = LocalMessengerColors.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -877,7 +869,9 @@ fun ChatScreen(
                         icon = SafeMessIcons.ContentCopy,
                         label = "Copy text",
                         onClick = {
-                            clipboard.setText(AnnotatedString(msg.text))
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", msg.text)))
+                            }
                             sheetMessage = null
                         }
                     )
@@ -934,313 +928,5 @@ fun ChatScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BubbleContent(
-    msg: ChatBubble,
-    isMine: Boolean,
-    myUsername: String,
-    quotedTarget: ChatBubble?,
-    bubbleFg: Color,
-    metaFg: Color,
-    onOpenImage: (ImageBitmap) -> Unit,
-    onSaveAttachment: () -> Unit
-) {
-    val colors = LocalMessengerColors.current
-    val shortTs = remember(msg.timestamp) { formatShortTimestamp(msg.timestamp) }
-
-    if (msg.mediaKind == "image" && msg.mediaBase64 != null) {
-        val imgBmpState = produceState<ImageBitmap?>(initialValue = null, key1 = msg.mediaBase64) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                runCatching {
-                    val bytes = Base64.decode(msg.mediaBase64, Base64.DEFAULT)
-                    val opts = BitmapFactory.Options().apply {
-                        if (bytes.size > 1_500_000) inSampleSize = 2
-                    }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-                }.getOrNull()
-            }
-        }
-        val imgBmp = imgBmpState.value
-        Column(modifier = Modifier.padding(4.dp)) {
-            if (quotedTarget != null) {
-                QuotedReplyBlock(
-                    quotedTarget = quotedTarget,
-                    myUsername = myUsername,
-                    isMine = isMine,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
-            if (imgBmp != null) {
-                val imgRatio = remember(imgBmp) {
-                    (imgBmp.width.toFloat() / imgBmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.65f, 1.75f)
-                }
-                Box(
-                    modifier = Modifier
-                        .widthIn(min = 160.dp, max = 260.dp)
-                        .heightIn(max = 320.dp)
-                        .aspectRatio(imgRatio)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onOpenImage(imgBmp) }
-                ) {
-                    Image(
-                        bitmap = imgBmp,
-                        contentDescription = msg.fileName ?: "Photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.56f),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            if (msg.pinned) {
-                                Icon(
-                                    imageVector = SafeMessIcons.PushPin,
-                                    contentDescription = "Pinned",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                            }
-                            Text(
-                                text = if (msg.edited) "edited · $shortTs" else shortTs,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White
-                            )
-                            if (isMine) {
-                                DeliveryTickIcon(
-                                    deliveredAt = msg.deliveredAt,
-                                    seenAt = msg.seenAt,
-                                    tintDefault = Color.White.copy(alpha = 0.85f),
-                                    tintSeen = Color(0xFF8CE99A),
-                                    size = 13.dp
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = "Unable to decode photo",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-        return
-    }
-
-    Column(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (quotedTarget != null) {
-            QuotedReplyBlock(
-                quotedTarget = quotedTarget,
-                myUsername = myUsername,
-                isMine = isMine
-            )
-        }
-
-        if (msg.mediaKind == "file" && msg.mediaBase64 != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .clickable(onClick = onSaveAttachment)
-                    .padding(vertical = 2.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(
-                        imageVector = SafeMessIcons.Document,
-                        contentDescription = "Document",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = msg.fileName ?: "Document",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = bubbleFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${formatFileSize(msg.fileSize)} · Tap to save",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = metaFg
-                    )
-                }
-                Icon(
-                    imageVector = SafeMessIcons.Download,
-                    contentDescription = "Save document",
-                    tint = metaFg,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        } else {
-            val formatted = remember(msg.text, colors.codeSpanBg) {
-                buildAnnotatedString {
-                    val codeRegex = Regex("`([^`]+)`")
-                    var cursor = 0
-                    for (m in codeRegex.findAll(msg.text)) {
-                        if (m.range.first > cursor) {
-                            append(msg.text.substring(cursor, m.range.first))
-                        }
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = FontFamily.Monospace,
-                                background = colors.codeSpanBg
-                            )
-                        ) {
-                            append(m.groupValues[1])
-                        }
-                        cursor = m.range.last + 1
-                    }
-                    if (cursor < msg.text.length) {
-                        append(msg.text.substring(cursor))
-                    }
-                }
-            }
-            Text(
-                text = formatted,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (msg.isDecryptionError) MaterialTheme.colorScheme.error else bubbleFg
-            )
-        }
-
-        // Corner-tucked timestamp, pin & double-check status row
-        Row(
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.align(Alignment.End)
-        ) {
-            if (msg.pinned) {
-                Icon(
-                    imageVector = SafeMessIcons.PushPin,
-                    contentDescription = "Pinned",
-                    tint = metaFg,
-                    modifier = Modifier
-                        .size(12.dp)
-                        .padding(end = 3.dp)
-                )
-            }
-            if (msg.edited) {
-                Text(
-                    text = "edited · ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = metaFg
-                )
-            }
-            Text(
-                text = shortTs,
-                style = MaterialTheme.typography.labelSmall,
-                color = metaFg
-            )
-            if (isMine) {
-                Spacer(modifier = Modifier.width(3.dp))
-                DeliveryTickIcon(
-                    deliveredAt = msg.deliveredAt,
-                    seenAt = msg.seenAt,
-                    tintDefault = metaFg,
-                    tintSeen = colors.readTick,
-                    size = 14.dp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuotedReplyBlock(
-    quotedTarget: ChatBubble,
-    myUsername: String,
-    isMine: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val bg = if (isMine) {
-        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.08f)
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-    }
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = bg,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column {
-                Text(
-                    text = if (quotedTarget.sender == myUsername) "You" else quotedTarget.sender,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = quotedTarget.text.ifBlank { quotedTarget.fileName ?: "Attachment" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetActionItem(
-    icon: ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = tint
-        )
     }
 }

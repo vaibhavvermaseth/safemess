@@ -72,8 +72,8 @@ fun AuthScreen(
     onCompleteGoogleSignup: (String, String) -> Unit,
     onUnlockGoogleKeys: (String) -> Unit,
     onDismissGoogleFlow: () -> Unit,
-    onCheckUsername: suspend (String) -> Pair<Boolean, String?> = { true to null },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCheckUsername: suspend (String) -> Pair<Boolean, String?> = { true to null }
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }

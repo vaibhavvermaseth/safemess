@@ -27,4 +27,12 @@ class SecurityChecksTest {
         assertFalse(SafeMessViewModel.isValidHandle("bad char"))
         assertFalse(SafeMessViewModel.isValidHandle("a".repeat(31)))
     }
+
+    @Test
+    fun `normalizeHandle removes whitespace and special prefix edge cases`() {
+        assertEquals("john.doe_1", SafeMessViewModel.normalizeHandle("  @@@John.Doe_1  "))
+        assertEquals("", SafeMessViewModel.normalizeHandle("   "))
+        assertTrue(SafeMessViewModel.isValidHandle("a".repeat(30)))
+        assertFalse(SafeMessViewModel.isValidHandle("admin.user-bad"))
+    }
 }

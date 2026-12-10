@@ -48,13 +48,13 @@ In addition, `v2.4.0` includes Play UGC **Block & Report** controls (`blocked_us
 | Check | Command / Target | Outcome |
 | :--- | :--- | :--- |
 | **Dependency Vulnerability Scan** | `python -m pip_audit -r backend\requirements.txt` | **PASS** — `No known vulnerabilities found` (`exit 0`) |
-| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,798 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
-| **Backend API Security & Penetration Suite** | `python -m pytest backend\test_security.py -v` | **PASS** — `10 passed in 9.23s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, block/report enforcement, WS malformed frame guard, and WS `logout-all` kick) |
-| **Web Client Syntax & Cleanup Check** | `node --check frontend\app.js` & `frontend\delete-account.js` + regex check | **PASS** — `exit 0`, zero telemetry leftovers |
-| **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `4 tests completed, 0 failed` (`SecurityChecksTest` 2/2, `MainScreenViewModelTest` 2/2) |
-| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `31` warnings; `lintVitalSideloadRelease`: `0` errors; `app-play-release.apk` (`1,777,761` bytes), `app-sideload-release.apk` (`1,773,701` bytes) |
+| **Python Static Analysis (SAST)** | `python -m bandit -r backend dev-admin -ll` | **PASS** — `0` High, `0` Medium issues (`exit 0`, 3,911 LoC scanned; remediated prior `B310` `urlopen` via `http.client.HTTPSConnection` scheme check and `B608` dynamic SQL strings) |
+| **Backend API Security & Penetration Suite** | `python -m pytest backend\tests -v` | **PASS** — `11 passed in 9.42s` (`exit 0`, covers Argon2id, handles, TTL/revocation, IDOR, brute-force, headers/CORS, `/delete-account`, block/report enforcement, WS malformed frame guard, WS media ack, and WS `logout-all` kick) |
+| **Web Client Syntax & Cleanup Check** | `node --input-type=module --check` (`utils.js`, `storage.js`, `crypto.js`, `app.js`) & `node --check frontend\delete-account.js` | **PASS** — `exit 0`, zero telemetry leftovers |
+| **Android Unit Tests** | `.\gradlew.bat testPlayDebugUnitTest --no-daemon` | **PASS** — `3 tests completed, 0 failed` (`SecurityChecksTest` 3/3; unused template screen tests removed) |
+| **Android Lint & Release Builds** | `.\gradlew.bat assemblePlayRelease assembleSideloadRelease lintPlayRelease --no-daemon` | **PASS** — `BUILD SUCCESSFUL`; `lintPlayRelease`: `0` errors, `16` warnings; `lintVitalSideloadRelease`: `0` errors; `app-play-release.apk` (`1,777,155` bytes), `app-sideload-release.apk` (`1,773,099` bytes) |
 | **APK Bytecode & Permission Check** | `aapt2 dump permissions` + `apksigner verify` + `zipfile` binary scan | **PASS** — `play` signed by fresh 4096-bit Play upload key (`48a5b9...`) & omits `REQUEST_INSTALL_PACKAGES`; `sideload` preserves OTA key (`171032...`); `0` occurrences of `safemess123`, `service_role`, or `eyJhbGci` |
-| **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/delete-account`, `/delete-account.js`, `/api/app/version`, `/api/users/check-username`, `/api/users/testuser/public-key`, `/docs`, `/api/logs`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart; test DB cleared (`users=0`, Supabase synced) |
+| **Live Production Endpoints** | `https://safemess.d1vy.in` (`/api/health`, `/privacy`, `/delete-account`, `/api/app/version`, `/api/users/check-username`, `/api/contacts/blocked`, `/crypto.js`, `/storage.js`, `/utils.js`) | **PASS** — All HTTP status codes and CSP/HSTS/XFO/XCTO headers verified after restart; test DB cleared (`users=0`, Supabase synced) |
 
 ---
 

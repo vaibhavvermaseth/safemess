@@ -1,0 +1,194 @@
+package com.safemess.app.ui
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+internal data class CachedChatData(
+    val peerPublicKey: String,
+    val peerAvatar: String,
+    val messages: List<ChatBubble>
+)
+
+internal class LocalCacheStore(context: Context) {
+    private val appContext = context.applicationContext
+
+    private fun encodedPair(user1: String, user2: String): String {
+        return listOf(user1, user2).sorted().joinToString("__") {
+            Base64.encodeToString(it.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }
+    }
+
+    private fun mediaCacheDirFor(user1: String, user2: String): File {
+        return File(appContext.filesDir, "media_cache/${encodedPair(user1, user2)}").apply { mkdirs() }
+    }
+
+    private fun chatCacheFileFor(user1: String, user2: String): File {
+        val dir = File(appContext.filesDir, "chat_cache").apply { mkdirs() }
+        return File(dir, "${encodedPair(user1, user2)}.json")
+    }
+
+    fun saveBubbleToMediaCache(user1: String, user2: String, bubble: ChatBubble) {
+        if (bubble.mediaKind == null || bubble.mediaBase64.isNullOrBlank() || bubble.iv.isBlank()) return
+        runCatching {
+            val safeIv = Base64.encodeToString(
+                bubble.iv.toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            )
+            val file = File(mediaCacheDirFor(user1, user2), "$safeIv.json")
+            val json = JSONObject().apply {
+                put("id", bubble.id)
+                put("localKey", bubble.localKey)
+                put("sender", bubble.sender)
+                put("text", bubble.text)
+                put("timestamp", bubble.timestamp)
+                put("edited", bubble.edited)
+                put("iv", bubble.iv)
+                put("mediaKind", bubble.mediaKind)
+                put("fileName", bubble.fileName ?: "")
+                put("mimeType", bubble.mimeType ?: "application/octet-stream")
+                put("fileSize", bubble.fileSize)
+                put("mediaBase64", bubble.mediaBase64)
+            }
+            file.writeText(json.toString())
+        }
+    }
+
+    fun loadCachedMediaForPair(user1: String, user2: String): List<ChatBubble> {
+        val dir = mediaCacheDirFor(user1, user2)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                val obj = JSONObject(file.readText())
+                val iv = obj.optString("iv", "")
+                val id = obj.optLong("id", 0L)
+                ChatBubble(
+                    id = id,
+                    localKey = obj.optString("localKey", "cache_$iv"),
+                    sender = obj.optString("sender", ""),
+                    text = obj.optString("text", ""),
+                    timestamp = obj.optString("timestamp", ""),
+                    edited = obj.optBoolean("edited", false),
+                    iv = iv,
+                    mediaKind = obj.optString("mediaKind", "").ifBlank { null },
+                    fileName = obj.optString("fileName", "").ifBlank { null },
+                    mimeType = obj.optString("mimeType", "").ifBlank { null },
+                    fileSize = obj.optLong("fileSize", 0L),
+                    mediaBase64 = obj.optString("mediaBase64", "").ifBlank { null }
+                )
+            }.getOrNull()
+        }
+    }
+
+    fun mergeServerAndCachedMessages(
+        serverBubbles: List<ChatBubble>,
+        cachedMedia: List<ChatBubble>
+    ): List<ChatBubble> {
+        if (cachedMedia.isEmpty()) return serverBubbles
+        val seenIds = serverBubbles.mapNotNull { if (it.id > 0L) it.id else null }.toMutableSet()
+        val seenIvs = serverBubbles.mapNotNull { if (it.iv.isNotBlank()) it.iv else null }.toMutableSet()
+        val combined = serverBubbles.toMutableList()
+        for (cached in cachedMedia) {
+            if ((cached.id > 0L && cached.id in seenIds) || (cached.iv.isNotBlank() && cached.iv in seenIvs)) {
+                continue
+            }
+            if (cached.id > 0L) seenIds.add(cached.id)
+            if (cached.iv.isNotBlank()) seenIvs.add(cached.iv)
+            combined.add(cached)
+        }
+        return combined.sortedWith(compareBy<ChatBubble> { it.timestamp }.thenBy { it.id })
+    }
+
+    fun saveChatCache(
+        user1: String,
+        user2: String,
+        peerPublicKey: String,
+        peerAvatar: String,
+        messages: List<ChatBubble>
+    ) {
+        runCatching {
+            val arr = JSONArray()
+            messages.filter { it.mediaKind == null && !it.isDecryptionError && it.id > 0L }.takeLast(300).forEach { b ->
+                arr.put(JSONObject().apply {
+                    put("id", b.id)
+                    put("localKey", b.localKey)
+                    put("sender", b.sender)
+                    put("text", b.text)
+                    put("timestamp", b.timestamp)
+                    put("edited", b.edited)
+                    put("iv", b.iv)
+                    put("deliveredAt", b.deliveredAt ?: "")
+                    put("seenAt", b.seenAt ?: "")
+                    put("pinned", b.pinned)
+                    if (b.replyToId != null) put("replyToId", b.replyToId)
+                    val rObj = JSONObject()
+                    b.reactions.forEach { (k, v) ->
+                        val uArr = JSONArray()
+                        v.forEach { uArr.put(it) }
+                        rObj.put(k, uArr)
+                    }
+                    put("reactions", rObj)
+                })
+            }
+            val root = JSONObject().apply {
+                put("peerPublicKey", peerPublicKey)
+                put("peerAvatar", peerAvatar)
+                put("messages", arr)
+            }
+            chatCacheFileFor(user1, user2).writeText(root.toString())
+        }
+    }
+
+    fun loadChatCache(user1: String, user2: String): CachedChatData? {
+        val file = chatCacheFileFor(user1, user2)
+        if (!file.exists()) return null
+        return runCatching {
+            val root = JSONObject(file.readText())
+            val arr = root.optJSONArray("messages") ?: JSONArray()
+            val msgs = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val rObj = obj.optJSONObject("reactions")
+                    val reactions = linkedMapOf<String, List<String>>()
+                    if (rObj != null) {
+                        val keys = rObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val uArr = rObj.optJSONArray(k) ?: continue
+                            val users = buildList {
+                                for (j in 0 until uArr.length()) {
+                                    val u = uArr.optString(j, "")
+                                    if (u.isNotBlank()) add(u)
+                                }
+                            }
+                            if (users.isNotEmpty()) reactions[k] = users
+                        }
+                    }
+                    add(
+                        ChatBubble(
+                            id = obj.optLong("id", 0L),
+                            localKey = obj.optString("localKey", "srv_${obj.optLong("id", 0L)}"),
+                            sender = obj.optString("sender", ""),
+                            text = obj.optString("text", ""),
+                            timestamp = obj.optString("timestamp", ""),
+                            edited = obj.optBoolean("edited", false),
+                            iv = obj.optString("iv", ""),
+                            deliveredAt = obj.optString("deliveredAt", "").ifBlank { null },
+                            seenAt = obj.optString("seenAt", "").ifBlank { null },
+                            reactions = reactions,
+                            pinned = obj.optBoolean("pinned", false),
+                            replyToId = if (obj.isNull("replyToId")) null else obj.optLong("replyToId", 0L).takeIf { it > 0L }
+                        )
+                    )
+                }
+            }
+            CachedChatData(
+                peerPublicKey = root.optString("peerPublicKey", ""),
+                peerAvatar = root.optString("peerAvatar", ""),
+                messages = msgs
+            )
+        }.getOrNull()
+    }
+}

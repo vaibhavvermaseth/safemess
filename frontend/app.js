@@ -1,19 +1,36 @@
-(() => {
-  "use strict";
+import {
+  computeFingerprint,
+  decryptCiphertext,
+  deriveSharedAesKey,
+  encryptPlaintext,
+  ensureUserKeyPair,
+  generateAndStoreKeyPair,
+  unwrapKeyPairFromBackup,
+  wrapPrivateKey,
+} from "./crypto.js";
+import {
+  deleteStoredKeyPair,
+  loadCachedMediaForPair,
+  loadChatCache,
+  loadStoredKeyPair,
+  saveCachedMedia,
+  saveChatCache,
+  saveStoredKeyPair,
+} from "./storage.js";
+import {
+  buildWsUrl,
+  detectBackendUrl,
+  formatBytes,
+  isValidHandle,
+  normalizeHandle,
+  parseMediaPayload,
+  previewTextFor,
+  safeAttachmentDataUrl,
+  safeDownloadName,
+  safeImageDataUrl,
+} from "./utils.js";
 
-  const DB_NAME = "safeMessKeysDB";
-  const DB_VERSION = 3;
-  const STORE_NAME = "keypairs";
-  const MEDIA_STORE = "media_cache";
-  const CHAT_STORE = "chat_cache";
-  const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
-
-  function detectBackendUrl() {
-    if (window.location.port === "5500") {
-      return `${window.location.protocol}//${window.location.hostname}:8000`;
-    }
-    return window.location.origin;
-  }
+const QUICK_REACTIONS = ["👍", "🎯", "👀", "✓", "⚡"];
 
   const state = {
     username: "",
@@ -279,143 +296,11 @@
   applyTheme(savedTheme ? savedTheme === "dark" : prefersDark);
   notificationsToggle.checked = state.notificationsEnabled;
 
-  function normalizeHandle(raw) {
-    return String(raw || "").trim().replace(/^@+/, "").toLowerCase();
-  }
-
-  function isValidHandle(handle) {
-    return /^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$/.test(handle) && !handle.includes("..");
-  }
-
-  function sanitizeBase64Payload(b64) {
-    const clean = String(b64 || "").replace(/\s+/g, "");
-    return /^[A-Za-z0-9+/=]+$/.test(clean) ? clean : "";
-  }
-
-  function safeImageDataUrl(mime, b64) {
-    const allowed = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
-    const safeMime = allowed.has(String(mime || "").toLowerCase()) ? String(mime).toLowerCase() : "image/jpeg";
-    const cleanB64 = sanitizeBase64Payload(b64);
-    return cleanB64 ? `data:${safeMime};base64,${cleanB64}` : "";
-  }
-
-  function safeAttachmentDataUrl(mime, b64) {
-    const m = String(mime || "").toLowerCase().trim();
-    const unsafe = m.includes("html") || m.includes("svg") || m.includes("javascript") || m.includes("xml");
-    const safeMime = (!m || unsafe) ? "application/octet-stream" : (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(m) ? m : "application/octet-stream");
-    const cleanB64 = sanitizeBase64Payload(b64);
-    return cleanB64 ? `data:${safeMime};base64,${cleanB64}` : "";
-  }
-
-  function safeDownloadName(name, fallback = "download") {
-    const base = String(name || "").split(/[\\/]/).pop() || fallback;
-    const cleaned = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
-    return cleaned || fallback;
-  }
-
   function maybeNotify(sender, text) {
     if (!state.notificationsEnabled) return;
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
       new Notification(`safeMess: ${sender}`, { body: text });
     }
-  }
-
-  function arrayBufferToBase64(buffer) {
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.byteLength; i += 1) binary += String.fromCharCode(bytes[i]);
-    return btoa(binary);
-  }
-
-  function base64ToUint8Array(base64) {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  }
-
-  async function computeFingerprint(spkiBase64) {
-    const raw = base64ToUint8Array(spkiBase64);
-    const digest = await window.crypto.subtle.digest("SHA-256", raw);
-    const hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
-    return hex.slice(0, 32).match(/.{1,4}/g).join(":");
-  }
-
-  function buildWsUrl(httpUrl, username, token) {
-    const url = new URL(httpUrl);
-    const wsProtocol = url.protocol === "https:" ? "wss:" : "ws:";
-    return `${wsProtocol}//${url.host}/ws/${encodeURIComponent(username)}?token=${encodeURIComponent(token)}`;
-  }
-
-  // ---------- IndexedDB & Web Crypto ----------
-
-  function openKeyDb() {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: "username" });
-        }
-        if (!db.objectStoreNames.contains(MEDIA_STORE)) {
-          const mediaStore = db.createObjectStore(MEDIA_STORE, { keyPath: "cacheKey" });
-          mediaStore.createIndex("pair", "pair", { unique: false });
-        }
-        if (!db.objectStoreNames.contains(CHAT_STORE)) {
-          db.createObjectStore(CHAT_STORE, { keyPath: "pair" });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  async function saveChatCache(pair, payload) {
-    const db = await openKeyDb();
-    return new Promise((resolve) => {
-      const tx = db.transaction(CHAT_STORE, "readwrite");
-      tx.objectStore(CHAT_STORE).put({ pair, ...payload, updatedAt: Date.now() });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  }
-
-  async function loadChatCache(pair) {
-    const db = await openKeyDb();
-    return new Promise((resolve) => {
-      const tx = db.transaction(CHAT_STORE, "readonly");
-      const req = tx.objectStore(CHAT_STORE).get(pair);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-    });
-  }
-
-  async function saveCachedMedia(pair, msgId, sender, text, timestamp) {
-    const db = await openKeyDb();
-    return new Promise((resolve) => {
-      const tx = db.transaction(MEDIA_STORE, "readwrite");
-      tx.objectStore(MEDIA_STORE).put({
-        cacheKey: `${pair}::${msgId || timestamp}`,
-        pair,
-        id: msgId,
-        sender,
-        text,
-        timestamp,
-      });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  }
-
-  async function loadCachedMediaForPair(pair) {
-    const db = await openKeyDb();
-    return new Promise((resolve) => {
-      const tx = db.transaction(MEDIA_STORE, "readonly");
-      const index = tx.objectStore(MEDIA_STORE).index("pair");
-      const req = index.getAll(pair);
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => resolve([]);
-    });
   }
 
   function ackMediaDelivered(msgId) {
@@ -428,160 +313,6 @@
         headers: { Authorization: `Bearer ${state.token}` },
       }).catch(() => {});
     }
-  }
-
-  async function loadStoredKeyPair(username) {
-    const db = await openKeyDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(username);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  async function saveStoredKeyPair(username, keyPair, publicKeyBase64) {
-    const db = await openKeyDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const req = tx.objectStore(STORE_NAME).put({
-        username,
-        privateKey: keyPair.privateKey,
-        publicKey: keyPair.publicKey,
-        publicKeyBase64,
-        updatedAt: new Date().toISOString(),
-      });
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  async function deleteStoredKeyPair(username) {
-    try {
-      const db = await openKeyDb();
-      return await new Promise((resolve) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).delete(username);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      });
-    } catch {}
-  }
-
-  async function generateAndStoreKeyPair(username) {
-    const keyPair = await window.crypto.subtle.generateKey(
-      { name: "ECDH", namedCurve: "P-256" },
-      true,
-      ["deriveKey"]
-    );
-    const spkiBuffer = await window.crypto.subtle.exportKey("spki", keyPair.publicKey);
-    const publicKeyBase64 = arrayBufferToBase64(spkiBuffer);
-    await saveStoredKeyPair(username, keyPair, publicKeyBase64);
-    return { keyPair, publicKeyBase64 };
-  }
-
-  async function ensureUserKeyPair(username) {
-    const existing = await loadStoredKeyPair(username);
-    if (existing && existing.privateKey && existing.publicKey && existing.publicKeyBase64) {
-      return {
-        keyPair: { privateKey: existing.privateKey, publicKey: existing.publicKey },
-        publicKeyBase64: existing.publicKeyBase64,
-      };
-    }
-    return generateAndStoreKeyPair(username);
-  }
-
-  async function deriveWrappingKey(password, saltBytes) {
-    const baseKey = await window.crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(password),
-      "PBKDF2",
-      false,
-      ["deriveKey"]
-    );
-    return window.crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt: saltBytes, iterations: 100000, hash: "SHA-256" },
-      baseKey,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt", "decrypt"]
-    );
-  }
-
-  async function wrapPrivateKey(privateKey, password) {
-    const pkcs8Bytes = await window.crypto.subtle.exportKey("pkcs8", privateKey);
-    const salt = window.crypto.getRandomValues(new Uint8Array(16));
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const wrappingKey = await deriveWrappingKey(password, salt);
-    const encrypted = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, pkcs8Bytes);
-    return {
-      encrypted_private_key: arrayBufferToBase64(encrypted),
-      key_salt: arrayBufferToBase64(salt.buffer),
-      key_iv: arrayBufferToBase64(iv.buffer),
-    };
-  }
-
-  async function unwrapKeyPairFromBackup(encryptedB64, saltB64, ivB64, publicKeyB64, password) {
-    const wrappingKey = await deriveWrappingKey(password, base64ToUint8Array(saltB64));
-    const pkcs8Buffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64ToUint8Array(ivB64) },
-      wrappingKey,
-      base64ToUint8Array(encryptedB64)
-    );
-    const privateKey = await window.crypto.subtle.importKey(
-      "pkcs8",
-      pkcs8Buffer,
-      { name: "ECDH", namedCurve: "P-256" },
-      true,
-      ["deriveKey"]
-    );
-    const publicKey = await window.crypto.subtle.importKey(
-      "spki",
-      base64ToUint8Array(publicKeyB64),
-      { name: "ECDH", namedCurve: "P-256" },
-      true,
-      []
-    );
-    return { privateKey, publicKey };
-  }
-
-  async function deriveSharedAesKey(myPrivateKey, recipientSpkiBase64) {
-    const recipientPublicKey = await window.crypto.subtle.importKey(
-      "spki",
-      base64ToUint8Array(recipientSpkiBase64),
-      { name: "ECDH", namedCurve: "P-256" },
-      false,
-      []
-    );
-    return window.crypto.subtle.deriveKey(
-      { name: "ECDH", public: recipientPublicKey },
-      myPrivateKey,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt", "decrypt"]
-    );
-  }
-
-  async function encryptPlaintext(sharedKey, plaintext) {
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const cipherBuffer = await window.crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      sharedKey,
-      new TextEncoder().encode(plaintext)
-    );
-    return {
-      ciphertext: arrayBufferToBase64(cipherBuffer),
-      iv: arrayBufferToBase64(iv.buffer),
-    };
-  }
-
-  async function decryptCiphertext(sharedKey, ciphertextBase64, ivBase64) {
-    const plainBuffer = await window.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64ToUint8Array(ivBase64) },
-      sharedKey,
-      base64ToUint8Array(ciphertextBase64)
-    );
-    return new TextDecoder().decode(plainBuffer);
   }
 
   // ---------- UI Rendering ----------
@@ -619,29 +350,6 @@
       derivedSecretStatusEl.textContent = "Not derived";
       sharedSecretPill.classList.remove("verified");
     }
-  }
-
-  function formatBytes(bytes) {
-    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  function parseMediaPayload(rawText) {
-    if (!rawText || !rawText.startsWith("{")) return null;
-    try {
-      const obj = JSON.parse(rawText);
-      if (obj && obj.__safemess__ === "media" && obj.data) return obj;
-    } catch {}
-    return null;
-  }
-
-  function previewTextFor(msg) {
-    if (!msg) return "";
-    if (msg.isError) return msg.text;
-    const media = parseMediaPayload(msg.text);
-    if (media) return media.kind === "image" ? "📷 Photo" : `📄 ${media.name || "Document"}`;
-    return msg.text;
   }
 
   function formatDateHeading(ts) {
@@ -2994,4 +2702,3 @@
   }
 
   restoreSavedSession();
-})();

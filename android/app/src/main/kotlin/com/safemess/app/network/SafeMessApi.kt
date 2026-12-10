@@ -3,6 +3,7 @@ package com.safemess.app.network
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -723,7 +724,7 @@ class SafeMessApi {
         onTyping: (String, Boolean) -> Unit,
         onDisconnected: (WebSocket, String) -> Unit
     ): WebSocket {
-        val host = Uri.parse(cfg.supabaseUrl).host ?: cfg.supabaseUrl.removePrefix("https://").trimEnd('/')
+        val host = cfg.supabaseUrl.toUri().host ?: cfg.supabaseUrl.removePrefix("https://").trimEnd('/')
         val wsUrl = "wss://$host/realtime/v1/websocket?apikey=${encodeQuery(cfg.supabaseKey)}&vsn=1.0.0"
         val request = Request.Builder().url(wsUrl).build()
         return client.newWebSocket(

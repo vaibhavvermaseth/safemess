@@ -215,7 +215,7 @@ components:
 
 **Creative North Star: "Quiet Encrypted Craft"**
 
-safeMess is a native Android end-to-end encrypted messenger built in Jetpack Compose and Material 3, marrying Google Messages' Material You surface clarity with Telegram's high-velocity conversation ergonomics. Rather than wrapping messaging behind security theater or boxed cards, the visual language treats encryption as silent infrastructure: everyday conversations open directly to full-bleed, scannable contact rows and calm tinted speech bubbles, while key fingerprints, shareable UIDs, server endpoints, and APK updates live one tap away inside modal sheets and the navigation drawer.
+safeMess is a native Android end-to-end encrypted messenger built in Jetpack Compose and Material 3, marrying Google Messages' Material You surface clarity with Telegram's high-velocity conversation ergonomics. Rather than wrapping messaging behind security theater or boxed cards, the visual language treats encryption as silent infrastructure: everyday conversations open directly to full-bleed, scannable contact rows and calm tinted speech bubbles, while key fingerprints, `@username` handles, Block/Report safety controls, Advanced server endpoints, and OTA updates live one tap away inside modal sheets and the navigation drawer.
 
 Every surface rejects decorative 1dp box borders, emoji chrome icons, and Slack-style left gutters in favor of tonal surface stepping, hairline inset dividers, asymmetric grouped message tails, and crisp 24dp vector iconography (`SafeMessIcons`). Light mode anchors on crisp white and cool sapphire-tinted containers; dark mode shifts to a low-glare obsidian-slate hierarchy inspired by Telegram Night, with full Android 12+ (`API 31+`) Dynamic Color support adapting the same tonal relationships to the user's wallpaper.
 
@@ -318,7 +318,7 @@ The shape system balances soft pill affordances for navigation/actions against c
 - **Shape:** Full pill (`26dp` radius at `52dp` height on Auth CTA; `24dp` radius at `48dp` height on Add-by-UID sheet; native Material 3 pill on dialog/sheet buttons) and `16dp` squircle on the `56dp` Extended FAB.
 - **Primary:** `sapphire-primary` fill with `on-sapphire` `labelLarge` text (`AuthScreen`, sheet confirm actions); `sapphire-container` fill with `on-sapphire-container` text on the Extended FAB.
 - **Motion / State:** The Extended FAB automatically collapses from icon+label to icon-only once the chat list scrolls past item 0 offset 40px. The composer send circle (`42dp` inside `48dp` target) scales via spring (`DampingRatioMediumBouncy`) from `0.92f` (disabled `surfaceContainerHighest`) to `1.0f` (`primary`) when draft text is non-blank.
-- **Secondary / Ghost:** `OutlinedButton` (copy own UID in empty state, `"Close"` in security sheet) and `TextButton` (`"Server settings"`, `"Cancel"`, `"Later"`).
+- **Secondary / Ghost:** `OutlinedButton` (copy own `@username` in empty state, Block/Report actions in `PeerSecuritySheet`, `"Close"` in security sheet) and `TextButton` (`"Advanced"`, `"Self-hosted server URL"`, `"Cancel"`, `"Later"`).
 
 ### Chips
 - **Style:** `CircleShape` pills (`4dp 9dp` padding) displaying an emoji (`13sp`) and `labelMedium` count.

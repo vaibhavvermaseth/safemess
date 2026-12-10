@@ -12,23 +12,23 @@ Friends, family, and close private circles using safeMess on their Android phone
 
 ## Product Purpose
 
-safeMess is a private, self-hosted, zero-knowledge end-to-end encrypted (E2EE) 1-on-1 messenger. Users authenticate with a username and password, receive a memorable human-readable UID (for example, `vaibhav-4829`) for private contact discovery, and exchange encrypted text, media attachments, replies, emoji reactions, edits, pinned messages, delivery/read receipts, and typing indicators over WebSockets and HTTPS.
+safeMess is a private, self-hosted, zero-knowledge end-to-end encrypted (E2EE) 1-on-1 messenger (*"Your Conversations belong to you."*). Users authenticate with a normalized `@username` handle and password (or Google OAuth PKCE), connect privately via `@username` discovery, and exchange encrypted text, media attachments, replies, emoji reactions, edits, pinned messages, delivery/read receipts, and typing indicators over WebSockets, HTTPS, and zero-knowledge Supabase Realtime fallback.
 
 ## Positioning
 
-A self-hosted messenger where the server stores only ciphertext, public keys, and password-wrapped private key backups (`ECDH P-256` + `AES-GCM-256`), and contacts connect via shareable human-readable UIDs instead of phone numbers—delivered in a fast, authentic native Android messaging experience rather than a novelty crypto wrapper.
+A self-hosted messenger where the server stores only ciphertext, public keys, and password-wrapped private key backups (`ECDH P-256` + `AES-GCM-256`), and contacts connect via shareable `@username` handles instead of phone numbers—delivered in a fast, authentic native Android messaging experience rather than a novelty crypto wrapper.
 
 ## Operating Context
 
 - **Primary daily flow:** Opening the app straight to active conversations (`People` / Chats), scanning unread/online presence, tapping into a 1-on-1 thread (`Chat`), and sending/reacting/replying with low-latency local caching and real-time WebSocket updates.
-- **Contact discovery:** Adding a friend by entering their memorable UID via a dedicated "New Chat / Add UID" flow; once connected or messaged, peers appear automatically in the chat list without needing manual re-search.
-- **Account & security hygiene (secondary):** Viewing and copying one's own UID, changing profile photo, changing password (re-wrapping private keys), inspecting message encryption/delivery/seen info, managing notification & theme preferences, and checking/installing server-hosted APK updates live inside the navigation drawer, profile, or chat info surfaces rather than cluttering the main conversation list.
+- **Contact discovery & moderation:** Adding a friend by entering their `@username` handle via a dedicated "New Chat / Add by @username" flow (with live availability validation on sign-up/profile edits) plus built-in **Block & Report** controls inside `PeerSecuritySheet` and `AccountSecuritySheet`; once connected or messaged, peers appear automatically in the chat list without needing manual re-search.
+- **Account & security hygiene (secondary):** Viewing and copying one's own `@username` handle, editing display name/handle, changing profile photo, changing password (re-wrapping private keys), linking/unlinking Google sign-in, inspecting message encryption/delivery/seen info, managing blocked users, notifications, and theme preferences, signing out of all devices, permanently deleting account/keys, and checking/installing server-hosted APK updates (`sideload` flavor only) live inside the navigation drawer, profile, or chat info surfaces rather than cluttering the main conversation list.
 
 ## Capabilities and Constraints
 
-- **Platform stack:** Native Kotlin + Jetpack Compose + Material 3 (`compileSdk 37`, `minSdk 26`, edge-to-edge enabled).
-- **Real-time & offline capabilities:** On-device encrypted/local message and key caching (`SharedPreferences` / local cache), OkHttp REST + WebSocket client, foreground notification service, media/file upload & download to Downloads, full-screen media inspection or saving, thread search, reactions, reply preview, edit, delete, pin, and message info (`Delivered`, `Seen`, `AES-256-GCM`).
-- **In-app updates:** Checks `/api/app/version` and downloads/installs signed APK releases directly inside the app.
+- **Platform stack:** Native Kotlin + Jetpack Compose + Material 3 (`compileSdk 36`, `targetSdk 36`, `minSdk = 26`, edge-to-edge enabled, `play` and `sideload` product flavors with R8 minification).
+- **Real-time & offline capabilities:** On-device encrypted storage (`SecurePrefs` via AndroidKeyStore AES-256-GCM) and local chat/media caches, OkHttp REST + WebSocket client + zero-knowledge Supabase Realtime fallback, foreground notification service, media/file upload & download to Downloads, full-screen media inspection or saving, thread search, reactions, reply preview, edit, delete, pin, block/report moderation, and message info (`Delivered`, `Seen`, `AES-256-GCM`).
+- **In-app updates:** Isolated to the `sideload` flavor (`ENABLE_IN_APP_OTA = true`), checking `/api/app/version` and downloading/installing signed APK releases cleanly while omitting `REQUEST_INSTALL_PACKAGES` from `play` builds.
 - **Navigation & hardware constraints:** Must support Android phones in both portrait and landscape, System Light & Dark modes (plus manual theme toggle), system font scaling (`sp`), edge-to-edge system bar & IME keyboard insets, and the system Back button / predictive Back gesture.
 - **Technical boundary:** UI redesign must preserve all existing `SafeMessViewModel`, cryptographic (`E2eeCryptoManager`), and networking (`SafeMessApi`) behavior and wire contracts.
 

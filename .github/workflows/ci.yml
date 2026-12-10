@@ -1,0 +1,63 @@
+name: safeMess CI
+
+on:
+  push:
+    branches: [main, divyansh]
+  pull_request:
+    branches: [main, divyansh]
+
+jobs:
+  backend-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install backend & security tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pytest httpx bandit pip-audit
+
+      - name: Run pytest OWASP security & WebSocket suite
+        run: python -m pytest backend/tests -v
+
+      - name: Run Bandit static security scan
+        run: python -m bandit -r backend dev-admin -ll
+
+      - name: Run pip-audit dependency vulnerability scan
+        run: python -m pip_audit -r backend/requirements.txt
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check frontend ES module & script syntax
+        run: |
+          for f in frontend/utils.js frontend/storage.js frontend/crypto.js frontend/app.js; do
+            node --input-type=module --check < "$f"
+          done
+          node --check frontend/delete-account.js
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests & Lint
+        working-directory: android
+        run: ./gradlew testPlayDebugUnitTest lintPlayDebug --no-daemon

@@ -33,16 +33,19 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 safeMess/
 ├── SECURITY_AUDIT.md        # OWASP MASVS/API audit, scans, & Play permission matrix
 ├── backend/
-│   ├── main.py              # FastAPI REST + WebSocket server, auth, IDOR checks, caps, OTA APIs
+│   ├── main.py              # FastAPI app entrypoint, CSP/HSTS/CORS middleware & router mounting
+│   ├── config.py, db.py     # Runtime flags, SQLite WAL schema/caps & auth/block DB helpers
+│   ├── schemas.py, ws_manager.py # Pydantic request models & WebSocket ConnectionManager
+│   ├── routers/             # auth.py, contacts.py, messages.py, public.py
 │   ├── security.py          # Argon2id, @handle rules, rate limits, lockouts, audit logs
 │   ├── google_auth.py       # Google OAuth PKCE flow & Android safemess:// deep-link support
 │   ├── fallback_sync.py     # ES256 relay tokens, directory sync, & fallback drain loop
-│   ├── test_security.py     # Pytest OWASP API, IDOR, Argon2id, block/report & WS test suite (10 tests)
+│   ├── tests/               # Pytest OWASP API, IDOR, Argon2id, block/report & WS suite (11 tests)
 │   └── requirements.txt     # fastapi, uvicorn[standard], websockets, cryptography, argon2-cffi
 ├── frontend/
 │   ├── index.html           # Web app structure (Auth, Drawer, Chats, Chat, Settings)
 │   ├── style.css            # Claymorphism styles & Dark/Light theme tokens
-│   ├── app.js               # Web Crypto ECDH+AES-GCM, IndexedDB cache, WebSocket chat client
+│   ├── app.js, crypto.js, storage.js, utils.js # ES-module WebCrypto, IndexedDB & WebSocket client
 │   ├── privacy.html         # Public Privacy Policy (divyanshlabs.support@gmail.com)
 │   └── delete-account.*     # Self-service Web Account Deletion portal (CSP compliant)
 ├── android/
@@ -59,7 +62,7 @@ safeMess/
 │               ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
 │               ├── network/SafeMessApi.kt               # OkHttp REST + WebSocket + Supabase relay
 │               ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications
-│               └── ui/                                  # Compose screens, ViewModel, theme & icons
+│               └── ui/                                  # Compose screens, ViewModel, cache/media helpers & theme
 ├── dev-admin/
 │   ├── main.py              # Local-only admin server (127.0.0.1:8001)
 │   └── index.html           # Storage bars, per-user consumption, DB vacuum, security audit logs

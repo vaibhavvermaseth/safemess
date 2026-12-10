@@ -57,6 +57,7 @@
 
 | Version | Issue Fixed | Root Cause & Resolution |
 | :--- | :--- | :--- |
+| `v2.4.1` | Android Lint & compiler deprecation cleanup + CI automation | Fixed `ModifierParameter`, `ObsoleteSdkInt`, `UseKtx`, `UnusedAttribute` (Lint warnings `31 -> 16`), migrated `LocalClipboardManager` -> `LocalClipboard`, added `.github/workflows/ci.yml` |
 | `v2.4.1` | OTA rollout not triggering on phones on `v2.4.0` (`26`) | Bumped `versionCode` to `27` (`v2.4.1`) in Gradle + uploaded fresh APK & `version.json` to `instabox.sh` |
 | `v2.4.0`–`v2.4.1` | SQLite write contention / `database is locked` risk | Enabled `PRAGMA journal_mode = WAL` (before `init_db()` transactions), `timeout=15.0`, and `PRAGMA busy_timeout = 10000` |
 | `v2.4.0`–`v2.4.1` | WebSocket malformed frame IDs, flooding, & dangling sockets after revoke | Added `_safe_int`, per-socket WS rate limiters, and `ConnectionManager.disconnect_all_for_user()` on `logout-all`/password change/deletion |
@@ -73,12 +74,14 @@
 - **Hosting & Domain (`v2.3.0`):** Moved primary backend to `instabox.sh` behind Cloudflare Named Tunnel `https://safemess.d1vy.in` (replacing legacy Tailscale / quick tunnels).
 - **User Identity Format (`v2.4.0`):** Replaced `slug-4digits` UIDs with normalized Instagram/Telegram/Discord-style `@username` handles (`3–30` chars, `[a-z0-9._]`).
 - **On-Device & Build Security (`v2.4.0`):** Upgraded Android storage to `AndroidKeyStore` AES-256-GCM `SecurePrefs`, moved signing secrets out of Gradle to gitignored `keystore.properties`, and transparently rehashed legacy `PBKDF2` passwords to `Argon2id` on login.
+- **Modular Code Architecture (`v2.4.1`):** Split `backend/main.py` into `config.py`, `db.py`, `schemas.py`, `ws_manager.py`, `routers/` (`auth`, `contacts`, `messages`, `public`), and `backend/tests/`; split `frontend/app.js` into ES modules (`utils.js`, `storage.js`, `crypto.js`, `app.js`); extracted `LocalCacheStore.kt`, `MediaAttachmentHelper.kt`, and `ChatBubbleComponents.kt` in Android; synced `PRODUCT.md` and `DESIGN.md` with `@username` handles, `SecurePrefs`, Block/Report, and *"Your Conversations belong to you."*.
 - **Auth Screen Settings (`v2.4.0`–`v2.4.1`):** Collapsed self-hosted server URL configuration under an **Advanced** toggle on Android Auth screen.
 
 ---
 
 ## 5. Removed
 
+- **Unused Android Template Files & Navigation3 Deps (`v2.4.1`):** Removed leftover scaffold files (`Navigation.kt`, `NavigationKeys.kt`, `DataRepository.kt`, `MainScreen.kt`, `MainScreenViewModel.kt`, and their template tests) plus unused `androidx.navigation3` dependencies.
 - **Temporary Transport Telemetry (`v2.4.0`):** Removed `Instabox`/`Supabase` transport badges, diagnostics cards, and `TransportInfoBottomSheet`.
 - **Client Debug Ingestion (`v2.4.0`):** Removed `POST /api/logs` endpoint and `client_logs` crash-trace uploader (kept loopback-only `security_audit_logs` in `dev-admin`).
 - **Play-Restricted Permissions & Exposed Production Docs (`v2.4.0`):** Stripped `REQUEST_INSTALL_PACKAGES` from the `play` flavor and disabled Swagger `/docs` & OpenAPI (`SAFEMESS_DISABLE_DOCS=1`).

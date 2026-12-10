@@ -1,5 +1,6 @@
 package com.safemess.app.ui.screens
 
+import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,13 +48,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -340,7 +343,8 @@ fun AccountSecuritySheet(
     onCopyHandle: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var handleDraft by remember(state.myHandle) { mutableStateOf(state.myHandle.ifBlank { state.username }) }
     var displayDraft by remember(state.displayName) { mutableStateOf(state.displayName) }
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
@@ -391,7 +395,11 @@ fun AccountSecuritySheet(
                 value = state.myFingerprint.take(23).ifBlank { "—" },
                 monospaceValue = true,
                 onCopy = if (state.myFingerprint.isNotBlank()) {
-                    { clipboard.setText(AnnotatedString(state.myFingerprint)) }
+                    {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("fingerprint", state.myFingerprint)))
+                        }
+                    }
                 } else null
             )
 
