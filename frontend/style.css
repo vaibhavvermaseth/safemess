@@ -1060,21 +1060,6 @@ input:focus { border-color: var(--accent); }
   padding: 5px 10px;
   font-size: 0.78rem;
 }
-.msg-translation-box {
-  margin-top: 6px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(11, 87, 208, 0.08);
-  border-left: 2px solid var(--accent);
-  font-size: 0.85em;
-  line-height: 1.35;
-}
-.msg-translation-label {
-  display: block;
-  font-size: 0.72em;
-  color: var(--text-sec);
-  margin-bottom: 2px;
-}
 .scheduled-card {
   display: flex;
   align-items: center;

@@ -53,8 +53,6 @@ internal fun BubbleContent(
     quotedTarget: ChatBubble?,
     bubbleFg: Color,
     metaFg: Color,
-    translatedText: String? = null,
-    translatedLangLabel: String? = null,
     onOpenMedia: () -> Unit,
     onSaveAttachment: () -> Unit
 ) {
@@ -329,28 +327,6 @@ internal fun BubbleContent(
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (msg.isDecryptionError) MaterialTheme.colorScheme.error else bubbleFg
             )
-            if (!translatedText.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                        Text(
-                            text = "Translated (${translatedLangLabel ?: "On-device"} · On-device)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaFg
-                        )
-                        Text(
-                            text = translatedText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = bubbleFg
-                        )
-                    }
-                }
-            }
         }
 
         Row(

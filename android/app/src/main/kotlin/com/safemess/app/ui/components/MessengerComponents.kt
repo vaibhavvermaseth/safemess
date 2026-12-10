@@ -56,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.ui.SafeMessIcons
 import com.safemess.app.ui.ScheduledBubble
 import com.safemess.app.ui.theme.AvatarPalette
@@ -285,8 +284,6 @@ fun PeerSecuritySheet(
     isOnline: Boolean,
     disappearTimerSecs: Int = 0,
     onDisappearTimerChange: (Int) -> Unit = {},
-    translateTargetLang: String = "",
-    onTranslateLanguageChange: (String) -> Unit = {},
     scheduledMessages: List<ScheduledBubble> = emptyList(),
     onCancelScheduledMessage: (Long) -> Unit = {},
     onSearchInChat: () -> Unit,
@@ -408,24 +405,6 @@ fun PeerSecuritySheet(
                         selected = disappearTimerSecs == secs,
                         onClick = { onDisappearTimerChange(secs) },
                         label = { Text(label) }
-                    )
-                }
-            }
-
-            Text(
-                text = "Auto-translate (On-device · zero plaintext leaves device)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OnDeviceTranslator.SUPPORTED_LANGUAGES.take(7).forEach { opt ->
-                    FilterChip(
-                        selected = translateTargetLang == opt.code,
-                        onClick = { onTranslateLanguageChange(opt.code) },
-                        label = { Text(opt.label) }
                     )
                 }
             }

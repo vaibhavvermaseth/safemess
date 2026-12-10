@@ -32,7 +32,6 @@ import com.safemess.app.R
 import androidx.lifecycle.viewModelScope
 import com.safemess.app.crypto.AppLockHelper
 import com.safemess.app.crypto.E2eeCryptoManager
-import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.crypto.SecurePrefs
 import com.safemess.app.crypto.StoredIdentity
 import com.safemess.app.network.ApiHttpException
@@ -135,9 +134,6 @@ data class SafeMessUiState(
     val notificationsEnabled: Boolean = true,
     val showOnlineStatus: Boolean = true,
     val disappearTimerSecs: Int = 0,
-    val translateTargetLang: String = "",
-    val translations: Map<String, String> = emptyMap(),
-    val isTranslatingModel: Boolean = false,
     val scheduledMessages: List<ScheduledBubble> = emptyList(),
     val appLockEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
@@ -805,44 +801,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         val normalized = if (seconds > 0) seconds else 0
         cacheStore.saveDisappearTimer(state.username, state.peerUsername, normalized)
         _uiState.update { it.copy(disappearTimerSecs = normalized) }
-    }
-
-    fun setTranslateLanguage(langCode: String) {
-        val cleaned = langCode.trim().lowercase()
-        _uiState.update { it.copy(translateTargetLang = cleaned) }
-        if (cleaned.isNotBlank()) {
-            val currentMsgs = _uiState.value.messages.takeLast(20)
-            currentMsgs.forEach { b ->
-                if (!b.isDecryptionError && b.mediaKind == null && b.text.isNotBlank()) {
-                    val key = "${b.localKey}::$cleaned"
-                    if (!_uiState.value.translations.containsKey(key)) {
-                        translateBubbleOnDevice(b, cleaned)
-                    }
-                }
-            }
-        }
-    }
-
-    fun translateBubbleOnDevice(bubble: ChatBubble, targetCode: String) {
-        val cleaned = targetCode.trim().lowercase().ifBlank { "en" }
-        if (bubble.text.isBlank() || bubble.mediaKind != null) return
-        val cacheKey = "${bubble.localKey}::$cleaned"
-        viewModelScope.launch {
-            _uiState.update { it.copy(isTranslatingModel = true) }
-            try {
-                val translated = OnDeviceTranslator.translateOnDevice(bubble.text, cleaned)
-                _uiState.update { cur ->
-                    cur.copy(
-                        isTranslatingModel = false,
-                        translateTargetLang = cur.translateTargetLang.ifBlank { cleaned },
-                        translations = cur.translations + (cacheKey to translated)
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update { it.copy(isTranslatingModel = false) }
-                setError(e.message ?: "On-device translation failed")
-            }
-        }
     }
 
     fun loadScheduledMessages(peer: String) {
@@ -2529,12 +2487,15 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                         failedOwn.add(msg)
                         continue
                     }
-                } else {
-                    if (msg.id > 0L) hiddenToPersist.add("id:${msg.id}")
-                    if (msg.iv.isNotBlank()) hiddenToPersist.add("iv:${msg.iv}")
                 }
-                if (msg.id > 0L) mediaIds.add(msg.id)
-                if (msg.iv.isNotBlank()) mediaIvs.add(msg.iv)
+                if (msg.id > 0L) {
+                    hiddenToPersist.add("id:${msg.id}")
+                    mediaIds.add(msg.id)
+                }
+                if (msg.iv.isNotBlank()) {
+                    hiddenToPersist.add("iv:${msg.iv}")
+                    mediaIvs.add(msg.iv)
+                }
             }
 
             if (peer.isNotBlank() && hiddenToPersist.isNotEmpty()) {
@@ -2995,8 +2956,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                 editingMessageId = null,
                 replyingToBubble = null,
                 threadSearchQuery = "",
-                translateTargetLang = "",
-                translations = emptyMap(),
                 scheduledMessages = emptyList(),
                 messages = emptyList(),
                 chatPreviews = updatedPreviews
@@ -3063,7 +3022,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
         expirySweepJob?.cancel()
-        OnDeviceTranslator.closeAll()
         unreachableBannerJob = null
         stopSupabaseFallback(clearState = true)
         val prev = webSocket
@@ -3102,7 +3060,6 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         reconnectJob?.cancel()
         unreachableBannerJob?.cancel()
         expirySweepJob?.cancel()
-        OnDeviceTranslator.closeAll()
         stopSupabaseFallback(clearState = false)
         val prev = webSocket
         webSocket = null

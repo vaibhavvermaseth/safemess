@@ -80,8 +80,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     threadSearchQuery: "",
     showOnlineStatus: true,
     disappearTimerSecs: 0,
-    translateTargetLang: "",
-    translations: new Map(),
     scheduledMessages: [],
     appLocked: false,
     selectedMsgKeys: new Set(),
@@ -192,8 +190,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   const darkModeToggle = document.getElementById("darkModeToggle");
   const disappearDrawerWrap = document.getElementById("disappearDrawerWrap");
   const disappearTimerSelect = document.getElementById("disappearTimerSelect");
-  const translateDrawerWrap = document.getElementById("translateDrawerWrap");
-  const translateLangSelect = document.getElementById("translateLangSelect");
   const scheduledDrawerWrap = document.getElementById("scheduledDrawerWrap");
   const scheduledCountEl = document.getElementById("scheduledCountEl");
   const scheduledListEl = document.getElementById("scheduledListEl");
@@ -985,7 +981,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
         bar.appendChild(b);
       };
       addBtn("☑", "Select", () => toggleMessageSelection(msg));
-      if (!media && state.translateTargetLang) addBtn("🌐", "Translate on-device", () => translateMessageOnDevice(msg, state.translateTargetLang));
       if (numericId) {
         addBtn("↩", "Quote reply", () => startReply(msg));
         if (!media) addBtn("⧉", "Copy", () => copyMessageText(msg.text));
@@ -1104,21 +1099,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       if (msg.isError) txtEl.textContent = msg.text;
       else renderFormattedBody(txtEl, msg.text, numericId);
       bubble.appendChild(txtEl);
-      if (state.translateTargetLang && !msg.isError && msg.text) {
-        const tKey = `${msgKey}::${state.translateTargetLang}`;
-        const translated = state.translations.get(tKey);
-        if (translated) {
-          const tBox = document.createElement("div");
-          tBox.className = "msg-translation-box";
-          const tLbl = document.createElement("span");
-          tLbl.className = "msg-translation-label";
-          tLbl.textContent = `Translated (${state.translateTargetLang.toUpperCase()} · On-device)`;
-          const tTxt = document.createElement("div");
-          tTxt.textContent = translated;
-          tBox.append(tLbl, tTxt);
-          bubble.appendChild(tBox);
-        }
-      }
     }
 
     // Corner-tucked timestamp, pin, ephemeral timer, edited & delivery ticks inside bubble
@@ -1319,9 +1299,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     };
 
     addAction("☑ Select Multiple Messages", () => toggleMessageSelection(msg));
-    if (!media && !msg.isError) {
-      addAction("🌐 Translate (On-Device)", () => translateMessageOnDevice(msg, state.translateTargetLang || "en"));
-    }
     if (numericId) {
       addAction("↩ Quote Reply", () => startReply(msg));
       if (!media) addAction("⧉ Copy Text", () => copyMessageText(msg.text));
@@ -1374,14 +1351,13 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
             method: "DELETE",
             headers: { Authorization: `Bearer ${state.token}` },
           });
-          if (!res.ok) throw new Error("Failed");
+          if (!res.ok && res.status !== 404) throw new Error("Failed");
         } catch {
           failedServer += 1;
           continue;
         }
-      } else {
-        hiddenToPersist.push(...hiddenKeysForMsg(msg));
       }
+      hiddenToPersist.push(...hiddenKeysForMsg(msg));
       doomedKeys.add(mk);
       if (numId > 0) mediaIds.push(numId);
       if (msg.iv) mediaIvs.push(msg.iv);
@@ -2482,7 +2458,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
       messageInput.placeholder = `Message ${state.recipient}...`;
       if (scheduleMsgBtn) scheduleMsgBtn.disabled = false;
       sendBtn.disabled = false;
-      translateDrawerWrap?.classList.remove("hidden");
       scheduledDrawerWrap?.classList.remove("hidden");
       loadScheduledMessages(state.recipient);
       sidebarPane.classList.add("mobile-hidden");
@@ -3655,47 +3630,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     }
   }
 
-  async function detectSourceLangLocal(text) {
-    try {
-      const Detector = window.LanguageDetector || self.ai?.languageDetector;
-      if (Detector && typeof Detector.create === "function") {
-        const det = await Detector.create();
-        const res = await det.detect(text);
-        const top = Array.isArray(res) && res[0]?.detectedLanguage;
-        if (top && top !== "und") return top;
-      }
-    } catch {}
-    return "en";
-  }
-
-  async function translateMessageOnDevice(msg, targetLang) {
-    if (!msg || !msg.text || !targetLang) return;
-    const TranslatorApi = window.Translator || self.ai?.translator;
-    if (!TranslatorApi || typeof TranslatorApi.create !== "function") {
-      showBanner(
-        "On-device translation requires Chrome's built-in Translator API or the SafeMess Android app (zero plaintext leaves your device).",
-        "info"
-      );
-      return;
-    }
-    try {
-      let src = await detectSourceLangLocal(msg.text);
-      if (src === targetLang) src = targetLang === "en" ? "hi" : "en";
-      const translator = await TranslatorApi.create({ sourceLanguage: src, targetLanguage: targetLang });
-      const translated = await translator.translate(msg.text);
-      if (translated) {
-        state.translations.set(`${msgKeyOf(msg)}::${targetLang}`, translated);
-        if (!state.translateTargetLang) {
-          state.translateTargetLang = targetLang;
-          if (translateLangSelect) translateLangSelect.value = targetLang;
-        }
-        renderMessages();
-      }
-    } catch (err) {
-      showBanner(err?.message || "On-device translation unavailable for this language pair.", "error");
-    }
-  }
-
   async function loadScheduledMessages(peer) {
     if (!state.token || !peer) return;
     try {
@@ -3768,18 +3702,6 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     const pad = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
-
-  translateLangSelect?.addEventListener("change", async () => {
-    state.translateTargetLang = translateLangSelect.value || "";
-    renderMessages();
-    if (state.translateTargetLang) {
-      for (const m of state.messages.slice(-20)) {
-        if (!m.isError && !parseMediaPayload(m.text) && !state.translations.has(`${msgKeyOf(m)}::${state.translateTargetLang}`)) {
-          await translateMessageOnDevice(m, state.translateTargetLang);
-        }
-      }
-    }
-  });
 
   scheduleMsgBtn?.addEventListener("click", () => {
     const text = messageInput.value.trim();

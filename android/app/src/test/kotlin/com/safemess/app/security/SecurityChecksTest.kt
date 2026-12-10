@@ -1,7 +1,6 @@
 package com.safemess.app.security
 
 import com.safemess.app.crypto.AppLockHelper
-import com.safemess.app.crypto.OnDeviceTranslator
 import com.safemess.app.ui.SafeMessViewModel
 import com.safemess.app.ui.components.formatLocalDateTime
 import com.safemess.app.ui.components.formatShortTimestamp
@@ -71,11 +70,5 @@ class SecurityChecksTest {
         } finally {
             TimeZone.setDefault(prev)
         }
-    }
-
-    @Test
-    fun `on device translator script detection identifies hindi and latin scripts`() {
-        assertEquals("hi", OnDeviceTranslator.detectScriptLanguage("नमस्ते दोस्त", "en"))
-        assertEquals("en", OnDeviceTranslator.detectScriptLanguage("Hello friend", "hi"))
     }
 }

@@ -3,7 +3,7 @@
 > **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
 > **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
-> **Last Verified Baseline:** `v2.7.0` (`versionCode = 30`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
+> **Last Verified Baseline:** `v2.7.1` (`versionCode = 31`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 
 ---
 
@@ -36,7 +36,7 @@
 | `frontend/privacy.html`, `frontend/delete-account.html`, `frontend/delete-account.js` | Public Privacy Policy (`divyanshlabs.support@gmail.com`) and self-service Account Deletion Portal served at `/privacy` and `/delete-account` (CSP `script-src 'self'` compliant) |
 | `frontend/index.html`, `app.js`, `crypto.js`, `storage.js`, `utils.js`, `style.css` | Zero-build ES module Web client (`v2.4.1`, unified Sapphire/Obsidian Material You UI theme parity, `@username` live checks, Block/Report drawer + Unblock settings, `IndexedDB` v5 [`keypairs`, `media_cache`, `users_cache`, `hidden_messages`], `sharedKeyCache` ECDH cache, multi-select 1 vs 2+ actions, in-app photo/video viewer, clickable avatar Crop/Rotate/Adjust editor, XSS-hardened DOM rendering & timer cleanup) |
 | `.github/workflows/ci.yml` | GitHub Actions CI running `pytest backend/tests`, `bandit -ll`, `pip-audit`, Node JS syntax checks, and `./gradlew testPlayDebugUnitTest lintPlayDebug` |
-| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.7.0` `versionCode = 30`, ML Kit offline translation `mlkit-translate`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
+| `android/app/build.gradle.kts`, `android/app/proguard-rules.pro` | Android Gradle config (`v2.7.1` `versionCode = 31`, externalized `keystore.properties` signing, R8 shrinking/obfuscation `isMinifyEnabled = true`, `play` & `sideload` product flavors) |
 | `android/app/src/main/AndroidManifest.xml`, `src/sideload/AndroidManifest.xml` | Manifest permissions (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config`), with `REQUEST_INSTALL_PACKAGES` strictly isolated to `sideload` flavor |
 | `android/app/src/main/kotlin/com/safemess/app/crypto/SecurePrefs.kt`, `AppLockHelper.kt` | AndroidKeyStore AES-256-GCM encrypted SharedPreferences wrapper + App Lock salted SHA-256 PIN & `BiometricPrompt` helper |
 | `android/app/src/main/kotlin/com/safemess/app/ui/LocalCacheStore.kt`, `components/ImageBitmapCache.kt` | Persistent `chat_cache`, `media_cache`, `directory_cache`, and `hidden_messages` hydration/removal + bounded 12 MiB LRU bitmap cache (`RGB_565` avatars & subsampled message images) |
@@ -62,8 +62,8 @@
 - **Always-On Privacy Route (Cloudflare Worker):**
   - Worker `safemess-privacy` (compatibility date `2026-12-09`, logs/traces enabled) bound to `safemess.d1vy.in/privacy*` so the Play Store Privacy Policy (`divyanshlabs.support@gmail.com`) stays `200 OK` 24/7 even when `instabox.sh` auto-suspends after 30 min idle.
 - **OTA Rollout Artifacts (`sideload` flavor):**
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`65.08 MB` R8-minified APK with ML Kit offline JNI, `65,075,683` bytes)
-  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 30, "version_name": "2.7.0"}`)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/app-release.apk` (`1.87 MB` R8-minified APK, `1,871,431` bytes)
+  - `/data/safemess-release-4ac3d8e896ea/backend/updates/version.json` (`{"version_code": 31, "version_name": "2.7.1"}`)
 
 ### 3.2 Supabase Project (`qpmoqnamwfxqlnyjympv`)
 - **URL:** `https://qpmoqnamwfxqlnyjympv.supabase.co`
@@ -127,4 +127,5 @@ All pre-hardening findings were resolved in `v2.4.0`; full scan outputs, test co
 | `v2.4.1` | `ce34ce4`+ | Pre-Play OTA bump (`versionCode = 27`), daily WAL-safe `chat.db` zip backup, code/test/frontend/Android modularization, Lint cleanup (`31 -> 21` warnings), dead template removal, `PRODUCT.md`/`DESIGN.md` sync, GitHub Actions CI, multi-layer local caching & efficiency upgrades (`ImageBitmapCache`, `directory_cache`, IndexedDB v5 `users_cache`/`hidden_messages`, ECDH key cache, shared `OkHttpClient` pool, FastAPI GZip, SQLite covering indexes, SHA-256 sync skip), Web-Android UI theme parity, multi-select 1 vs 2+ actions + animations, in-app photo/video viewer, and clickable avatar Crop/Rotate/Adjust editor |
 | `v2.5.0` | `58f20bd` | Versioned release rollout of multi-select deletion (`1` vs `2+`), media viewer, avatar editor, and Web-Android UI parity (`versionCode = 28`) |
 | `v2.6.0` | `a96a566` | Privacy Controls (`App Lock + Biometric Auth` PIN + `BiometricPrompt`/WebAuthn, `Disappearing Messages` `Off`/`1m`/`1h`/`24h`/`7d` server + client expiry purge, `Online Status Privacy` `GET/PUT /api/profile/privacy`), `versionCode = 29` |
-| `v2.7.0` | HEAD | Zero-knowledge on-device **Real-time Translation** (Android ML Kit `com.google.mlkit:translate:17.0.3` + Web built-in `Translator`), E2EE **Schedule Messages** (`scheduled_messages` + 5s dispatcher + `POST/GET/DELETE /api/messages/schedule*`), and **Local Timezone Display (UTC -> IST / user location)** across Android & Web (`versionCode = 30`) |
+| `v2.7.0` | `7073ec7` | E2EE **Schedule Messages** (`scheduled_messages` + 5s dispatcher + `POST/GET/DELETE /api/messages/schedule*`) and **Local Timezone Display (UTC -> IST / user location)** across Android & Web (`versionCode = 30`) |
+| `v2.7.1` | HEAD | Removed ML Kit / Web translation feature (shrinking APKs back to `~1.87 MB`) and fixed `404` errors when deleting delivered images (`is_media = 1` rows already purged after `delivered_ack`) (`versionCode = 31`) |

@@ -963,7 +963,9 @@ class SafeMessApi {
             .delete()
             .build()
         client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException("Failed to delete message (${res.code})")
+            if (!res.isSuccessful && res.code != 404) {
+                throw ApiHttpException(res.code, "Failed to delete message (${res.code})")
+            }
         }
     }
 

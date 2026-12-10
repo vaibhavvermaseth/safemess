@@ -21,8 +21,8 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 5](./05-The-Android-App.md)** | **The Native Android App (Kotlin & Compose)** | Jetpack Compose MVVM architecture, Material You UI, `SecurePrefs` (AndroidKeyStore AES-GCM), `E2eeCryptoManager`, `LocalCacheStore` (`chat_cache`, `media_cache`, `directory_cache`, `hidden_messages`), 12 MiB `ImageBitmapCache`, `peerCryptoCache`, `MediaViewerDialog`, `AvatarEditorDialog`, multi-select animations, shared `OkHttpClient` pool, foreground notification service, Bitmap/WS leak fixes, Block/Report UI, R8 obfuscation, and `play` vs `sideload` product flavors. |
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
-| **[Chapter 8](./08-Privacy-Controls-Translation-and-Scheduling.md)** | **Privacy Controls, On-Device Translation, Scheduling & Timezones** | Deep dive into App Lock + Biometrics, Disappearing Messages, Online Status Privacy, ML Kit / Web on-device translation, E2EE Schedule Messages, UTC-to-local (IST) timezone formatting, and the Media Viewer / Avatar Editor / Multi-Select UX (`v2.5.0`–`v2.7.0`). |
-| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.7.0`). |
+| **[Chapter 8](./08-Privacy-Controls-Translation-and-Scheduling.md)** | **Privacy Controls, Scheduling & Timezones** | Deep dive into App Lock + Biometrics, Disappearing Messages, Online Status Privacy, E2EE Schedule Messages, UTC-to-local (IST) timezone formatting, and the Media Viewer / Avatar Editor / Multi-Select UX (`v2.5.0`–`v2.7.1`). |
+| **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.7.1`). |
 | **[FEATURE_TRACKER.md](./FEATURE_TRACKER.md)** | **Feature Roadmap & Progress Tracker** | Live backlog (`To Add` — motto *"Your Conversations belong to you."*) + categorized changelog (`Added`, `Fixed`, `Changed`, `Removed`). |
 | **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
@@ -61,7 +61,6 @@ safeMess/
 │               ├── MainActivity.kt                      # Edge-to-edge & OAuth deep-link entry
 │               ├── crypto/SecurePrefs.kt                # AndroidKeyStore AES-256-GCM prefs wrapper
 │               ├── crypto/AppLockHelper.kt          # Salted SHA-256 PIN + BiometricPrompt unlock helper
-│               ├── crypto/OnDeviceTranslator.kt     # Zero-knowledge ML Kit offline translation helper
 │               ├── crypto/E2eeCryptoManager.kt          # ECDH P-256, AES-GCM, PBKDF2 key wrapping
 │               ├── network/SafeMessApi.kt               # OkHttp REST/shared ConnectionPool + WebSocket + Supabase relay
 │               ├── service/SafeMessNotificationService.kt # Persistent foreground service for notifications

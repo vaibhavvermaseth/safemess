@@ -1,6 +1,6 @@
-# Chapter 8: Privacy Controls, On-Device Translation, Scheduling & Timezones
+# Chapter 8: Privacy Controls, Scheduling & Timezones
 
-Starting in `v2.5.0`–`v2.7.0`, **safeMess** expanded from core E2EE 1-on-1 chat into a full privacy-first messaging suite without ever breaking the **Zero-Knowledge** invariant: neither the `instabox.sh` backend, Cloudflare, nor Supabase ever sees plaintext messages, biometric data, translation text, or unencrypted schedules.
+Starting in `v2.5.0`–`v2.7.1`, **safeMess** expanded from core E2EE 1-on-1 chat into a full privacy-first messaging suite without ever breaking the **Zero-Knowledge** invariant: neither the `instabox.sh` backend, Cloudflare, nor Supabase ever sees plaintext messages, biometric data, or unencrypted schedules.
 
 ---
 
@@ -35,20 +35,7 @@ Users can set a per-conversation timer (**Off**, **1m**, **1h**, **24h**, **7d**
 
 ---
 
-## 8.4 Zero-Knowledge On-Device Translation (`v2.7.0`)
-
-> **Privacy Rule:** Plaintext messages must **never** leave the device for external cloud translation APIs.
-
-- **Android ([OnDeviceTranslator.kt](../android/app/src/main/kotlin/com/safemess/app/crypto/OnDeviceTranslator.kt))**:
-  - Uses Google ML Kit On-Device Translation (`com.google.mlkit:translate:17.0.3`) to download compact offline language models (`DownloadConditions`) once per language pair and translate locally on the CPU/NPU.
-  - Supports **English, Hindi, Spanish, French, German, Arabic, Japanese, Portuguese, Russian, Chinese, and Korean**, with lightweight script detection (`detectScriptLanguage`) identifying Devanagari, Arabic, Japanese, Korean, Chinese, and Cyrillic text without extra cloud calls.
-  - Users can toggle **Auto-translate** per conversation in `PeerSecuritySheet` or translate individual messages via long-press (`Translate on-device`), rendering the translated text cleanly inside the message bubble below the original decrypted text.
-- **Web ([app.js](../frontend/app.js))**:
-  - Uses Chrome's built-in on-device `window.Translator` (and `window.LanguageDetector` when available) inside `#translateLangSelect` / message sheet; browsers without on-device translation display an informational notice rather than falling back to a remote server.
-
----
-
-## 8.5 E2EE Schedule Messages (`v2.7.0`)
+## 8.4 E2EE Schedule Messages (`v2.7.0`)
 
 How **safeMess** lets you schedule a message for the future while keeping it encrypted end-to-end:
 1. **Encrypt at Compose Time**: When you tap the **Schedule** clock button (`🕒` / `SafeMessIcons.Schedule`), pick a preset (`+15m`, `+1h`, `+3h`, `Tomorrow 09:00`) or custom local time, your device encrypts the plaintext (`ciphertext` + `iv`) with the peer's ECDH key immediately and converts your local time (e.g., IST) to UTC ISO-8601.
@@ -58,7 +45,7 @@ How **safeMess** lets you schedule a message for the future while keeping it enc
 
 ---
 
-## 8.6 Local Timezone Conversion (`UTC -> User Location / IST`)
+## 8.5 Local Timezone Conversion (`UTC -> User Location / IST`)
 
 - SQLite `CURRENT_TIMESTAMP` stores all server timestamps in **UTC** (`YYYY-MM-DD HH:MM:SS` without a `Z` suffix).
 - **Android (`parseUtcTimestampToDate` in [MessengerComponents.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MessengerComponents.kt))**: Parses server timestamps explicitly as `UTC` and formats them in `TimeZone.getDefault()` (`HH:mm` in bubbles/previews, `Today`/`Yesterday`/`yyyy-MM-dd` for date dividers, and `yyyy-MM-dd HH:mm:ss` in `MessageInfoBottomSheet` & scheduled lists).
@@ -66,8 +53,8 @@ How **safeMess** lets you schedule a message for the future while keeping it enc
 
 ---
 
-## 8.7 Media Viewer, Avatar Editor & Multi-Select UX (`v2.4.1`–`v2.5.0`)
+## 8.6 Media Viewer, Avatar Editor, Deletion & Multi-Select UX (`v2.4.1`–`v2.7.1`)
 
-- **Multi-Select & Local Hide**: Selecting 1 item exposes **Edit**, **Info**, and **Delete**; selecting 2+ items switches to **Delete** and **Select All**, removing received messages locally via `hidden_messages` (`IndexedDB` / `LocalCacheStore`) so refreshes never resurrect them.
+- **Multi-Select, Local Hide & Delivered Media Deletion (`v2.7.1` Fix)**: Selecting 1 item exposes **Edit**, **Info**, and **Delete**; selecting 2+ items switches to **Delete** and **Select All**, removing received messages locally via `hidden_messages` (`IndexedDB` / `LocalCacheStore`) so refreshes never resurrect them. Because delivered media rows (`is_media = 1`) are immediately purged from SQLite upon `delivered_ack`, `SafeMessApi.deleteMessage` and Web `deleteSelectedMessages` treat HTTP `404` on `DELETE /api/messages/{id}` cleanly as already deleted on the server while clearing `media_cache` and persisting `hidden_messages`.
 - **In-App Photo & Video Viewer**: [MediaViewerDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/MediaViewerDialog.kt) (`HorizontalPager` pinch-zoom photos + `VideoView` player) and `#mediaViewerBackdrop` on Web keep sent and received media inside the app.
 - **Interactive Avatar Editor**: [AvatarEditorDialog.kt](../android/app/src/main/kotlin/com/safemess/app/ui/components/AvatarEditorDialog.kt) and Web HTML5 Canvas editor let users pan-crop, rotate (`-90°/+90°`), and adjust zoom, brightness, contrast, and saturation from Sign-up, Chats bar, Drawer, or Settings.

@@ -132,8 +132,6 @@ fun ChatScreen(
     onTypingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onDisappearTimerChange: (Int) -> Unit = {},
-    onTranslateLanguageChange: (String) -> Unit = {},
-    onTranslateMessage: (ChatBubble, String) -> Unit = { _, _ -> },
     onScheduleMessage: (String, Long) -> Unit = { _, _ -> },
     onCancelScheduledMessage: (Long) -> Unit = {},
     onWillOpenPicker: () -> Unit = {},
@@ -735,8 +733,6 @@ fun ChatScreen(
                                         }
                                     )
                             ) {
-                                val activeLang = state.translateTargetLang
-                                val translated = if (activeLang.isNotBlank()) state.translations["${msg.localKey}::$activeLang"] else null
                                 BubbleContent(
                                     msg = msg,
                                     isMine = isMine,
@@ -744,8 +740,6 @@ fun ChatScreen(
                                     quotedTarget = quotedTarget,
                                     bubbleFg = bubbleFg,
                                     metaFg = metaFg,
-                                    translatedText = translated,
-                                    translatedLangLabel = activeLang.uppercase().takeIf { it.isNotBlank() },
                                     onOpenMedia = {
                                         if (inSelectionMode && !msg.isDecryptionError) {
                                             toggleMsgSelection()
@@ -1053,8 +1047,6 @@ fun ChatScreen(
             isOnline = peerOnline,
             disappearTimerSecs = state.disappearTimerSecs,
             onDisappearTimerChange = onDisappearTimerChange,
-            translateTargetLang = state.translateTargetLang,
-            onTranslateLanguageChange = onTranslateLanguageChange,
             scheduledMessages = state.scheduledMessages,
             onCancelScheduledMessage = onCancelScheduledMessage,
             onSearchInChat = { searchOpen = true },
@@ -1156,14 +1148,6 @@ fun ChatScreen(
                     }
                 )
                 if (msg.mediaKind == null) {
-                    SheetActionItem(
-                        icon = SafeMessIcons.Translate,
-                        label = "Translate on-device",
-                        onClick = {
-                            onTranslateMessage(msg, state.translateTargetLang.ifBlank { "en" })
-                            sheetMessage = null
-                        }
-                    )
                     SheetActionItem(
                         icon = SafeMessIcons.ContentCopy,
                         label = "Copy text",

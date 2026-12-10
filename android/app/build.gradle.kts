@@ -20,8 +20,8 @@ android {
     applicationId = "com.safemess.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 30
-    versionName = "2.7.0"
+    versionCode = 31
+    versionName = "2.7.1"
   }
 
   signingConfigs {
@@ -139,7 +139,4 @@ dependencies {
   // Networking & Coroutines
   implementation(libs.okhttp)
   implementation(libs.kotlinx.coroutines.android)
-
-  // Zero-knowledge on-device offline translation
-  implementation(libs.mlkit.translate)
 }
