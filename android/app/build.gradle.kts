@@ -20,7 +20,7 @@ android {
     applicationId = "com.safemess.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 37
+    versionCode = 38
     versionName = "1.0.0"
     buildConfigField("String", "CREATOR_SIGNATURE", "\"vaibhavvermaseth\"")
     buildConfigField("String", "BUILD_LABEL", "\"Polished Build\"")
