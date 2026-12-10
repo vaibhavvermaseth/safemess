@@ -1,6 +1,7 @@
 # safeMess — Project Context & Engineering Ledger (`CONTEXT.md`)
 
-> **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file at the end of every meaningful change (architecture, schema, endpoints, mobile/web UX, deployment, security controls, or release versions).
+> **Purpose:** Living source of truth for any AI agent or engineer working on **safeMess**. Update this file **and** [FEATURE_TRACKER.md](./FEATURE_TRACKER.md) (plus the side-pane `safemess_progress_tracker.html` dashboard) at the end of every meaningful change (`To Add`, `Added`, `Fixed`, `Changed`, `Removed`).
+> **Product Motto:** *"Your Conversations belong to you."*
 > **Location:** `docs/CONTEXT.md`
 > **Last Verified Baseline:** `v2.4.1` (`versionCode = 27`, branch `divyansh`), deployed on `https://safemess.d1vy.in` & audited on branch `divyansh`.
 

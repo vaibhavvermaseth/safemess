@@ -22,6 +22,7 @@ Whether you are revisiting **safeMess** months from now, teaching a friend how e
 | **[Chapter 6](./06-Networking-DevAdmin-and-Deployment.md)** | **Tunneling, Dev Admin, Backups & Fallback** | Permanent HTTPS via Cloudflare Named Tunnel (`https://safemess.d1vy.in`), Supabase Realtime zero-knowledge fallback + `safemess-relay` v3, always-on `/privacy` Cloudflare Worker, `dev-admin` (`127.0.0.1:8001`), `systemd` hardening, and automated daily WAL-safe `.zip` PC backups. |
 | **[Appendix](./07-Appendix-Glossary-and-Methods-Reference.md)** | **Glossary, API & Methods Reference** | Complete cheat-sheet of all REST endpoints, WebSocket frames, core functions/classes, and every real-world bug solved along the way. |
 | **[CONTEXT.md](./CONTEXT.md)** | **Project Context & Engineering Ledger** | Living handoff document tracking architecture, schemas, Supabase tables, Play flavors, signing keys, and release history (`v2.4.1`). |
+| **[FEATURE_TRACKER.md](./FEATURE_TRACKER.md)** | **Feature Roadmap & Progress Tracker** | Live backlog (`To Add` — motto *"Your Conversations belong to you."*) + categorized changelog (`Added`, `Fixed`, `Changed`, `Removed`). |
 | **[SECURITY_AUDIT.md](../SECURITY_AUDIT.md)** | **Security Audit & Play Compliance Report** | OWASP MASVS v2, OWASP API Top 10, `pip-audit`, `bandit`, `pytest`, Android Lint/signing verification, and Play Store permission justifications. |
 
 ---
