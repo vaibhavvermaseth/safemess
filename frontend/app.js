@@ -88,6 +88,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     activeGroupMembers: [],
     expandedGroupIds: new Set(),
     editingGroupId: null,
+    pendingCreateGroupAvatar: "",
     chatSelectMode: false,
     selectedChats: new Set(),
     pinnedChats: new Set(),
@@ -2180,6 +2181,14 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
 
     const dataUrl = outCanvas.toDataURL("image/jpeg", 0.84);
     avatarEditorBackdrop.classList.add("hidden");
+
+    if (avatarEditorState.targetMode === "create_group") {
+      state.pendingCreateGroupAvatar = dataUrl;
+      const preview = document.getElementById("createGroupAvatarPreview");
+      if (preview) setSqAvatar(preview, document.getElementById("groupNameInput")?.value || "G", dataUrl);
+      showToast("Group photo ready");
+      return;
+    }
 
     if (avatarEditorState.targetMode === "group" && state.editingGroupId) {
       try {
@@ -4366,6 +4375,17 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
   newGroupBtn?.addEventListener("click", () => openGroupCreateModal(null, ""));
   closeGroupCreateBtn?.addEventListener("click", () => groupCreateBackdrop?.classList.add("hidden"));
 
+  document.getElementById("pickCreateGroupAvatarBtn")?.addEventListener("click", () => {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/*";
+    picker.onchange = () => {
+      const file = picker.files?.[0];
+      if (file) openAvatarEditor(file, "create_group");
+    };
+    picker.click();
+  });
+
   groupCreateForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!state.keyPair || !state.publicKeyBase64) return;
@@ -4390,12 +4410,14 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
           post_permission: groupPostPermSelect?.value || "everyone",
           slowmode_seconds: Number(groupSlowmodeSelect?.value || 0),
           banner_data: bannerData,
+          avatar_data: state.pendingCreateGroupAvatar || "",
           wrapped_group_key,
           wrap_iv,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Failed to create group");
+      state.pendingCreateGroupAvatar = "";
       groupCreateBackdrop?.classList.add("hidden");
       if (parentRaw) state.expandedGroupIds.add(Number(parentRaw));
       await loadGroups();

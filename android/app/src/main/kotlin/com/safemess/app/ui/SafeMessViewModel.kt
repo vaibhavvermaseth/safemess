@@ -3530,7 +3530,8 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
         parentGroupId: Long?,
         postPermission: String,
         slowmodeSeconds: Int,
-        bannerUri: Uri?
+        bannerUri: Uri?,
+        avatarData: String = ""
     ) {
         val state = _uiState.value
         val id = identity ?: return
@@ -3553,6 +3554,7 @@ class SafeMessViewModel(application: Application) : AndroidViewModel(application
                     postPermission = postPermission,
                     slowmodeSeconds = slowmodeSeconds,
                     bannerData = bannerData,
+                    avatarData = avatarData,
                     wrappedGroupKey = wrapped.ciphertext,
                     wrapIv = wrapped.iv
                 )

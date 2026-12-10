@@ -1334,6 +1334,7 @@ class SafeMessApi {
         postPermission: String,
         slowmodeSeconds: Int,
         bannerData: String,
+        avatarData: String = "",
         wrappedGroupKey: String,
         wrapIv: String
     ): GroupSummary = withContext(Dispatchers.IO) {
@@ -1345,6 +1346,7 @@ class SafeMessApi {
             put("post_permission", postPermission)
             put("slowmode_seconds", slowmodeSeconds)
             put("banner_data", bannerData)
+            if (avatarData.isNotBlank()) put("avatar_data", avatarData)
             put("wrapped_group_key", wrappedGroupKey)
             put("wrap_iv", wrapIv)
         }

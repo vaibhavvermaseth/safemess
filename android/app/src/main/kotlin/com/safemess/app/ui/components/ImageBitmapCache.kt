@@ -51,7 +51,12 @@ internal object ImageBitmapCache {
         cache.get(key)?.let { return it.bitmap }
 
         return runCatching {
-            val bytes = Base64.decode(mediaBase64, Base64.DEFAULT)
+            val cleanB64 = if (mediaBase64.startsWith("data:image")) {
+                mediaBase64.substringAfter("base64,")
+            } else {
+                mediaBase64
+            }
+            val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
             val opts = BitmapFactory.Options().apply {
                 if (bytes.size > 1_500_000) inSampleSize = 2
             }

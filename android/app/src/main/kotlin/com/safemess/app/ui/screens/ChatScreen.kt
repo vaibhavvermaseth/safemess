@@ -498,7 +498,7 @@ fun ChatScreen(
                 // Discord-style Group Banner Header
                 state.activeGroup?.let { grp ->
                     val bannerBmp = remember(grp.bannerData) {
-                        if (grp.bannerData.isNotBlank()) ImageBitmapCache.decodeMessageImage(grp.bannerData) else null
+                        if (grp.bannerData.isNotBlank()) ImageBitmapCache.decodeAvatar(grp.bannerData) ?: ImageBitmapCache.decodeMessageImage(grp.bannerData) else null
                     }
                     Box(
                         modifier = Modifier

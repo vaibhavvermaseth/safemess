@@ -478,6 +478,10 @@
       </div>
       <form id="groupCreateForm" class="modal-body">
         <input id="groupParentIdInput" type="hidden" value="" />
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+          <div id="createGroupAvatarPreview" class="conv-avatar" style="width:44px;height:44px;flex-shrink:0;">G</div>
+          <button id="pickCreateGroupAvatarBtn" type="button" class="btn-secondary" style="flex:1;">Set Group/Subgroup Profile Photo</button>
+        </div>
         <input id="groupNameInput" type="text" placeholder="Group name (e.g. GL Bajaj, Cousins Group)" required maxlength="60" />
         <input id="groupDescInput" type="text" placeholder="Description (optional)" maxlength="240" />
         <select id="groupCategorySelect" class="drawer-select">

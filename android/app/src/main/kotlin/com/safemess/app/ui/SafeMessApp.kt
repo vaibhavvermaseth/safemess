@@ -103,8 +103,10 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     var snackbarIsError by remember { mutableStateOf(false) }
     var pendingAvatarUriToEdit by remember { mutableStateOf<Uri?>(null) }
     var avatarEditForSignup by remember { mutableStateOf(false) }
+    var avatarEditForCreateGroup by remember { mutableStateOf(false) }
     var avatarEditGroupId by remember { mutableStateOf<Long?>(null) }
     var pendingSignupAvatar by remember { mutableStateOf<String?>(null) }
+    var pendingCreateGroupAvatar by remember { mutableStateOf("") }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -114,7 +116,16 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
 
     val openAvatarPicker: (Boolean) -> Unit = { forSignup ->
         avatarEditGroupId = null
+        avatarEditForCreateGroup = false
         avatarEditForSignup = forSignup
+        vm.suppressNextAppLock()
+        imagePicker.launch("image/*")
+    }
+
+    val openCreateGroupAvatarPicker: () -> Unit = {
+        avatarEditGroupId = null
+        avatarEditForSignup = false
+        avatarEditForCreateGroup = true
         vm.suppressNextAppLock()
         imagePicker.launch("image/*")
     }
@@ -122,6 +133,7 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
     val openGroupAvatarPicker: (Long) -> Unit = { groupId ->
         avatarEditGroupId = groupId
         avatarEditForSignup = false
+        avatarEditForCreateGroup = false
         vm.suppressNextAppLock()
         imagePicker.launch("image/*")
     }
@@ -495,10 +507,16 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
             CreateGroupDialog(
                 parentGroupId = pid,
                 parentGroupName = pname,
+                avatarData = pendingCreateGroupAvatar,
+                onPickAvatar = openCreateGroupAvatarPicker,
                 onWillOpenPicker = vm::suppressNextAppLock,
-                onDismiss = { createGroupTarget = null },
-                onCreate = { name, desc, cat, parentId, perm, slow, bannerUri ->
-                    vm.createGroup(name, desc, cat, parentId, perm, slow, bannerUri)
+                onDismiss = {
+                    pendingCreateGroupAvatar = ""
+                    createGroupTarget = null
+                },
+                onCreate = { name, desc, cat, parentId, perm, slow, bannerUri, avData ->
+                    vm.createGroup(name, desc, cat, parentId, perm, slow, bannerUri, avData)
+                    pendingCreateGroupAvatar = ""
                     createGroupTarget = null
                 }
             )
@@ -569,8 +587,12 @@ fun SafeMessApp(vm: SafeMessViewModel = viewModel()) {
                     pendingAvatarUriToEdit = null
                     val grpId = avatarEditGroupId
                     avatarEditGroupId = null
+                    val forCreateGrp = avatarEditForCreateGroup
+                    avatarEditForCreateGroup = false
                     if (grpId != null) {
                         vm.updateGroupAvatarData(grpId, dataUrl)
+                    } else if (forCreateGrp) {
+                        pendingCreateGroupAvatar = dataUrl
                     } else if (avatarEditForSignup || state.screen == AppScreen.AUTH) {
                         pendingSignupAvatar = dataUrl
                     } else {

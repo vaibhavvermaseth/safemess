@@ -57,9 +57,11 @@ import com.safemess.app.ui.theme.LocalMessengerColors
 fun CreateGroupDialog(
     parentGroupId: Long?,
     parentGroupName: String,
+    avatarData: String = "",
+    onPickAvatar: () -> Unit = {},
     onWillOpenPicker: () -> Unit,
     onDismiss: () -> Unit,
-    onCreate: (name: String, description: String, category: String, parentId: Long?, postPerm: String, slowmode: Int, bannerUri: Uri?) -> Unit
+    onCreate: (name: String, description: String, category: String, parentId: Long?, postPerm: String, slowmode: Int, bannerUri: Uri?, avatarData: String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
@@ -85,6 +87,24 @@ fun CreateGroupDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPickAvatar() }
+                ) {
+                    AvatarCircle(
+                        username = name.ifBlank { "G" },
+                        avatarDataUrl = avatarData,
+                        size = 48.dp
+                    )
+                    Text(
+                        text = if (avatarData.isNotBlank()) "Group/Subgroup Photo Ready (Tap to change)" else "Tap to set Group/Subgroup Profile Pic",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(60) },
@@ -125,7 +145,7 @@ fun CreateGroupDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(name.trim(), desc.trim(), category, parentGroupId, postPerm, slowmode, bannerUri) },
+                onClick = { onCreate(name.trim(), desc.trim(), category, parentGroupId, postPerm, slowmode, bannerUri, avatarData) },
                 enabled = name.trim().length >= 2
             ) {
                 Text("Create")
