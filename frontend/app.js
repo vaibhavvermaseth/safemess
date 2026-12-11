@@ -3451,7 +3451,7 @@ async function getOrDerivePeerCrypto(publicKeyB64) {
     clearTimeout(state.searchTimer);
     state.searchTimer = setTimeout(searchUsers, 200);
   });
-  refreshUsersBtn.addEventListener("click", searchUsers);
+  refreshUsersBtn?.addEventListener("click", searchUsers);
   document.querySelectorAll(".filter-tab[data-filter]").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll(".filter-tab[data-filter]").forEach((t) => t.classList.remove("active"));
