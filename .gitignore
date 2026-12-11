@@ -1,4 +1,5 @@
 # Python & Backend
+backend/.env
 backend/.venv/
 backend/chat.db
 backend/__pycache__/
@@ -24,3 +25,6 @@ backups/
 .DS_Store
 .idea/
 *.iml
+
+# dump files
+transfer/
